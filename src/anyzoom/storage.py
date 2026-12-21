@@ -4,6 +4,7 @@
     <root>/queue/     fetch requests from compute jobs to the transfer-node job
     <root>/pool/      sampled blocks for training, cap storage.pool_bytes, split among fillers
     <root>/mirror/    mirror-check reports
+    <root>/masks/     tissue masks of the source assets, counted with runs and logs
     <root>/runs/      checkpoints and logs, checked against storage.runs_reserve_bytes
     <root>/logs/      Slurm output
 
@@ -47,6 +48,10 @@ class Layout:
         return self.root / "mirror"
 
     @property
+    def masks(self) -> Path:
+        return self.root / "masks"
+
+    @property
     def runs(self) -> Path:
         return self.root / "runs"
 
@@ -57,7 +62,7 @@ class Layout:
     def make(self) -> None:
         old = os.umask(0o027)
         try:
-            for p in (self.root, self.cache, self.queue, self.pool, self.mirror, self.runs, self.logs):
+            for p in (self.root, self.cache, self.queue, self.pool, self.mirror, self.masks, self.runs, self.logs):
                 p.mkdir(parents=True, exist_ok=True)
         finally:
             os.umask(old)
@@ -75,19 +80,23 @@ def dir_bytes(path: Path) -> int:
     return total
 
 
+def reserve_bytes(lay: Layout) -> int:
+    """Everything charged to `runs_reserve_bytes`: checkpoints, logs and tissue masks."""
+    return sum(dir_bytes(p) for p in (lay.runs, lay.logs, lay.masks) if p.exists())
+
+
 def usage(cfg: Config) -> dict:
     lay = Layout.from_config(cfg)
     sizes = cfg.storage.sizes()
     c = cache_stats(lay.cache)
     p = pool_stats(lay.pool)
-    runs = dir_bytes(lay.runs) if lay.runs.exists() else 0
-    logs = dir_bytes(lay.logs) if lay.logs.exists() else 0
-    total = (c["bytes"] or 0) + p["bytes"] + runs + logs
+    reserved = reserve_bytes(lay)
+    total = (c["bytes"] or 0) + p["bytes"] + reserved
     return {
         "root": str(lay.root), "total_bytes": total, "max_bytes": sizes["max_bytes"],
         "cache": {"bytes": c["bytes"] or 0, "cap": sizes["cache_bytes"], "packs": c["packs"]},
         "pool": {"bytes": p["bytes"], "cap": sizes["pool_bytes"], "shards": p["shards"], "blocks": p["blocks"],
                  "blocks_per_dataset": p["blocks_per_dataset"]},
-        "runs_logs": {"bytes": runs + logs, "reserve": sizes["runs_reserve_bytes"]},
-        "over_budget": total > sizes["max_bytes"] or runs + logs > sizes["runs_reserve_bytes"],
+        "runs_logs": {"bytes": reserved, "reserve": sizes["runs_reserve_bytes"]},
+        "over_budget": total > sizes["max_bytes"] or reserved > sizes["runs_reserve_bytes"],
     }

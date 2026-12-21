@@ -29,6 +29,17 @@ def test_read_pyramid_v2_um_and_v3_mm():
     assert p.finest_level_for(5.0) == 1 and p.finest_level_for(1.0) == 0
 
 
+def test_incomplete_pyramid_is_an_error():
+    import pytest
+
+    from anyzoom.sources.ngff import IncompletePyramidError
+
+    g = _pyramid(2, "micrometer")
+    del g["2"]  # listed in the metadata, not in the store
+    with pytest.raises(IncompletePyramidError, match="level 2"):
+        read_pyramid(g)
+
+
 def test_select_and_mirror_path():
     a = [Asset("000108", "sub-A/x_SPIM.ome.zarr", "u/", "zarr", "bf47be1a-4fed-4105-bcb4-c52534a45b82", 1),
          Asset("000108", "sub-SChmi53/y_SPIM.ome.zarr", "v/", "zarr", "0000", 1)]

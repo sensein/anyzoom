@@ -117,7 +117,7 @@ def test_sampler_stores_every_template_and_orientation(tmp_path):
 
 def test_sampler_refuses_an_asset_smaller_than_the_crop(tmp_path):
     _, s = _sampler((20, 20, 20), tmp_path, [GeometryConfig("plane", 1.0, [1, 32, 32], [1, 8, 8])])
-    with pytest.raises(ValueError, match="large enough"):
+    with pytest.raises(ValueError, match="room for a plane crop"):
         s.sample((0, 0, 0, 0))
 
 

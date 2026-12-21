@@ -2,16 +2,17 @@
 
 Sampling follows the plan:
 
-* dataset: probability proportional to (bytes in its selected assets) ** `dataset_power`, times its `weight`, with a
-  floor of `min_share`, so DANDI:000108 (376.7 TB) does not crowd out the smaller instruments;
+* dataset: probability proportional to (bytes in its selected assets) ** `dataset_power`, times its `weight`, with at
+  least `min_share` for every modality, so DANDI:000108 (360 TB) does not crowd out the smaller instruments;
 * asset: proportional to its size within the dataset;
 * geometry: planes, slabs and cubes in the shares of `data.geometries`, each with its own block template; planes and
   slabs also draw their thin axis (z, y or x), so every orientation is stored at measured resolution;
 * level: a target voxel size drawn log-uniformly over the levels large enough for the crop in that orientation, read
   from the coarsest level at or finer than it (the trainer resamples crops continuously on top of this);
-* position: uniform over the level's volume;
-* content: with probability `tissue_fraction` a block must pass a simple content test (enough non-zero, non-flat
-  voxels); otherwise any block is kept, because the viewer shows edges and empty views too.
+* position: with probability `tissue_fraction` around a voxel of the asset's tissue mask (pool/tissue.py), such that at
+  least half of the block is tissue; otherwise uniform over the positions with data and less tissue than that
+  (any position with data if the dataset has no others), because the viewer shows edges, background and empty views
+  too. The tissue share of every block is in its metadata.
 
 Block i of filler w in refresh r comes from a generator seeded by (seed, r, w, i), so a filler restarted after
 preemption continues the same sequence from the block after the last sealed shard. That position is stored in the
@@ -36,8 +37,9 @@ from ..cache.zarrstore import CachedHTTPStore
 from ..config import Config
 from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
-from ..sources.ngff import Pyramid, read_pyramid
+from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
 from .shards import ShardWriter
+from .tissue import MaskStore, tissue_fraction
 
 
 @dataclass
@@ -51,6 +53,9 @@ class SourceSet:
     @property
     def bytes(self) -> int:
         return sum(a.size for a in self.assets)
+
+
+MIN_DATA = 0.25  # share of a block's voxels that must hold data; the padding around an X-ray field of view holds none
 
 
 class LicenseError(ValueError):
@@ -80,6 +85,10 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
             lic = check_license(name, declared, cfg.sources.allowed_licenses)
             assets = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude)
             assets, removed = heldout.split([a for a in assets if a.kind == "zarr"])
+            empty = [a for a in assets if a.size == 0]  # an upload that has not finished
+            if empty:
+                log(f"{name}: {len(empty)} assets of size 0 left out, e.g. {empty[0].path}")
+                assets = [a for a in assets if a.size > 0]
             for entry, n in removed.items():
                 log(f"{name}: {n} assets removed as held out ({entry})")
             assets = assets[: ds.max_assets] if ds.max_assets else assets
@@ -95,11 +104,25 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
 
 
 def dataset_probs(sets: list[SourceSet], power: float, min_share: float) -> np.ndarray:
+    """Sampling probability per dataset. Every modality gets at least `min_share` in the result."""
     w = np.array([max(s.bytes, 1) ** power * s.weight for s in sets], dtype=float)
-    p = w / w.sum()
-    floor = min(min_share, 1.0 / len(sets))
-    p = np.maximum(p, floor)
-    return p / p.sum()
+    groups: dict[str, list[int]] = {}
+    for i, s in enumerate(sets):
+        groups.setdefault(s.modality, []).append(i)
+    share = {m: w[idx].sum() / w.sum() for m, idx in groups.items()}
+    floor = min(min_share, 1.0 / len(groups))
+    low: set[str] = set()
+    while True:  # raising one share lowers the others, so repeat until none is below the floor
+        rest = sum(v for m, v in share.items() if m not in low)
+        scale = (1 - floor * len(low)) / rest if rest else 0.0
+        new = {m for m, v in share.items() if m not in low and v * scale < floor * (1 - 1e-12)}
+        if not new:
+            break
+        low |= new
+    p = np.zeros(len(sets))
+    for m, idx in groups.items():
+        p[idx] = w[idx] / w[idx].sum() * (floor if m in low else share[m] * scale)
+    return p
 
 
 def orient_shape(shape, thin_axis: int) -> list[int]:
@@ -118,17 +141,8 @@ def coarsest_fitting_level(pyr: Pyramid, need: list[int]) -> int:
     return best
 
 
-def content_ok(block: np.ndarray) -> bool:
-    x = block.astype(np.float32, copy=False)
-    nz = np.count_nonzero(x) / x.size
-    if nz < 0.5:
-        return False
-    lo, hi = np.percentile(x, [1, 99])
-    return hi > lo
-
-
 class Sampler:
-    def __init__(self, cfg: Config, sets: list[SourceSet], fetcher: Fetcher):
+    def __init__(self, cfg: Config, sets: list[SourceSet], fetcher: Fetcher, mask_root=None):
         self.cfg = cfg
         self.sets = sets
         self.fetcher = fetcher
@@ -137,8 +151,22 @@ class Sampler:
         self.geometries = cfg.data.geometries
         w = np.array([g.weight for g in self.geometries], float)
         self.geom_probs = w / w.sum()  # every block serves the same number of crops, so block shares are crop shares
+        self.masks = MaskStore(mask_root)
         self._pyramids: dict[str, tuple[zarr.Group, Pyramid]] = {}
         self._lock = threading.Lock()
+        self.unusable: dict[str, str] = {}  # asset name -> why it is skipped
+
+    def usable(self, asset: Asset) -> bool:
+        """False for a store without complete NGFF metadata or levels. Network errors are raised, not remembered."""
+        if asset.name in self.unusable:
+            return False
+        try:
+            self.pyramid(asset)
+        except (IncompletePyramidError, KeyError, FileNotFoundError) as exc:  # no group, or no multiscales in it
+            self.unusable[asset.name] = repr(exc)
+            print(f"skipping {asset.name}: {exc}", flush=True)
+            return False
+        return True
 
     def pyramid(self, asset: Asset) -> tuple[zarr.Group, Pyramid]:
         with self._lock:
@@ -150,18 +178,53 @@ class Sampler:
                 self._pyramids[asset.url] = hit
         return hit
 
-    def sample(self, key: tuple) -> tuple[np.ndarray, dict]:
+    def place(self, asset: Asset, modality: str, level: int, size: list[int], want_tissue: bool,
+              nrng: np.random.Generator) -> tuple[list[int], float | None] | None:
+        """Origin and tissue share of a block, or None if the asset has no position that fits."""
+        group, pyr = self.pyramid(asset)
+        shape = pyr.spatial_shape(level)
+        packed = self.masks.get(asset.url, group, pyr, modality)
+        if not want_tissue:
+            found = None
+            mask, data = (None, None) if packed is None else (packed.array(), packed.data())
+            for _ in range(16):
+                origin = [int(nrng.integers(0, n - b + 1)) for n, b in zip(shape, size)]
+                if mask is None:
+                    return origin, None
+                if tissue_fraction(data, origin, size, shape) < MIN_DATA:
+                    continue
+                found = origin, tissue_fraction(mask, origin, size, shape)
+                if found[1] < 0.5:  # otherwise tissue would exceed its share in assets that are mostly tissue
+                    break
+            return found
+        if packed is None or packed.fraction == 0:
+            return None
+        mask = packed.array()
+        voxels = np.flatnonzero(mask)
+        for _ in range(16):
+            at = np.unravel_index(int(voxels[nrng.integers(len(voxels))]), mask.shape)
+            centre = [(i + nrng.random()) * n / k for i, n, k in zip(at, shape, mask.shape)]
+            origin = [int(min(max(round(c - b / 2), 0), n - b)) for c, b, n in zip(centre, size, shape)]
+            f = tissue_fraction(mask, origin, size, shape)
+            if f >= 0.5:
+                return origin, f
+        return None
+
+    def plan(self, key: tuple) -> tuple[Asset, dict]:
+        """Everything about block `key` except its voxels."""
         rng = random.Random(repr(key))
         nrng = np.random.default_rng(rng.getrandbits(64))
-        want_content = rng.random() < self.cfg.pool.tissue_fraction
+        want_tissue = rng.random() < self.cfg.pool.tissue_fraction
         gi = int(nrng.choice(len(self.geometries), p=self.geom_probs))  # fixed over retries, so its share is kept
         geom = self.geometries[gi]
-        last = None
-        for attempt in range(8):
-            si = int(nrng.choice(len(self.sets), p=self.probs))
-            s = self.sets[si]
+        si = int(nrng.choice(len(self.sets), p=self.probs))  # likewise
+        s = self.sets[si]
+        spare = None  # a block that is mostly tissue although another kind was wanted
+        for attempt in range(32):
             asset = s.assets[int(nrng.choice(len(s.assets), p=self.asset_probs[si]))]
-            group, pyr = self.pyramid(asset)
+            if not self.usable(asset):
+                continue
+            _, pyr = self.pyramid(asset)
             thin = rng.randrange(3) if geom.oriented else 0
             # A level smaller than the crop would need padding, which waits for variable token counts (issue 15).
             top = coarsest_fitting_level(pyr, orient_shape(geom.crop, thin))
@@ -172,30 +235,40 @@ class Sampler:
             target = math.exp(rng.uniform(math.log(finest), math.log(max(coarsest, finest))))
             level = min(pyr.finest_level_for(target), top)
             lv = pyr.levels[level]
-            shape = pyr.spatial_shape(level)
             template = orient_shape(self.cfg.data.template(geom), thin)
-            bshape = [min(b, s_) for b, s_ in zip(template, shape)]
-            origin = [rng.randint(0, s_ - b) for s_, b in zip(shape, bshape)]
-            index = [0] * len(lv.shape)
-            for ax, o, b in zip(pyr.spatial, origin, bshape):
-                if ax >= 0:
-                    index[ax] = slice(o, o + b)
-            block = np.asarray(group[lv.path][tuple(index)])
-            block = block.reshape(bshape)
-            meta = {"geometry": geom.name, "thin_axis": "zyx"[thin] if geom.oriented else None,
-                    "dataset": s.name, "modality": s.modality, "license": s.license, "asset": asset.name, "url": asset.url,
-                    "level": level, "voxel_um": list(lv.voxel_um), "origin_vox": origin,
-                    "origin_um": [t + o * v for t, o, v in zip(lv.translation_um, origin, lv.voxel_um)],
-                    "shape": bshape, "dtype": str(block.dtype), "target_um": target, "key": list(key),
-                    "content_ok": None, "attempt": attempt}
-            ok = content_ok(block)
-            meta["content_ok"] = bool(ok)
-            last = (block, meta)
-            if ok or not want_content:
-                return last
-        if last is None:
-            raise ValueError(f"no asset drawn in 8 attempts is large enough for a {geom.name} crop {geom.crop}")
-        return last
+            size = [min(b, n) for b, n in zip(template, pyr.spatial_shape(level))]
+            placed = self.place(asset, s.modality, level, size, want_tissue, nrng)
+            if placed is None:
+                continue
+            origin, fraction = placed
+            plan = asset, {
+                "geometry": geom.name, "thin_axis": "zyx"[thin] if geom.oriented else None,
+                "dataset": s.name, "modality": s.modality, "license": s.license, "asset": asset.name, "url": asset.url,
+                "level": level, "voxel_um": list(lv.voxel_um), "origin_vox": origin,
+                "origin_um": [t + o * v for t, o, v in zip(lv.translation_um, origin, lv.voxel_um)],
+                "shape": size, "target_um": target, "key": list(key), "attempt": attempt,
+                "tissue_draw": want_tissue, "tissue_fraction": None if fraction is None else round(fraction, 4)}
+            if want_tissue or fraction is None or fraction < 0.5:
+                return plan
+            spare = plan  # an asset inside the sample shows no background; another one may
+        if spare is not None:
+            return spare
+        raise ValueError(f"{s.name}: 32 draws gave no asset with {'tissue and ' if want_tissue else ''}room for a "
+                         f"{geom.name} crop {geom.crop}")
+
+    def read(self, asset: Asset, meta: dict) -> np.ndarray:
+        group, pyr = self.pyramid(asset)
+        lv = pyr.levels[meta["level"]]
+        index: list = [0] * len(lv.shape)
+        for ax, o, b in zip(pyr.spatial, meta["origin_vox"], meta["shape"]):
+            if ax >= 0:
+                index[ax] = slice(o, o + b)
+        return np.asarray(group[lv.path][tuple(index)]).reshape(meta["shape"])
+
+    def sample(self, key: tuple) -> tuple[np.ndarray, dict]:
+        asset, meta = self.plan(key)
+        block = self.read(asset, meta)
+        return block, {**meta, "dtype": str(block.dtype)}
 
 
 class Filler:
@@ -207,7 +280,7 @@ class Filler:
         sizes = cfg.storage.sizes()
         self.writer = ShardWriter(pool_root / f"w{worker:02d}", max_bytes=sizes["pool_bytes"] // n_workers,
                                   shard_bytes=sizes["pack_bytes"], refresh_id=refresh_id)
-        self.sampler = Sampler(cfg, resolve_sources(cfg), fetcher)
+        self.sampler = Sampler(cfg, resolve_sources(cfg), fetcher, mask_root=pool_root.parent / "masks")
         self.worker = worker
         self.refresh_id = refresh_id
         self.stop = threading.Event()

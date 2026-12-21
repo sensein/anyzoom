@@ -35,7 +35,7 @@ def cmd_storage(args) -> int:
         print(f"  cache {format_bytes(u['cache']['bytes'])} / {format_bytes(u['cache']['cap'])} ({u['cache']['packs']} packs)")
         print(f"  pool  {format_bytes(u['pool']['bytes'])} / {format_bytes(u['pool']['cap'])} "
               f"({u['pool']['shards']} shards, {u['pool']['blocks']} blocks)")
-        print(f"  runs+logs {format_bytes(u['runs_logs']['bytes'])} / {format_bytes(u['runs_logs']['reserve'])}")
+        print(f"  runs+logs+masks {format_bytes(u['runs_logs']['bytes'])} / {format_bytes(u['runs_logs']['reserve'])}")
         if u["over_budget"]:
             print("  OVER BUDGET")
     return 1 if u["over_budget"] else 0

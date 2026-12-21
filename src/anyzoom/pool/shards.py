@@ -45,6 +45,7 @@ class ShardWriter:
         self._bytes = 0
         self._n = 0
         self._datasets: dict[str, int] = {}
+        self._tissue: dict[str, list[int]] = {}  # dataset -> blocks per tenth of tissue share
         # refresh id -> {next_index, failed}, as of the last sealed shard. Evicted shards leave the shard list, so the
         # position in the block sequence is kept here and not derived from that list.
         self.progress: dict[str, dict[str, int]] = {k: dict(v) for k, v in m.get("progress", {}).items()}
@@ -109,7 +110,10 @@ class ShardWriter:
             self._tar.addfile(info, io.BytesIO(payload))
         self._n += 1
         self._bytes += size
-        self._datasets[meta.get("dataset", "")] = self._datasets.get(meta.get("dataset", ""), 0) + 1
+        name = meta.get("dataset", "")
+        self._datasets[name] = self._datasets.get(name, 0) + 1
+        if meta.get("tissue_fraction") is not None:
+            self._tissue.setdefault(name, [0] * 10)[min(int(meta["tissue_fraction"] * 10), 9)] += 1
         if self._bytes >= self.shard_bytes:
             self.seal()
 
@@ -125,9 +129,10 @@ class ShardWriter:
         name = f"shard-{self.refresh_id:04d}-{self.seq:06d}.tar"
         os.replace(self._tmp, self.root / name)
         self.shards.append({"name": name, "bytes": (self.root / name).stat().st_size, "blocks": self._n,
-                            "datasets": self._datasets, "sealed": time.time(), "refresh": self.refresh_id})
+                            "datasets": self._datasets, "tissue": self._tissue, "sealed": time.time(),
+                            "refresh": self.refresh_id})
         self.seq += 1
-        self._tar, self._tmp, self._bytes, self._n, self._datasets = None, None, 0, 0, {}
+        self._tar, self._tmp, self._bytes, self._n, self._datasets, self._tissue = None, None, 0, 0, {}, {}
         self.progress[str(self.refresh_id)] = dict(self._known)
         self._write_manifest()
 
@@ -173,6 +178,7 @@ def read_shard_meta(path: str | os.PathLike) -> list[dict]:
 
 def pool_stats(pool_root: str | os.PathLike) -> dict:
     total, n, blocks, failed, per = 0, 0, 0, 0, {}
+    tissue: dict[str, list[int]] = {}
     for m in Path(pool_root).glob("*/manifest.json"):
         d = read_json(m, {"shards": []}) or {"shards": []}
         failed += sum(p.get("failed", 0) for p in d.get("progress", {}).values())
@@ -182,4 +188,8 @@ def pool_stats(pool_root: str | os.PathLike) -> dict:
             blocks += s["blocks"]
             for k, v in s.get("datasets", {}).items():
                 per[k] = per.get(k, 0) + v
-    return {"shards": n, "blocks": blocks, "bytes": total, "failed_reads": failed, "blocks_per_dataset": per}
+            for k, h in s.get("tissue", {}).items():
+                tissue[k] = [a + b for a, b in zip(tissue.get(k, [0] * 10), h)]
+    share = {k: {"blocks_per_tenth": h, "half_or_more": round(sum(h[5:]) / sum(h), 3)} for k, h in tissue.items()}
+    return {"shards": n, "blocks": blocks, "bytes": total, "failed_reads": failed,
+            "blocks_per_dataset": per, "tissue_share": share}
