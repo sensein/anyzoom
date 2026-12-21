@@ -1,7 +1,6 @@
 # First run on ORCD (#10)
 
-Measured on 2026-12-21 on the ORCD cluster, at commit `8775f46` (pull request #10 rebased onto `main` for the script
-changes). Slurm job ids are given for every measurement. All paths are relative to `$ANYZOOM_ROOT` (a directory on
+Measured on 2026-12-21 on the ORCD cluster, at commit `8775f46` (the script changes are in the pull request for #10). Slurm job ids are given for every measurement. All paths are relative to `$ANYZOOM_ROOT` (a directory on
 BCS group flash scratch with others' access removed). Blocks written at this commit predate #3 to #9 and are not
 suitable for training: the fill here is a test, and it was deleted afterwards.
 
