@@ -61,7 +61,7 @@ are to be repeated after #9 and #8 merge (see "Still to do").
    `slurm/train_multi.sbatch` (`-p mit_preemptable`), `slurm/channel_check.sbatch` (runs the allocation guard on GPU
    nodes). `slurm/train.sbatch` keeps `mit_preemptable,mit_normal_gpu` with L40S.
 9. **Smoke training**, with `configs/pilot.yaml` plus the new `configs/smoke_model.yaml` (the model and run section of
-   `configs/smoke.yaml`; the full smoke config carries its own 20 GB storage budget, which a pool that is already
+   `configs/smoke.yaml`, written with the pre-#42 keys `train.steps` and `train.batch_size`, since replaced by `train.samples` and `train.global_batch`; the full smoke config carries its own 20 GB storage budget, which a pool that is already
    larger would exceed):
 
    | Run | GPUs | Job | Result |

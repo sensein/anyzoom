@@ -259,7 +259,8 @@ class Config:
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
                  "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile", "max_batch_per_gpu"},
-                 "pool": {"readers", "compression", "compression_level"}, "data": {"min_pool_shards", "shard_list", "pool_wait_s"}}
+                 "pool": {"readers", "compression", "compression_level"},
+                 "data": {"min_pool_shards", "shard_list", "pool_wait_s"}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
