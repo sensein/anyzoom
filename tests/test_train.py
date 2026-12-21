@@ -1,0 +1,72 @@
+import json
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from anyzoom.data.dataset import crop_block
+from anyzoom.pool.shards import ShardWriter, list_shards, read_shard
+from anyzoom.train import loop
+
+SMOKE = """
+storage: {{root: {root}, max_bytes: 2GB, cache_bytes: 200MB, pool_bytes: 1GB, runs_reserve_bytes: 500MB, pack_bytes: 8MiB}}
+data:
+  geometries:
+    - {{name: plane, weight: 0.5, crop: [1, 32, 32], patch: [1, 8, 8]}}
+    - {{name: slab, weight: 0.5, crop: [8, 32, 32], patch: [4, 8, 8]}}
+  crops_per_block: 2
+  min_pool_shards: 1
+model: {{dim: 48, depth: 1, heads: 2, decoder_dim: 32, decoder_depth: 1}}
+train: {{steps: {steps}, batch_size: 4, num_workers: 0, log_every: 2, warmup_steps: 1, amp: none, ckpt_every_s: 0}}
+run: {{root: {root}/runs, name: t}}
+"""
+
+
+def _pool(root, n=12):
+    w = ShardWriter(root / "pool" / "w00", max_bytes=10**9, shard_bytes=200_000)
+    rng = np.random.default_rng(0)
+    for i in range(n):
+        w.add(rng.integers(0, 4000, (16, 48, 48), dtype=np.uint16),
+              {"dataset": "d", "modality": "mri", "level": i % 3, "voxel_um": [50.0, 50.0, 50.0]})
+    w.close()
+
+
+def test_shard_eviction(tmp_path):
+    w = ShardWriter(tmp_path / "w00", max_bytes=300_000, shard_bytes=100_000)
+    for i in range(20):
+        w.add(np.zeros((16, 32, 32), np.uint16), {"dataset": "d", "i": i})
+    w.close()
+    assert sum(p.stat().st_size for p in (tmp_path / "w00").glob("shard-*.tar")) <= 300_000
+    blocks = [m["i"] for s in list_shards(tmp_path) for _, m in read_shard(s)]
+    assert blocks and max(blocks) == 19 and 0 not in blocks
+
+
+def test_crop_block_spacing():
+    rng = np.random.default_rng(0)
+    block = np.zeros((16, 64, 64), np.uint16)
+    t, vox = crop_block(block, np.array([2.0, 3.0, 4.0]), [1, 32, 32], (1, 0, 2), 1.5, rng)
+    assert t.shape == (1, 32, 32)
+    # orient (1, 0, 2) puts the block's y axis first: a plane normal to y. The block's z (16 voxels) limits the
+    # region on the new y axis, so that axis is upsampled: 16 voxels of 2 um become 32 voxels of 1 um.
+    assert np.allclose(vox, [3.0, 2.0 * 16 / 32, 4.0 * 48 / 32])
+
+
+def test_train_stop_resume_done(tmp_path):
+    _pool(tmp_path)
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(SMOKE.format(root=tmp_path, steps=6))
+    rd = loop.run_dir(loop.load_config(str(cfg)))
+    rd.mkdir(parents=True)
+    (rd / "STOP").touch()
+    assert loop.main(str(cfg), []) == loop.EXIT_REQUEUE  # checkpoints at step 1, exits for requeue
+    assert (rd / "REQUEUE").exists()
+    assert loop.main(str(cfg), []) == 0
+    assert json.loads((rd / "DONE.json").read_text())["step"] == 6
+    starts = [json.loads(line) for line in (rd / "starts.jsonl").read_text().splitlines()]
+    assert [s["resumed_step"] for s in starts] == [0, 1]
+    assert (rd / "encoder.pt").exists()
+    assert loop.main(str(cfg), []) == 0  # finished runs exit at once
+    cfg.write_text(SMOKE.format(root=tmp_path, steps=6).replace("batch_size: 4", "batch_size: 8"))
+    rd2 = loop.run_dir(loop.load_config(str(cfg)))
+    assert rd2 != rd  # batch size is in the hash, so it is a new run

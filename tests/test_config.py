@@ -1,0 +1,45 @@
+import pytest
+
+from anyzoom.config import load_config
+from anyzoom.units import parse_bytes
+
+
+def test_parse_bytes():
+    assert parse_bytes("2TB") == 2 * 10**12
+    assert parse_bytes("1.5 TB") == 15 * 10**11
+    assert parse_bytes("512MiB") == 512 * 2**20
+    assert parse_bytes(10) == 10
+    with pytest.raises(ValueError):
+        parse_bytes("2 parsecs")
+
+
+def test_default_budget_fits_2tb():
+    cfg = load_config()
+    s = cfg.storage.sizes()
+    assert s["max_bytes"] == 2 * 10**12
+    assert s["cache_bytes"] + s["pool_bytes"] + s["runs_reserve_bytes"] <= s["max_bytes"]
+
+
+def test_budget_over_cap_is_refused():
+    with pytest.raises(ValueError, match="exceeds max_bytes"):
+        load_config(overrides=["storage.pool_bytes=1.9TB"])
+
+
+def test_hash_ignores_locations_but_not_model(tmp_path):
+    a = load_config(overrides=["storage.root=/a", "run.root=/x"])
+    b = load_config(overrides=["storage.root=/b", "run.root=/y", "train.num_workers=2"])
+    c = load_config(overrides=["model.conditioning=false"])
+    assert a.hash() == b.hash()
+    assert a.hash() != c.hash()
+
+
+def test_unknown_key_is_an_error():
+    with pytest.raises(KeyError):
+        load_config(overrides=["model.nonsense=1"])
+
+
+def test_merge_two_files(tmp_path):
+    (tmp_path / "a.yaml").write_text("model: {size: vit_b}\ntrain: {steps: 5}\n")
+    (tmp_path / "b.yaml").write_text("train: {steps: 7}\n")
+    cfg = load_config([tmp_path / "a.yaml", tmp_path / "b.yaml"])
+    assert cfg.model.size == "vit_b" and cfg.train.steps == 7

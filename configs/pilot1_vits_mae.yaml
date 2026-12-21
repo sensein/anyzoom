@@ -1,0 +1,14 @@
+# Pilot 1: ViT-S, MAE, 30 M samples (plan: GPU-hours by stage). Ablations as overrides:
+#   model.conditioning=false            conditioning off
+#   'data.geometries=[{name: slab, weight: 1, crop: [16,128,128], patch: [4,8,8]}]'   3-D only
+model:
+  size: vit_s
+  mask_ratio: 0.75
+train:
+  batch_size: 256           # L40S 48 GB fits batch 256 at about 1,024 tokens (estimate)
+  steps: 117000             # 30 M samples / 256
+  lr: 1.5e-4
+  warmup_steps: 2000
+  ckpt_every_s: 600
+run:
+  name: pilot1-vits-mae

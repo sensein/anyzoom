@@ -1,0 +1,38 @@
+import numpy as np
+import zarr
+
+from anyzoom.sources.dandi import Asset, mirror_path, select
+from anyzoom.sources.ngff import read_pyramid
+
+
+def _pyramid(fmt: int, unit: str):
+    store = zarr.storage.MemoryStore()
+    g = zarr.open_group(store=store, mode="w", zarr_format=fmt)
+    axes = [{"name": n, "type": "space", "unit": unit} for n in "zyx"]
+    datasets = []
+    for i in range(3):
+        g.create_array(str(i), shape=(8 >> i, 16 >> i, 16 >> i), chunks=(4, 4, 4), dtype="uint16")
+        datasets.append({"path": str(i), "coordinateTransformations": [{"type": "scale", "scale": [2.0 * 2**i] * 3}]})
+    ms = [{"version": "0.4", "axes": axes, "datasets": datasets}]
+    if fmt == 3:
+        g.attrs["ome"] = {"version": "0.5", "multiscales": ms}
+    else:
+        g.attrs["multiscales"] = ms
+    return g
+
+
+def test_read_pyramid_v2_um_and_v3_mm():
+    p = read_pyramid(_pyramid(2, "micrometer"))
+    assert [lv.voxel_um[0] for lv in p.levels] == [2.0, 4.0, 8.0]
+    q = read_pyramid(_pyramid(3, "millimeter"))
+    assert np.isclose(q.levels[0].voxel_um[0], 2000.0)
+    assert p.finest_level_for(5.0) == 1 and p.finest_level_for(1.0) == 0
+
+
+def test_select_and_mirror_path():
+    a = [Asset("000108", "sub-A/x_SPIM.ome.zarr", "u/", "zarr", "bf47be1a-4fed-4105-bcb4-c52534a45b82", 1),
+         Asset("000108", "sub-SChmi53/y_SPIM.ome.zarr", "v/", "zarr", "0000", 1)]
+    assert [x.path for x in select(a, ["*_SPIM.ome.zarr"], ["sub-SChmi53/*"])] == ["sub-A/x_SPIM.ome.zarr"]
+    assert str(mirror_path(a[0])) == "/orcd/data/dandi/002/s3dandiarchive/zarr/bf47be1a-4fed-4105-bcb4-c52534a45b82"
+    blob = Asset("000243", "sub-S01/anat/x.nii.gz", "w", "blob", "b04c765b-f437-4ee1-8614-3b3b304993cc", 1)
+    assert str(mirror_path(blob)).endswith("/002/s3dandiarchive/blobs/b04/c76/b04c765b-f437-4ee1-8614-3b3b304993cc")

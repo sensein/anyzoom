@@ -1,0 +1,11 @@
+# Pilot 2: ViT-B, MAE, 30 M samples. Set model.mask_ratio=0.5 for the CANVAS comparison.
+model:
+  size: vit_b
+  mask_ratio: 0.75
+train:
+  batch_size: 128           # per GPU; H100 can take 256
+  steps: 234000
+  lr: 1.5e-4
+  warmup_steps: 4000
+run:
+  name: pilot2-vitb-mae

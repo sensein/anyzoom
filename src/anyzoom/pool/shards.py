@@ -1,0 +1,141 @@
+"""Pool shards: tar files of sampled blocks (`.npy` + `.json` per block), sealed at `pack_bytes`, evicted oldest first.
+
+Layout under `<root>/pool/<worker>/`:
+
+    manifest.json              sealed shards, newest last
+    shard-<refresh>-<seq>.tar  one sealed shard
+    .open-<seq>.tar            the shard being written (never read by trainers)
+    writer.lock
+
+Several fillers can run at once, each in its own `<worker>` directory with an equal share of `pool_bytes`.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import tarfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+from ..cache.fsutil import LockFile, atomic_write_json, read_json
+
+
+class ShardWriter:
+    def __init__(self, root: str | os.PathLike, max_bytes: int, shard_bytes: int, refresh_id: int = 0):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.max_bytes = int(max_bytes)
+        self.shard_bytes = int(shard_bytes)
+        self.refresh_id = refresh_id
+        self.lock = LockFile(self.root / "writer.lock")
+        if not self.lock.acquire():
+            raise RuntimeError(f"{self.root} already has a pool writer: {self.lock.holder()}")
+        self.manifest_path = self.root / "manifest.json"
+        m = read_json(self.manifest_path, {"shards": []}) or {"shards": []}
+        self.shards = [s for s in m["shards"] if (self.root / s["name"]).exists()]
+        for stale in self.root.glob(".open-*.tar"):
+            stale.unlink(missing_ok=True)
+        self.seq = max((int(s["name"].split("-")[2].split(".")[0]) for s in self.shards), default=-1) + 1
+        self._tar = None
+        self._tmp: Path | None = None
+        self._bytes = 0
+        self._n = 0
+        self._datasets: dict[str, int] = {}
+        self._write_manifest()
+
+    @property
+    def sealed_bytes(self) -> int:
+        return sum(s["bytes"] for s in self.shards)
+
+    def _write_manifest(self) -> None:
+        atomic_write_json(self.manifest_path, {"shards": self.shards, "bytes": self.sealed_bytes,
+                                               "max_bytes": self.max_bytes, "updated": time.time()})
+        self.lock.heartbeat()
+
+    def _evict_for(self, incoming: int) -> None:
+        while self.shards and self.sealed_bytes + self._bytes + incoming > self.max_bytes:
+            victim = self.shards.pop(0)
+            self._write_manifest()
+            (self.root / victim["name"]).unlink(missing_ok=True)
+
+    def add(self, block: np.ndarray, meta: dict) -> None:
+        buf = io.BytesIO()
+        np.save(buf, np.ascontiguousarray(block), allow_pickle=False)
+        data = buf.getvalue()
+        js = json.dumps(meta, sort_keys=True).encode()
+        size = len(data) + len(js) + 2048  # tar headers
+        if self._tar is None:
+            self._evict_for(self.shard_bytes)
+            self._tmp = self.root / f".open-{self.seq:06d}.tar"
+            self._tar = tarfile.open(self._tmp, "w")
+        for name, payload in ((f"{self._n:06d}.npy", data), (f"{self._n:06d}.json", js)):
+            info = tarfile.TarInfo(name)
+            info.size = len(payload)
+            info.mtime = int(time.time())
+            self._tar.addfile(info, io.BytesIO(payload))
+        self._n += 1
+        self._bytes += size
+        self._datasets[meta.get("dataset", "")] = self._datasets.get(meta.get("dataset", ""), 0) + 1
+        if self._bytes >= self.shard_bytes:
+            self.seal()
+
+    def seal(self) -> None:
+        if self._tar is None:
+            return
+        self._tar.close()
+        with open(self._tmp, "rb+") as f:
+            os.fsync(f.fileno())
+        name = f"shard-{self.refresh_id:04d}-{self.seq:06d}.tar"
+        os.replace(self._tmp, self.root / name)
+        self.shards.append({"name": name, "bytes": (self.root / name).stat().st_size, "blocks": self._n,
+                            "datasets": self._datasets, "sealed": time.time(), "refresh": self.refresh_id})
+        self.seq += 1
+        self._tar, self._tmp, self._bytes, self._n, self._datasets = None, None, 0, 0, {}
+        self._write_manifest()
+
+    def close(self) -> None:
+        self.seal()
+        self.lock.release()
+
+
+def list_shards(pool_root: str | os.PathLike) -> list[Path]:
+    """All sealed shards of every filler under a pool root, oldest first."""
+    out = []
+    for m in sorted(Path(pool_root).glob("*/manifest.json")):
+        for s in (read_json(m, {"shards": []}) or {"shards": []})["shards"]:
+            out.append((s["sealed"], m.parent / s["name"]))
+    return [p for _, p in sorted(out)]
+
+
+def read_shard(path: str | os.PathLike) -> list[tuple[np.ndarray, dict]]:
+    """Load every block of a shard. Returns [] if the shard was evicted meanwhile."""
+    blocks: dict[str, dict] = {}
+    try:
+        with tarfile.open(path, "r") as tar:
+            for member in tar:
+                stem, ext = member.name.rsplit(".", 1)
+                payload = tar.extractfile(member).read()
+                if ext == "npy":
+                    blocks.setdefault(stem, {})["x"] = np.load(io.BytesIO(payload), allow_pickle=False)
+                elif ext == "json":
+                    blocks.setdefault(stem, {})["meta"] = json.loads(payload)
+    except FileNotFoundError:
+        return []
+    return [(b["x"], b["meta"]) for _, b in sorted(blocks.items()) if "x" in b and "meta" in b]
+
+
+def pool_stats(pool_root: str | os.PathLike) -> dict:
+    total, n, blocks, per = 0, 0, 0, {}
+    for m in Path(pool_root).glob("*/manifest.json"):
+        d = read_json(m, {"shards": []}) or {"shards": []}
+        for s in d["shards"]:
+            total += s["bytes"]
+            n += 1
+            blocks += s["blocks"]
+            for k, v in s.get("datasets", {}).items():
+                per[k] = per.get(k, 0) + v
+    return {"shards": n, "blocks": blocks, "bytes": total, "blocks_per_dataset": per}

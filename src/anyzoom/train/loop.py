@@ -1,0 +1,265 @@
+"""MAE pretraining loop: single GPU or DDP (torchrun), restart-safe on preemptible partitions.
+
+Follows allineate's training conventions (train/README.md there):
+
+* The run directory is `run.root/run.name-<config hash[:10]>` (or `run.id`); resubmitting a config resumes it, and a
+  finished run (DONE.json) exits at once. On every start `run.json` must match the config hash and the global batch,
+  so a restart on a different number of GPUs keeps the same optimisation (elastic world size).
+* Checkpoints every `ckpt_every_s` seconds, fsynced then renamed; `keep_ckpts` kept; an unreadable newest checkpoint
+  falls back to the previous one. Preemption on mit_preemptable is a hard kill, so this interval bounds the loss.
+* A STOP file in the run directory (touched by the batch script on the time-limit signal) makes the trainer
+  checkpoint at the next step and exit with code 3, and the script requeues the job.
+* Checkpoints and logs are checked against `storage.runs_reserve_bytes`, part of the 2 TB budget.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import torch
+import torch.distributed as dist
+from torch.utils.data import DataLoader
+
+from ..config import Config, load_config, resolve_path
+from ..data.dataset import PoolBatches, wait_for_pool
+from ..model.mae import MAE
+from ..model.vit import build_encoder
+from ..storage import Layout, dir_bytes
+
+EXIT_REQUEUE = 3
+
+
+def run_dir(cfg: Config) -> Path:
+    suffix = cfg.run.id or cfg.hash()[:10]
+    return resolve_path(cfg.run.root) / f"{cfg.run.name}-{suffix}"
+
+
+def _git_commit() -> dict:
+    here = Path(__file__).resolve().parent
+    try:
+        commit = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                timeout=10).stdout.strip()
+        dirty = bool(subprocess.run(["git", "-C", str(here), "status", "--porcelain"], capture_output=True, text=True,
+                                    timeout=10).stdout.strip())
+        return {"commit": commit, "dirty": dirty}
+    except Exception:
+        return {"commit": "", "dirty": None}
+
+
+def _atomic_save(obj, path: Path) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        torch.save(obj, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _checkpoints(rd: Path) -> list[Path]:
+    return sorted((rd / "checkpoints").glob("ckpt-*.pt"))
+
+
+def _load_latest(rd: Path, log) -> dict | None:
+    for path in reversed(_checkpoints(rd)):
+        try:
+            return torch.load(path, map_location="cpu", weights_only=False)
+        except Exception as exc:
+            log(f"checkpoint {path.name} unreadable ({exc!r}); trying the previous one")
+    return None
+
+
+def lr_at(step: int, cfg: Config, base_lr: float) -> float:
+    t = cfg.train
+    if step < t.warmup_steps:
+        return base_lr * (step + 1) / t.warmup_steps
+    progress = (step - t.warmup_steps) / max(1, t.steps - t.warmup_steps)
+    return base_lr * 0.5 * (1 + math.cos(math.pi * min(progress, 1.0)))
+
+
+def main(config: str | list, overrides: list[str], print_run_dir: bool = False, print_config: bool = False) -> int:
+    cfg = load_config(config, overrides)
+    rd = run_dir(cfg)
+    if print_run_dir:
+        print(rd)
+        return 0
+    if print_config:
+        print(json.dumps({"hash": cfg.hash(), "config": cfg.to_dict()}, indent=1))
+        return 0
+
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    ddp = world > 1
+    if ddp:
+        dist.init_process_group("nccl" if torch.cuda.is_available() else "gloo")
+    device = torch.device(f"cuda:{local_rank}" if torch.cuda.is_available() else "cpu")
+    if device.type == "cuda":
+        torch.cuda.set_device(device)
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    is_main = rank == 0
+
+    def log(msg: str) -> None:
+        if is_main:
+            print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+    lay = Layout.from_config(cfg)
+    global_batch = cfg.train.batch_size * world
+    identity = {"config_hash": cfg.hash(), "global_batch": global_batch}
+    if is_main:
+        (rd / "checkpoints").mkdir(parents=True, exist_ok=True)
+        (rd / "REQUEUE").unlink(missing_ok=True)
+        if (rd / "DONE.json").exists():
+            log(f"{rd} is finished; nothing to do")
+            return 0
+        rj = rd / "run.json"
+        if rj.exists():
+            old = json.loads(rj.read_text())
+            for k, v in identity.items():
+                if old.get(k) != v:
+                    raise SystemExit(f"{rd}: {k} {old.get(k)} differs from this run's {v}; choose a new run.id")
+        (rd / "config.yaml").write_text(json.dumps(cfg.to_dict(), indent=1))
+    if ddp:
+        dist.barrier()
+        if (rd / "DONE.json").exists():
+            return 0
+
+    patches = [g.patch for g in cfg.data.geometries]
+    encoder = build_encoder(cfg.model, patches)
+    model = MAE(encoder, patches, cfg.model.decoder_dim, cfg.model.decoder_depth, cfg.model.mask_ratio,
+                cfg.model.norm_pix_loss).to(device)
+    n_params = sum(p.numel() for p in encoder.parameters())
+    base_lr = cfg.train.lr * global_batch / 256
+    decay = [p for n, p in model.named_parameters() if p.ndim >= 2 and not n.startswith("encoder.cond.modality")]
+    no_decay = [p for n, p in model.named_parameters() if not (p.ndim >= 2 and not n.startswith("encoder.cond.modality"))]
+    opt = torch.optim.AdamW([{"params": decay, "weight_decay": cfg.train.weight_decay},
+                             {"params": no_decay, "weight_decay": 0.0}], lr=base_lr, betas=(0.9, 0.95),
+                            fused=device.type == "cuda")
+    step = 0
+    state = _load_latest(rd, log)
+    if state is not None:
+        model.load_state_dict(state["model"])
+        opt.load_state_dict(state["opt"])
+        step = state["step"]
+        log(f"resumed from step {step}")
+    # each step uses one patch shape, so the other shapes' embedding and prediction layers get no gradient
+    net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
+                                                    find_unused_parameters=True) if ddp else model
+    if cfg.train.compile:
+        net = torch.compile(net, dynamic=True)
+
+    if is_main:
+        info = {**identity, **_git_commit(), "encoder_params": n_params, "world_size": world,
+                "host": socket.gethostname(), "slurm_job": os.environ.get("SLURM_JOB_ID", ""),
+                "restart": os.environ.get("SLURM_RESTART_COUNT", "0"), "resumed_step": step,
+                "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+                "pool": str(lay.pool)}
+        (rd / "run.json").write_text(json.dumps(info, indent=1))
+        with open(rd / "starts.jsonl", "a") as f:
+            f.write(json.dumps({**info, "time": time.time()}) + "\n")
+        log(f"run {rd}; encoder {n_params / 1e6:.1f} M parameters; global batch {global_batch}; base lr {base_lr:.2e}")
+
+    wait_for_pool(lay.pool, cfg.data.min_pool_shards, log=log)
+    ds = PoolBatches(lay.pool, cfg.data, cfg.model.modalities, cfg.train.batch_size, seed=cfg.train.seed,
+                     rank=rank, world=world, start_step=step)
+    loader = DataLoader(ds, batch_size=None, num_workers=cfg.train.num_workers, pin_memory=device.type == "cuda",
+                        persistent_workers=cfg.train.num_workers > 0,
+                        prefetch_factor=4 if cfg.train.num_workers > 0 else None)
+    amp = cfg.train.amp == "bf16" and device.type == "cuda"
+    reserve = cfg.storage.sizes()["runs_reserve_bytes"]
+
+    def save(final: bool = False) -> None:
+        if not is_main:
+            return
+        path = rd / "checkpoints" / f"ckpt-{step:08d}.pt"
+        _atomic_save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step, "identity": identity,
+                      "config": cfg.to_dict()}, path)
+        for old in _checkpoints(rd)[: -cfg.train.keep_ckpts]:
+            old.unlink(missing_ok=True)
+        if final:
+            _atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step},
+                         rd / "encoder.pt")
+        used = dir_bytes(lay.runs) + (dir_bytes(lay.logs) if lay.logs.exists() else 0)
+        if used > reserve:
+            log(f"WARNING: runs and logs use {used / 1e9:.1f} GB, over the reserve of {reserve / 1e9:.0f} GB; "
+                f"keeping only the newest checkpoint")
+            for old in _checkpoints(rd)[:-1]:
+                old.unlink(missing_ok=True)
+
+    last_ckpt = time.monotonic()
+    t_log, n_log, wait_log = time.monotonic(), 0, 0.0
+    metrics = open(rd / "metrics.jsonl", "a") if is_main else None
+    model.train()
+    it = iter(loader)
+    stop_flag = torch.zeros(1, device=device)
+    while step < cfg.train.steps:
+        t0 = time.monotonic()
+        batch = next(it)
+        wait_log += time.monotonic() - t0
+        x = batch["image"].to(device, non_blocking=True)
+        sp = batch["spacing_um"].to(device, non_blocking=True)
+        lv = batch["level"].to(device, non_blocking=True)
+        md = batch["modality"].to(device, non_blocking=True)
+        patch = batch["patch"].tolist()
+        for group in opt.param_groups:
+            group["lr"] = lr_at(step, cfg, base_lr)
+        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
+            loss, info = net(x, sp, lv, md, patch)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+        step += 1
+        n_log += x.shape[0]
+        if step % cfg.train.log_every == 0 or step == cfg.train.steps:
+            dt = time.monotonic() - t_log
+            rec = {"step": step, "loss": loss.item(), "lr": opt.param_groups[0]["lr"], "grad_norm": gnorm.item(),
+                   "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt, "geometry": batch["geometry"],
+                   "tokens": info["tokens"], "time": time.time()}
+            if device.type == "cuda":
+                rec["max_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
+            if metrics:
+                metrics.write(json.dumps(rec) + "\n")
+                metrics.flush()
+            log(" ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in rec.items()
+                         if k != "time"))
+            t_log, n_log, wait_log = time.monotonic(), 0, 0.0
+        # the stop / checkpoint decision is made on rank 0 and shared, so every rank takes the same step
+        if is_main:
+            want_stop = (rd / "STOP").exists()
+            want_ckpt = time.monotonic() - last_ckpt > cfg.train.ckpt_every_s
+            stop_flag.fill_(2.0 if want_stop else (1.0 if want_ckpt else 0.0))
+        if ddp:
+            dist.broadcast(stop_flag, 0)
+        flag = int(stop_flag.item())
+        if flag >= 1:
+            save()
+            last_ckpt = time.monotonic()
+        if flag == 2:
+            log(f"STOP: checkpointed at step {step}; exiting {EXIT_REQUEUE} for requeue")
+            if is_main:
+                (rd / "STOP").unlink(missing_ok=True)
+                (rd / "REQUEUE").write_text(str(step))  # torchrun hides the exit code; the batch script reads this
+            if ddp:
+                dist.barrier()
+                dist.destroy_process_group()
+            return EXIT_REQUEUE
+    save(final=True)
+    if is_main:
+        (rd / "DONE.json").write_text(json.dumps({"step": step, "time": time.time()}))
+        log(f"done at step {step}; encoder weights in {rd / 'encoder.pt'}")
+    if ddp:
+        dist.barrier()
+        dist.destroy_process_group()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main([sys.argv[1]], sys.argv[2:]))

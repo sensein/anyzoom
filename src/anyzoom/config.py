@@ -1,0 +1,265 @@
+"""Configuration: dataclass defaults, then a YAML file, then `key.sub=value` overrides.
+
+Values are parsed as YAML, `${VAR}` and `${VAR:-default}` expand from the environment, and unknown keys are errors.
+The config hash covers what changes a training result; it leaves out locations (`storage`, `run`), fetch settings and
+logging cadence, so the same experiment resubmitted from another scratch directory resumes the same run.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .units import parse_bytes
+
+
+@dataclass
+class StorageConfig:
+    # Root on BCS group flash scratch, for example /orcd/scratch/bcs/<NNN>/<user>/anyzoom.
+    root: str = "${ANYZOOM_ROOT}"
+    # Hard ceiling on everything anyzoom keeps under root. The three parts below must fit inside it.
+    max_bytes: str = "2TB"
+    cache_bytes: str = "300GB"  # raw range responses (fetch cache)
+    pool_bytes: str = "1.5TB"  # decoded, sampled blocks that trainers read
+    runs_reserve_bytes: str = "200GB"  # checkpoints and logs; not evicted, only checked
+    pack_bytes: str = "512MiB"  # size at which a cache pack or pool shard is sealed
+
+    def sizes(self) -> dict[str, int]:
+        return {k: parse_bytes(getattr(self, k)) for k in
+                ("max_bytes", "cache_bytes", "pool_bytes", "runs_reserve_bytes", "pack_bytes")}
+
+    def validate(self) -> None:
+        s = self.sizes()
+        parts = s["cache_bytes"] + s["pool_bytes"] + s["runs_reserve_bytes"]
+        if parts > s["max_bytes"]:
+            raise ValueError(
+                f"storage: cache_bytes + pool_bytes + runs_reserve_bytes = {parts} bytes exceeds max_bytes = "
+                f"{s['max_bytes']} bytes; lower one of them")
+        if s["pack_bytes"] * 4 > min(s["cache_bytes"], s["pool_bytes"]):
+            raise ValueError("storage: pack_bytes must be at most a quarter of cache_bytes and pool_bytes")
+
+
+@dataclass
+class DatasetConfig:
+    name: str = ""
+    # Either a DANDI dandiset (assets listed from the public bucket) or explicit Zarr URLs.
+    dandiset: str = ""
+    version: str = "draft"
+    include: list[str] = field(default_factory=lambda: ["*.ome.zarr"])
+    exclude: list[str] = field(default_factory=list)
+    urls: list[str] = field(default_factory=list)
+    modality: str = "unknown"
+    weight: float = 1.0  # multiplies the dataset's sampling probability
+    max_assets: int = 0  # 0: all matching assets
+
+
+@dataclass
+class SourcesConfig:
+    s3_base: str = "https://dandiarchive.s3.amazonaws.com"
+    # The ORCD DANDI mirror. Blobs are kept current nightly; Zarr copies stopped in May 2026, so a mirrored Zarr is
+    # used only if `anyzoom mirror-check` found it matching the bucket (use_mirror: auto).
+    mirror_root: str = "/orcd/data/dandi"
+    use_mirror: str = "auto"  # auto | never | always
+    mirror_report: str = "${ANYZOOM_ROOT}/mirror/report.json"
+    # writer: this process fetches misses and stores them (the DTN job); client: ask the DTN job through the request
+    # queue and wait; direct: fetch without caching.
+    fetch_mode: str = "writer"
+    fetch_workers: int = 16
+    client_timeout_s: float = 600.0
+    client_fallback_direct: bool = True
+    datasets: list[DatasetConfig] = field(default_factory=list)
+
+
+@dataclass
+class PoolConfig:
+    block: list[int] = field(default_factory=lambda: [64, 256, 256])  # z, y, x voxels at the sampled level
+    dataset_power: float = 0.5  # dataset probability proportional to (number of blocks) ** power
+    min_share: float = 0.05
+    tissue_fraction: float = 0.85  # share of blocks kept only if they pass the content test
+    max_level_voxel_um: float = 2000.0
+    seed: int = 0
+    readers: int = 8  # blocks read concurrently by the filler
+
+
+@dataclass
+class GeometryConfig:
+    name: str = "slab"
+    weight: float = 1.0
+    crop: list[int] = field(default_factory=lambda: [16, 128, 128])
+    patch: list[int] = field(default_factory=lambda: [4, 8, 8])
+
+
+@dataclass
+class DataConfig:
+    geometries: list[GeometryConfig] = field(default_factory=lambda: [
+        GeometryConfig("plane", 0.3, [1, 256, 256], [1, 8, 8]),
+        GeometryConfig("slab", 0.5, [16, 128, 128], [4, 8, 8]),
+        GeometryConfig("cube", 0.2, [80, 80, 80], [8, 8, 8]),
+    ])
+    zoom: list[float] = field(default_factory=lambda: [1.0, 2.0])  # continuous magnification, log-uniform
+    crops_per_block: int = 16
+    min_pool_shards: int = 4  # trainers wait until the pool has this many shards
+    augment: dict[str, Any] = field(default_factory=lambda: {
+        "log_prob": 0.5, "window_lo": [0.5, 5.0], "window_hi": [95.0, 99.9], "gamma": [0.5, 2.0],
+        "quantize8_prob": 0.3, "noise_sigma": [0.01, 0.4], "bias_prob": 0.3, "bias_sigma": 0.2,
+        "missing_prob": 0.05, "invert_prob": 0.5, "monotone_prob": 0.3,
+        "invert_modalities": ["ct", "mri", "xray"],
+    })
+
+
+@dataclass
+class ModelConfig:
+    size: str = "vit_s"  # vit_s | vit_b | vit_l
+    dim: int = 0  # 0: from size
+    depth: int = 0
+    heads: int = 0
+    modalities: list[str] = field(default_factory=lambda: ["unknown", "lightsheet", "xray", "ct", "mri", "dmri", "oct"])
+    modality_dropout: float = 0.3
+    conditioning: bool = True  # adaptive layer norm on log2 voxel size and level; off for the ablation
+    rope_min_um: float = 1.0
+    rope_max_um: float = 10000.0
+    decoder_dim: int = 384
+    decoder_depth: int = 4
+    mask_ratio: float = 0.75
+    norm_pix_loss: bool = True
+
+
+@dataclass
+class TrainConfig:
+    steps: int = 30000
+    batch_size: int = 128  # per GPU
+    num_workers: int = 8
+    lr: float = 1.5e-4  # for a global batch of 256; scaled linearly
+    weight_decay: float = 0.05
+    warmup_steps: int = 1000
+    amp: str = "bf16"  # bf16 | none
+    log_every: int = 50
+    ckpt_every_s: float = 600.0
+    keep_ckpts: int = 2
+    seed: int = 0
+    compile: bool = False
+
+
+@dataclass
+class RunConfig:
+    root: str = "${ANYZOOM_ROOT}/runs"
+    name: str = "pilot"
+    id: str = ""  # replaces the config hash in the run directory name
+
+
+@dataclass
+class Config:
+    storage: StorageConfig = field(default_factory=StorageConfig)
+    sources: SourcesConfig = field(default_factory=SourcesConfig)
+    pool: PoolConfig = field(default_factory=PoolConfig)
+    data: DataConfig = field(default_factory=DataConfig)
+    model: ModelConfig = field(default_factory=ModelConfig)
+    train: TrainConfig = field(default_factory=TrainConfig)
+    run: RunConfig = field(default_factory=RunConfig)
+
+    # sections and keys left out of the hash
+    _UNHASHED = {"storage": None, "run": None, "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
+                 "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base"},
+                 "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile"},
+                 "pool": {"readers"}}
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
+
+    def hash(self) -> str:
+        d = self.to_dict()
+        for section, keys in self._UNHASHED.items():
+            if keys is None:
+                d.pop(section, None)
+            else:
+                for k in keys:
+                    d[section].pop(k, None)
+        return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
+
+
+_ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def expand_env(value: str, strict: bool = True) -> str:
+    def sub(m: re.Match) -> str:
+        name, default = m.group(1), m.group(2)
+        if name in os.environ:
+            return os.environ[name]
+        if default is not None:
+            return default
+        if strict:
+            raise KeyError(f"environment variable {name} is not set (needed for {value!r})")
+        return m.group(0)
+    return _ENV.sub(sub, value)
+
+
+def _build(cls, data: dict[str, Any], where: str):
+    fields = {f.name: f for f in dataclasses.fields(cls)}
+    kwargs = {}
+    for key, value in data.items():
+        if key not in fields:
+            raise KeyError(f"unknown config key {where}{key}")
+        ftype = fields[key].type
+        default = fields[key].default_factory() if fields[key].default_factory is not dataclasses.MISSING else None
+        if dataclasses.is_dataclass(default):
+            kwargs[key] = _build(type(default), value or {}, f"{where}{key}.")
+        elif key == "datasets":
+            kwargs[key] = [_build(DatasetConfig, v, f"{where}{key}[{i}].") for i, v in enumerate(value or [])]
+        elif key == "geometries":
+            kwargs[key] = [_build(GeometryConfig, v, f"{where}{key}[{i}].") for i, v in enumerate(value or [])]
+        else:
+            del ftype
+            kwargs[key] = value
+    return cls(**kwargs)
+
+
+def _merge(base: dict, update: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in update.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict) and k not in ("augment",):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _set_dotted(d: dict, dotted: str, value: Any) -> None:
+    parts = dotted.split(".")
+    cur = d
+    for p in parts[:-1]:
+        if p not in cur or not isinstance(cur[p], dict):
+            raise KeyError(f"unknown config key {dotted}")
+        cur = cur[p]
+    if parts[-1] not in cur:
+        raise KeyError(f"unknown config key {dotted}")
+    cur[parts[-1]] = value
+
+
+def load_config(path: str | os.PathLike | list | None = None, overrides: list[str] | None = None) -> Config:
+    """Load one config file or several (later files merge over earlier ones), then apply overrides."""
+    data = Config().to_dict()
+    paths = [] if path is None else ([path] if isinstance(path, (str, os.PathLike)) else list(path))
+    for p in paths:
+        with open(p) as f:
+            data = _merge(data, yaml.safe_load(f) or {})
+    for item in overrides or []:
+        if "=" not in item:
+            raise ValueError(f"override must be key=value: {item!r}")
+        k, v = item.split("=", 1)
+        _set_dotted(data, k, yaml.safe_load(v))
+    cfg = _build(Config, data, "")
+    cfg.storage.validate()
+    return cfg
+
+
+def resolve_path(value: str) -> Path:
+    return Path(expand_env(value)).expanduser()

@@ -1,0 +1,42 @@
+# Pilot pretraining sources and budget (plan: "Data: sources, streaming and sampling" and "Staged plan").
+# ANYZOOM_ROOT must point at your directory on BCS group flash scratch, e.g. /orcd/scratch/bcs/<NNN>/$USER/anyzoom
+# (orcd_storage.py in the orcd-remote skill lists the <NNN> shard you can write).
+storage:
+  root: ${ANYZOOM_ROOT}
+  max_bytes: 2TB            # hard ceiling for everything under root
+  cache_bytes: 300GB        # raw range responses on the transfer node
+  pool_bytes: 1.5TB         # sampled blocks for trainers
+  runs_reserve_bytes: 200GB # checkpoints and logs
+  pack_bytes: 512MiB
+
+sources:
+  fetch_mode: writer        # the transfer-node job; compute jobs override with sources.fetch_mode=client
+  use_mirror: auto          # use an ORCD mirror copy only where `anyzoom mirror-check` found it current
+  datasets:
+    - name: dandi-000108
+      dandiset: "000108"
+      include: ["sub-*/ses-*/micr/*_SPIM.ome.zarr"]
+      # held out from pretraining: donor SChmi53 and slab 156 (allineate splits.json)
+      exclude: ["sub-SChmi53/*", "*_sample-156_*"]
+      modality: lightsheet
+    - name: dandi-000243
+      dandiset: "000243"
+      include: ["sub-*/anat/*.ome.zarr"]
+      modality: mri
+    - name: linc-001278-hipct
+      dandiset: "001278"
+      # Hb2 HiP-CT for pretraining; Hb1 carries the fibre segmentation and is held out
+      include: ["sourcedata/raw/sub-Hb2/micr/*_XPCT.ome.zarr"]
+      exclude: ["*sub-Hb1*"]
+      modality: xray
+
+pool:
+  block: [64, 256, 256]
+  dataset_power: 0.5
+  min_share: 0.05
+  tissue_fraction: 0.85
+  readers: 16
+
+run:
+  root: ${ANYZOOM_ROOT}/runs
+  name: pilot

@@ -1,0 +1,48 @@
+#!/bin/bash
+# Multi-GPU pretraining on one node with DDP (torchrun). Same arguments as train.sbatch. The global batch is
+# batch_size x GPUs and is part of the run's identity: a restart on another GPU count is refused, so keep --gres fixed
+# or set train.batch_size to keep the product constant.
+#   sbatch --gres=gpu:h100:4 -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/train_multi.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml
+#SBATCH -J anyzoom-train-ddp
+#SBATCH -p mit_preemptable,mit_normal_gpu
+#SBATCH -N 1
+#SBATCH --gres=gpu:h100:4
+#SBATCH -c 32
+#SBATCH --mem=256G
+#SBATCH -t 06:00:00
+#SBATCH --requeue
+#SBATCH --signal=B:USR1@120
+#SBATCH --open-mode=append
+#SBATCH -o %x-%j.out
+
+GUARD=${ANYZOOM_ALLOC_GUARD:-$HOME/.orcd-jobs/orcd_alloc_guard.py}
+[ -f "$GUARD" ] || { echo "allocation guard not found at $GUARD (set ANYZOOM_ALLOC_GUARD)" >&2; exit 1; }
+"$HOME/.local/bin/uv" run --quiet "$GUARD" || exit 1
+
+set -uo pipefail
+. "${ANYZOOM_REPO:-$SLURM_SUBMIT_DIR}/slurm/env.sh"
+cd "$ANYZOOM_REPO"
+# Arguments: one or more config files (merged in order), then key=value overrides.
+ARGS=()
+for a in "$@"; do case "$a" in *.yaml|*.yml) ARGS+=(-c "$a") ;; *) ARGS+=("$a") ;; esac; done
+[ ${#ARGS[@]} -gt 0 ] || { echo "usage: $(basename "$0") CONFIG [CONFIG2 ...] [key=value ...]" >&2; exit 1; }
+NGPU=${SLURM_GPUS_ON_NODE:-$(nvidia-smi -L | wc -l)}
+export TMPDIR=${ANYZOOM_JOB_TMP:-/tmp}/anyzoom-${SLURM_JOB_ID:-$$} OMP_NUM_THREADS=4
+mkdir -p "$TMPDIR"
+RUN_DIR=$("$PY" -m anyzoom.cli train "${ARGS[@]}" --run-dir) || exit 1
+mkdir -p "$RUN_DIR"
+echo "run dir $RUN_DIR on $NGPU GPUs"
+SIG=
+trap 'SIG=USR1; touch "$RUN_DIR/STOP"' USR1
+trap 'SIG=TERM; touch "$RUN_DIR/STOP"' TERM
+"$ANYZOOM_ENV/bin/torchrun" --standalone --nproc_per_node "$NGPU" -m anyzoom.cli train "${ARGS[@]}" &
+PID=$!
+while true; do wait $PID; rc=$?; kill -0 $PID 2>/dev/null || break; done
+echo "trainer exit $rc"
+rm -rf "$TMPDIR"
+# torchrun turns the trainer's exit code 3 into 1, so the trainer leaves a REQUEUE marker instead
+if [ -f "$RUN_DIR/REQUEUE" ] && [ "$SIG" != TERM ] && [ -n "${SLURM_JOB_ID:-}" ]; then
+    rm -f "$RUN_DIR/REQUEUE"
+    scontrol requeue "$SLURM_JOB_ID" && echo "requeued $SLURM_JOB_ID"
+fi
+exit $rc

@@ -1,0 +1,151 @@
+"""Command line: `anyzoom <command> -c CONFIG [-c CONFIG2] [key=value ...]`.
+
+  storage        show usage of the anyzoom root against the 2 TB budget
+  assets         list the assets each configured dataset selects
+  mirror-check   compare the ORCD DANDI mirror with the bucket for the selected assets
+  fetchd         run the transfer-node job (fetch cache owner; --fill also fills the pool)
+  fill           fill the pool without serving requests
+  pool           show pool contents
+  train          pretrain (needs the `train` extra)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .config import load_config, resolve_path
+from .units import format_bytes
+
+
+def _cfg(args):
+    return load_config(args.config, args.overrides)
+
+
+def cmd_storage(args) -> int:
+    from .storage import usage
+    u = usage(_cfg(args))
+    if args.json:
+        print(json.dumps(u, indent=1))
+    else:
+        print(f"root {u['root']}: {format_bytes(u['total_bytes'])} of {format_bytes(u['max_bytes'])}")
+        print(f"  cache {format_bytes(u['cache']['bytes'])} / {format_bytes(u['cache']['cap'])} ({u['cache']['packs']} packs)")
+        print(f"  pool  {format_bytes(u['pool']['bytes'])} / {format_bytes(u['pool']['cap'])} "
+              f"({u['pool']['shards']} shards, {u['pool']['blocks']} blocks)")
+        print(f"  runs+logs {format_bytes(u['runs_logs']['bytes'])} / {format_bytes(u['runs_logs']['reserve'])}")
+        if u["over_budget"]:
+            print("  OVER BUDGET")
+    return 1 if u["over_budget"] else 0
+
+
+def cmd_assets(args) -> int:
+    from .pool.fill import resolve_sources
+    for s in resolve_sources(_cfg(args)):
+        print(f"{s.name} ({s.modality}): {len(s.assets)} Zarr assets, {format_bytes(s.bytes)}")
+        for a in s.assets[: args.show]:
+            print(f"  {a.path}  {format_bytes(a.size)}  {a.url}")
+    return 0
+
+
+def cmd_mirror_check(args) -> int:
+    from .sources.dandi import list_assets, load_partitions, select
+    from .sources.mirror import check_assets
+    cfg = _cfg(args)
+    parts = load_partitions(args.partitions)
+    assets = []
+    for ds in cfg.sources.datasets:
+        if ds.dandiset:
+            sel = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude,
+                         ds.max_assets)
+            assets += sel[: args.max_per_dataset] if args.max_per_dataset else sel
+    results = check_assets(assets, parts, cfg.sources.mirror_root, sample=args.sample, workers=args.workers,
+                           report=resolve_path(cfg.sources.mirror_report))
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    print(json.dumps({"checked": len(results), "status": counts,
+                      "report": str(resolve_path(cfg.sources.mirror_report))}, indent=1))
+    for r in results[: args.show]:
+        print(r["status"], r["asset"], {k: r[k] for k in ("sampled", "missing", "size_differs", "metadata_differs")
+                                        if k in r})
+    return 0
+
+
+def cmd_fetchd(args) -> int:
+    from .fetchd import serve
+    serve(_cfg(args), fill=args.fill, worker=args.worker, n_workers=args.workers, refresh_id=args.refresh,
+          max_blocks=args.max_blocks, idle_exit_s=args.idle_exit)
+    return 0
+
+
+def cmd_fill(args) -> int:
+    from .fetchd import make_fetcher
+    from .pool.fill import Filler
+    from .storage import Layout
+    cfg = _cfg(args)
+    lay = Layout.from_config(cfg)
+    fetcher = make_fetcher(cfg)
+    filler = Filler(cfg, fetcher, lay.pool, worker=args.worker, n_workers=args.workers, refresh_id=args.refresh)
+    filler.install_signals()
+    try:
+        filler.run(max_blocks=args.max_blocks)
+    finally:
+        filler.close()
+        fetcher.close()
+    return 0
+
+
+def cmd_pool(args) -> int:
+    from .pool.shards import pool_stats
+    from .storage import Layout
+    print(json.dumps(pool_stats(Layout.from_config(_cfg(args)).pool), indent=1))
+    return 0
+
+
+def cmd_train(args) -> int:
+    from .train.loop import main as train_main
+    return train_main(args.config, args.overrides, print_run_dir=args.run_dir, print_config=args.print_config)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="anyzoom", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def add(name, fn, **kw):
+        sp = sub.add_parser(name, **kw)
+        sp.add_argument("--config", "-c", required=True, action="append",
+                        help="config file; repeat to merge several, later ones win")
+        sp.add_argument("overrides", nargs="*", help="key.sub=value")
+        sp.set_defaults(fn=fn)
+        return sp
+
+    s = add("storage", cmd_storage)
+    s.add_argument("--json", action="store_true")
+    s = add("assets", cmd_assets)
+    s.add_argument("--show", type=int, default=3)
+    s = add("mirror-check", cmd_mirror_check)
+    s.add_argument("--sample", type=int, default=200, help="objects sampled per Zarr store")
+    s.add_argument("--workers", type=int, default=8)
+    s.add_argument("--max-per-dataset", type=int, default=0)
+    s.add_argument("--partitions", default=None, help="partitions.json of the mirror (default: the live one on ORCD)")
+    s.add_argument("--show", type=int, default=10)
+    for name, fn in (("fetchd", cmd_fetchd), ("fill", cmd_fill)):
+        s = add(name, fn)
+        s.add_argument("--worker", type=int, default=0)
+        s.add_argument("--workers", type=int, default=1, help="number of fillers sharing the pool cap")
+        s.add_argument("--refresh", type=int, default=0, help="pool refresh id (recorded with checkpoints)")
+        s.add_argument("--max-blocks", type=int, default=0)
+        if name == "fetchd":
+            s.add_argument("--fill", action="store_true", help="also fill the pool")
+            s.add_argument("--idle-exit", type=float, default=0.0, help="exit after this many idle seconds")
+    add("pool", cmd_pool)
+    s = add("train", cmd_train)
+    s.add_argument("--run-dir", action="store_true", help="print the run directory and exit")
+    s.add_argument("--print-config", action="store_true")
+    args = p.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

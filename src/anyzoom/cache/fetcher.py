@@ -1,0 +1,170 @@
+"""Object access for the data jobs: local mirror first, then the shared cache, then the network.
+
+Three modes, set by `sources.fetch_mode`:
+
+* ``writer``: this process owns the pack cache (the job on the data transfer node). Misses are fetched and stored.
+* ``client``: another job owns the cache. Misses are sent to it through the request queue; the reply says where in
+  the cache each object landed, and the client reads it from there. After `timeout` the client can fetch directly
+  (``client_fallback_direct``) without storing.
+* ``direct``: no cache; for tests and one-off reads.
+
+Objects that do not exist (absent Zarr chunks, which Zarr reads as fill value) are remembered as such, so a sparse
+array does not cost a request per empty chunk on every pass.
+"""
+
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import http
+from .packstore import PackReader, PackWriter
+from .queue import RequestQueue
+
+_MISSING = "404|"
+
+
+def read_local(path: Path, byte_range: tuple | None) -> bytes | None:
+    try:
+        with open(path, "rb") as f:
+            if byte_range is None:
+                return f.read()
+            kind = byte_range[0]
+            if kind == "range":
+                return os.pread(f.fileno(), byte_range[2] - byte_range[1], byte_range[1])
+            if kind == "offset":
+                f.seek(byte_range[1])
+                return f.read()
+            size = os.fstat(f.fileno()).st_size
+            n = min(byte_range[1], size)
+            return os.pread(f.fileno(), n, size - n)
+    except FileNotFoundError:
+        return None
+
+
+class Fetcher:
+    def __init__(self, mode: str = "direct", cache_root: str | os.PathLike | None = None,
+                 cache_bytes: int = 0, pack_bytes: int = 512 * 2**20, queue_root: str | os.PathLike | None = None,
+                 client_timeout_s: float = 600.0, client_fallback_direct: bool = True, workers: int = 16,
+                 local_prefixes: dict[str, str] | None = None):
+        if mode not in ("writer", "client", "direct"):
+            raise ValueError(f"fetch mode must be writer, client or direct, not {mode!r}")
+        self.mode = mode
+        self.workers = workers
+        self.local_prefixes = dict(local_prefixes or {})  # URL prefix -> local directory (validated mirror copies)
+        self.client_timeout_s = client_timeout_s
+        self.client_fallback_direct = client_fallback_direct
+        self.writer: PackWriter | None = None
+        self.reader: PackReader | None = None
+        self.queue: RequestQueue | None = None
+        self.counts = {"local": 0, "cache": 0, "fetched": 0, "missing": 0, "queued": 0, "fallback": 0}
+        if mode == "writer":
+            self.writer = PackWriter(cache_root, max_bytes=cache_bytes, pack_bytes=pack_bytes)
+        elif mode == "client":
+            self.reader = PackReader(cache_root)
+            self.queue = RequestQueue(queue_root)
+
+    # ----- helpers -----
+    def _local(self, url: str, byte_range: tuple | None) -> tuple[bool, bytes | None]:
+        for prefix, directory in self.local_prefixes.items():
+            if url.startswith(prefix):
+                data = read_local(Path(directory) / url[len(prefix):], byte_range)
+                return True, data
+        return False, None
+
+    def _cached(self, key: str) -> tuple[bool, bytes | None]:
+        store = self.writer or self.reader
+        if store is None:
+            return False, None
+        data = store.get(key)
+        if data is not None:
+            return True, data
+        if store.get(_MISSING + key) is not None:
+            return True, None
+        return False, None
+
+    def _fetch_and_store(self, url: str, byte_range: tuple | None) -> bytes | None:
+        data = http.fetch(url, byte_range)
+        key = http.cache_key(url, byte_range)
+        if self.writer is not None:
+            if data is None:
+                self.writer.put(_MISSING + key, b"")
+            else:
+                self.writer.put(key, data)
+        self.counts["fetched" if data is not None else "missing"] += 1
+        return data
+
+    def locate(self, url: str, byte_range: tuple | None) -> list | None:
+        """Writer side: where an object sits in the cache, for the queue's reply."""
+        key = http.cache_key(url, byte_range)
+        w = self.writer
+        if w is None:
+            return None
+        from .packstore import object_id
+        oid = object_id(key)
+        with w._mutex:
+            if oid in w._open_index:
+                w._open_file.flush()
+                off, length = w._open_index[oid]
+                return [w._open_name, off, length]
+            hit = w._index.get(oid)
+        return list(hit) if hit else None
+
+    # ----- public -----
+    def get(self, url: str, byte_range: tuple | None = None) -> bytes | None:
+        return self.get_many([(url, byte_range)])[0]
+
+    def get_many(self, items: list[tuple[str, tuple | None]]) -> list[bytes | None]:
+        out: list[bytes | None] = [None] * len(items)
+        todo: list[int] = []
+        for i, (url, br) in enumerate(items):
+            found, data = self._local(url, br)
+            if found:
+                out[i] = data
+                self.counts["local"] += 1
+                continue
+            found, data = self._cached(http.cache_key(url, br))
+            if found:
+                out[i] = data
+                self.counts["cache"] += 1
+                continue
+            todo.append(i)
+        if not todo:
+            return out
+        if self.mode == "client":
+            self._via_queue(items, todo, out)
+            return out
+        with ThreadPoolExecutor(max_workers=min(self.workers, len(todo))) as pool:
+            for i, data in zip(todo, pool.map(lambda j: self._fetch_and_store(*items[j]), todo)):
+                out[i] = data
+        return out
+
+    def _via_queue(self, items, todo, out) -> None:
+        rid = self.queue.submit([items[i] for i in todo])
+        self.counts["queued"] += len(todo)
+        result = self.queue.wait(rid, timeout=self.client_timeout_s)
+        if result is not None:
+            locations = result.get("locations", [])
+            for i, loc in zip(todo, locations):
+                if loc is None:
+                    out[i] = None
+                    continue
+                name, off, length = loc
+                data = read_local(self.reader.packs_dir / f"{name}.dat", ("range", off, off + length)) \
+                    if length else b""
+                if data is None:  # evicted between reply and read
+                    data = self.reader.get(http.cache_key(*items[i]))
+                out[i] = data
+            return
+        if not self.client_fallback_direct:
+            raise TimeoutError(f"fetch daemon did not answer within {self.client_timeout_s} s")
+        for i in todo:
+            out[i] = http.fetch(*items[i])
+            self.counts["fallback"] += 1
+
+    def close(self) -> None:
+        if self.writer is not None:
+            self.writer.close()
+        if self.reader is not None:
+            self.reader.close()

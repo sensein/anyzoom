@@ -1,0 +1,40 @@
+# Smoke test: tiny model, few steps, small budget. Runs on CPU or one GPU in a few minutes.
+storage:
+  max_bytes: 20GB
+  cache_bytes: 4GB
+  pool_bytes: 12GB
+  runs_reserve_bytes: 2GB
+  pack_bytes: 64MiB
+sources:
+  datasets:
+    - name: dandi-000243
+      dandiset: "000243"
+      include: ["sub-*/anat/*.ome.zarr"]
+      modality: mri
+pool:
+  block: [32, 128, 128]
+  readers: 4
+data:
+  geometries:
+    - {name: plane, weight: 0.3, crop: [1, 64, 64], patch: [1, 8, 8]}
+    - {name: slab, weight: 0.5, crop: [8, 64, 64], patch: [4, 8, 8]}
+    - {name: cube, weight: 0.2, crop: [32, 32, 32], patch: [8, 8, 8]}
+  crops_per_block: 4
+  min_pool_shards: 1
+model:
+  size: vit_s
+  dim: 96
+  depth: 2
+  heads: 3
+  decoder_dim: 64
+  decoder_depth: 1
+train:
+  steps: 20
+  batch_size: 8
+  num_workers: 0
+  log_every: 5
+  warmup_steps: 5
+  ckpt_every_s: 30
+  amp: none
+run:
+  name: smoke

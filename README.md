@@ -1,0 +1,150 @@
+# anyzoom
+
+A view-based backbone for multi-scale neuroimaging. The model sees what a viewer shows: a crop at one pyramid level,
+as a 2-D plane or a 3-D slab, with its per-axis voxel size and level. One set of weights is meant to cover light-sheet,
+HiP-CT and MRI data from about 0.3 um to 1.6 mm voxels. The encoder is the backbone for the single segmentation model
+of [sensein/allineate#199](https://github.com/sensein/allineate/issues/199) (builds on #13 and #14).
+
+This repository holds the package and the ORCD (MIT Engaging) scripts for the pilot of the plan
+"View-based neuroimaging transformer: pre-training plan and supporting reviews" (Claude Doc, 21 December 2026).
+
+Status: the data path, model and trainer run end to end on CPU (one process and two-process DDP) against DANDI:000243,
+000108 and 001278. Nothing has run on ORCD yet; GPU throughput, pool fill rate and partition entitlements are still to be
+measured (Pilot 0 in the plan).
+
+## Layout
+
+```
+src/anyzoom/
+  config.py            dataclass defaults + YAML + key=value overrides; config hash for run identity
+  storage.py           layout of ANYZOOM_ROOT on BCS scratch and the 2 TB budget
+  cache/
+    packstore.py       size-capped, append-only pack cache (few inodes, FIFO eviction, one writer, many readers)
+    http.py            HTTP range requests with retries
+    queue.py           file-based request queue between compute jobs and the transfer-node job
+    fetcher.py         mirror -> cache -> network, in writer / client / direct mode
+    zarrstore.py       read-only Zarr v2/v3 store over HTTP that reads through the fetcher (sharded v3 included)
+  sources/
+    dandi.py           asset listings from the public DANDI bucket; ORCD mirror paths
+    mirror.py          checks whether the ORCD mirror holds a current copy of each asset
+    ngff.py            OME-NGFF 0.4-0.6 multiscales -> per-level voxel size in um
+  pool/
+    fill.py            block sampling (dataset ** 0.5, log-uniform level, content test) and the filler
+    shards.py          tar shards of blocks, sealed at pack_bytes, evicted oldest first
+  fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
+  data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
+  model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
+  train/loop.py        restart-safe pretraining (single GPU or DDP)
+configs/               pilot.yaml (sources, budget), pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
+slurm/                 setup_env, mirror_check, dtn_fetchd, fill, train, train_multi
+scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
+```
+
+## Data path on ORCD
+
+```
+DANDI S3 / other HTTPS ──range requests──> dtn_fetchd (mit_data_transfer)
+                                              │ owns ANYZOOM_ROOT/cache   (cap 300 GB)
+                                              │ fills ANYZOOM_ROOT/pool   (cap 1.5 TB)
+compute jobs ──queue/pending/*.json──────────>│
+            <──queue/done/*.json (where in the cache)
+trainers (GPU partitions) read pool shards only
+```
+
+* **One job on the data transfer node owns the network and the cache.** `slurm/dtn_fetchd.sbatch` runs
+  `anyzoom fetchd --fill` on `mit_data_transfer`. It reads OME-Zarr stores with HTTP range requests, keeps every
+  response in the pack cache, and writes sampled blocks into the pool. Absent Zarr chunks are remembered, so empty
+  regions cost one request.
+* **Other jobs ask it for data through files, not ports.** A compute job with `sources.fetch_mode=client` writes a
+  request file to `queue/pending/`; the daemon claims it, fetches every (URL, byte range) into the cache and replies
+  with where each object landed. The client reads it from there. After `client_timeout_s` the client can fetch
+  directly (`client_fallback_direct`). Extra fillers (`slurm/fill.sbatch`) use this mode, so only the daemon talks to
+  the network.
+* **Inodes.** Responses go into 512 MiB pack files with one index each, and blocks into 512 MiB tar shards, so 2 TB is
+  under 10,000 files and the 1 M inode cap on scratch is not reached.
+* **Restarts.** The daemon requeues itself before the time limit; claimed requests of a dead daemon return to the
+  queue; an unsealed pack or shard is discarded and the filler resumes the same block sequence.
+
+### The 2 TB limit
+
+`storage.max_bytes: 2TB` covers everything under `ANYZOOM_ROOT`. It is split into fixed caps, checked when a config
+loads: `cache_bytes` 300 GB + `pool_bytes` 1.5 TB + `runs_reserve_bytes` 200 GB. The cache and the pool each evict
+their oldest packs or shards before a write would pass their cap; several fillers share the pool cap equally. The
+trainer checks checkpoints and logs against the reserve and keeps only the newest checkpoint if they pass it.
+`anyzoom storage` (or `scripts/orcd.sh status`) reports usage, and the transfer-node job refuses to start when the root
+is over budget. All caps are configurable.
+
+### The ORCD DANDI mirror
+
+DANDI Compute keeps a mirror of the DANDI bucket under `/orcd/data/dandi` (dandi-compute-core `docs/backup.md`,
+commit `ca09306`, 18 December 2026; status on the `backup-status` branch of `dandi-compute/dandi-compute-global-logs`,
+updated 21 December 2026):
+
+* **Blobs are current.** They are copied nightly to `/orcd/data/dandi/{001,002}/s3dandiarchive/blobs/` and verified by
+  checksum (every head checked on 20 or 21 December).
+* **Zarr copies stopped in May 2026.** The Zarr backup line in the crontab is commented out, and the dashboard lists no
+  Zarr content. All pilot sources (DANDI:000108, 000243, 001278 HiP-CT) are Zarr, so the mirror cannot be relied on
+  for them.
+
+`anyzoom mirror-check` (`slurm/mirror_check.sbatch`) compares each selected asset with the bucket: Zarr metadata must
+be identical and a random sample of objects must be present at the same size; blobs must match in size. With
+`sources.use_mirror: auto`, assets found current are read from the mirror and the rest through the fetch cache. The
+check reads the live `partitions.json` on the cluster when it exists, and a copy otherwise.
+
+## Model
+
+A plain 3-D ViT (Primus-style) with per-axis patch sizes (1x8x8 planes, 4x8x8 slabs, 8x8x8 cubes), rotary position
+encoding on each token's physical centre in micrometres (wavelengths 2 um to 10 mm), and adaptive layer norm driven by
+per-axis log2 voxel size, level and an instrument embedding (dropped with probability 0.3). Pretraining is MAE with
+tube masking for slabs and per-patch normalised targets. `model.conditioning=false` is the ablation the zoom survey
+asks for. Encoder sizes with conditioning: `vit_s` 23 M, `vit_b` 90 M, `vit_l` 312 M parameters; one modulation layer
+is shared by all blocks (adaLN-single), so conditioning adds 3 to 6 %.
+
+Not yet implemented from the plan: NaViT packing of mixed geometries in one batch, the L+2 context crop,
+cross-level iBOT for the scale-up, the ResEnc-L and hier1-style baselines, OpenMind initialisation, NIfTI sources
+(DANDI:001278 Ha1 MRI, 001372), stitching of DANDI:000108 strips (each strip is sampled as its own asset), and the
+evaluation harness.
+
+## Running on ORCD
+
+Once per user (see the orcd-remote skill for ssh, uv and the allocation guard):
+
+```bash
+git clone git@github.com:sensein/anyzoom.git ~/anyzoom && cd ~/anyzoom
+mkdir -p ~/.config/anyzoom
+echo 'export ANYZOOM_ROOT=/orcd/scratch/bcs/<NNN>/$USER/anyzoom' > ~/.config/anyzoom/env.sh   # orcd_storage.py lists <NNN>
+mkdir -p ~/.orcd-jobs && cp <orcd-remote skill>/scripts/orcd_alloc_guard.py ~/.orcd-jobs/
+scripts/orcd.sh env          # uv sync --locked --extra train on a compute node
+```
+
+Pilot:
+
+```bash
+scripts/orcd.sh mirror       # which pilot assets the ORCD mirror holds current copies of
+scripts/orcd.sh fetch        # transfer-node job: fetch cache + pool filler
+scripts/orcd.sh status       # budget, pool, jobs
+# plan placement first: orcd_submit.py --plan --gpus 1 --gpu-type l40s --cpus 16 --mem 96G --time 6:00:00
+scripts/orcd.sh train configs/pilot1_vits_mae.yaml
+SBATCH_FLAGS="-p pi_satra --gres=gpu:h100:1" scripts/orcd.sh train configs/pilot1_vits_mae.yaml model.conditioning=false
+sbatch --gres=gpu:h100:4 -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/train_multi.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml
+scripts/orcd.sh stop
+```
+
+Training reads only the pool, so GPU jobs never touch the network. Runs are in `$ANYZOOM_ROOT/runs/<name>-<hash>`
+with `run.json`, `starts.jsonl`, `metrics.jsonl` (loss, samples/s, data-wait fraction), checkpoints and, at the end,
+`encoder.pt`. Resubmitting a config resumes its run; a change to the model, data or global batch starts a new one.
+
+## Local use
+
+```bash
+uv sync --extra train --group dev
+uv run pytest                                # ANYZOOM_NETWORK_TESTS=1 also reads DANDI:000243
+ANYZOOM_ROOT=/tmp/az uv run anyzoom fill -c configs/smoke.yaml --max-blocks 40
+ANYZOOM_ROOT=/tmp/az uv run anyzoom train -c configs/smoke.yaml
+```
+
+The training scripts follow allineate's preemption-safe templates (`train/slurm/`, Apache-2.0).
+
+## License
+
+Apache-2.0. Data: the DANDI and LINC sources in `configs/pilot.yaml` are CC-BY-4.0.
