@@ -29,6 +29,24 @@ def test_read_pyramid_v2_um_and_v3_mm():
     assert p.finest_level_for(5.0) == 1 and p.finest_level_for(1.0) == 0
 
 
+def _with_translations(translations):
+    g = _pyramid(2, "micrometer")
+    ms = g.attrs["multiscales"]
+    for ds, t in zip(ms[0]["datasets"], translations):
+        ds["coordinateTransformations"].append({"type": "translation", "translation": t})
+    g.attrs["multiscales"] = ms
+    return read_pyramid(g)
+
+
+def test_level_translations():
+    """A physical point has the same coordinate at every level, whether or not the store states that correctly."""
+    want = [(100.0, 0.0, 7.0), (101.0, 1.0, 8.0), (103.0, 3.0, 10.0)]  # t0 + (f - 1) / 2 * 2 um
+    assert [lv.translation_um for lv in _with_translations([[100.0, 0.0, 7.0]] * 3).levels] == want
+    assert [lv.translation_um for lv in _with_translations([list(t) for t in want]).levels] == want
+    none = read_pyramid(_pyramid(2, "micrometer"))
+    assert [lv.translation_um[0] for lv in none.levels] == [0.0, 1.0, 3.0]
+
+
 def test_incomplete_pyramid_is_an_error():
     import pytest
 
