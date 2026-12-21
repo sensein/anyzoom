@@ -18,7 +18,7 @@ class Level:
     chunks: tuple[int, ...]
     dtype: str
     voxel_um: tuple[float, float, float]  # z, y, x
-    translation_um: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    translation_um: tuple[float, float, float] = (0.0, 0.0, 0.0)  # centre of the first voxel
 
 
 @dataclass
@@ -72,6 +72,21 @@ def _multiscales(attrs: dict) -> list:
     raise KeyError("no OME-NGFF multiscales metadata")
 
 
+def _centre_translations(pyr: Pyramid) -> None:
+    """Give each level the position of its own first voxel centre when the store repeats level 0's.
+
+    A level made by averaging f voxels has its first voxel centred (f - 1) / 2 voxels further in. Many stores, among
+    them almost all of DANDI:000108, state the translation of level 0 (or none) for every level instead, which shifts
+    coarse levels by up to half a coarse voxel against fine ones.
+    """
+    first = pyr.levels[0]
+    if len(pyr.levels) < 2 or any(lv.translation_um != first.translation_um for lv in pyr.levels):
+        return
+    for lv in pyr.levels[1:]:
+        lv.translation_um = tuple(t + (v - v0) / 2 if v > v0 else t
+                                  for t, v, v0 in zip(first.translation_um, lv.voxel_um, first.voxel_um))
+
+
 def read_pyramid(group: zarr.Group, url: str = "") -> Pyramid:
     ms = _multiscales(dict(group.attrs))[0]
     axes = ms.get("axes") or ms.get("coordinateSystems", [{}])[0].get("axes")
@@ -112,4 +127,5 @@ def read_pyramid(group: zarr.Group, url: str = "") -> Pyramid:
         chunks = getattr(arr, "chunks", None) or arr.metadata.chunk_grid.chunk_shape
         pyr.levels.append(Level(i, ds["path"], tuple(arr.shape), tuple(chunks), str(arr.dtype),
                                 tuple(vox), tuple(tr)))
+    _centre_translations(pyr)
     return pyr
