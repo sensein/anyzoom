@@ -1,0 +1,60 @@
+# Tissue that never enters pretraining, tuning or model selection. Enforced for every config: matching assets are removed
+# when the sources are listed (pool/fill.py), and the loader skips any pool block that matches (data/dataset.py).
+#
+# patterns are fnmatch globs on the asset path within the dandiset; '*' crosses '/'. Give each evaluation specimen an
+# entry here before it is evaluated. A pool filled before an entry was added stays usable, because the loader checks it.
+heldout:
+  - id: 000108-SChmi53
+    dandiset: "000108"
+    donor: SChmi53
+    subjects: [sub-SChmi53]
+    unit: whole donor
+    patterns: ["*sub-SChmi53/*", "*sub-SChmi53_*"]
+    reason: held-out donor (allineate bank-manifests/v1/splits.json, heldout_subject)
+    used_by: transfer to an unseen donor (issues 24 and 27)
+
+  - id: 000108-MITU01-156
+    dandiset: "000108"
+    donor: MITU01
+    subjects: [sub-MITU01]
+    unit: slab 156
+    patterns: ["*sub-MITU01_*_sample-156_*", "*sub-MITU01_*_sample-156R*"]
+    reason: held-out slab (splits.json, heldout_slab)
+    used_by: transfer to an unseen slab of a training donor (issues 24 and 27)
+
+  # The slabs that touch slab 156. The slab numbers of sub-MITU01h3 count the other hemisphere and are not adjacent.
+  - id: 000108-MITU01-155
+    dandiset: "000108"
+    donor: MITU01
+    subjects: [sub-MITU01]
+    unit: slab 155
+    patterns: ["*sub-MITU01_*_sample-155_*", "*sub-MITU01_*_sample-155R*"]
+    reason: physically adjacent to held-out slab 156 (splits.json, excluded_adjacent)
+    used_by: none; left out of training and evaluation
+
+  - id: 000108-MITU01-157
+    dandiset: "000108"
+    donor: MITU01
+    subjects: [sub-MITU01]
+    unit: slab 157
+    patterns: ["*sub-MITU01_*_sample-157_*", "*sub-MITU01_*_sample-157R*"]
+    reason: physically adjacent to held-out slab 156 (splits.json, excluded_adjacent)
+    used_by: none; left out of training and evaluation
+
+  - id: 001278-Hb1
+    dandiset: "001278"
+    donor: Hb1
+    subjects: [sub-Hb1]
+    unit: whole specimen
+    patterns: ["*sub-Hb1/*", "*sub-Hb1_*"]
+    reason: carries the fibre, axon, SuperSynth and subcortical labels
+    used_by: external tests (issue 22)
+
+  - id: 001278-Ha1
+    dandiset: "001278"
+    donor: Ha1
+    subjects: [sub-Ha1]
+    unit: whole specimen
+    patterns: ["*sub-Ha1/*", "*sub-Ha1_*"]
+    reason: carries the SuperSynth and subcortical labels (decided in issue 2, item 1)
+    used_by: external tests (issue 22)

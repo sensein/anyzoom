@@ -33,6 +33,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/anyzoom"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"configs/heldout.yaml" = "anyzoom/heldout.yaml"
+
 [tool.ruff]
 line-length = 130
 target-version = "py311"

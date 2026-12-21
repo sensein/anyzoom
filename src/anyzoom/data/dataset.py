@@ -21,6 +21,7 @@ import torch.nn.functional as F
 from torch.utils.data import IterableDataset, get_worker_info
 
 from ..config import DataConfig
+from ..heldout import HeldOut
 from ..pool.shards import list_shards, read_shard
 from .augment import augment
 
@@ -76,7 +77,8 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
 class PoolBatches(IterableDataset):
     def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], batch_size: int,
                  seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, buffer_blocks: int = 256,
-                 allowed_licenses: list[str] | None = None, wait_s: float = 3600.0, log=print):
+                 allowed_licenses: list[str] | None = None, wait_s: float = 3600.0, log=print,
+                 heldout: HeldOut | None = None):
         self.pool_root = Path(pool_root)
         self.data = data
         self.modalities = modalities
@@ -94,6 +96,7 @@ class PoolBatches(IterableDataset):
         self.target = {g.name: max(1, math.ceil(buffer_blocks / 2 * p)) for g, p in zip(data.geometries, self.geom_p)}
         self.wait_s = wait_s  # how long to wait for a block of a geometry the pool does not hold yet
         self.log = log
+        self.heldout = heldout or HeldOut.load()
 
     def _mod(self, name: str) -> int:
         return self.modalities.index(name) if name in self.modalities else 0
@@ -103,6 +106,8 @@ class PoolBatches(IterableDataset):
         lic = [x for x in str(meta.get("license", "")).split(",") if x]
         if self.allowed_licenses and not (lic and all(x in self.allowed_licenses for x in lic)):
             return False  # a block from a source outside the license rule never reaches the model
+        if self.heldout.find_name(meta.get("asset", "")):
+            return False  # nor does held-out tissue in a pool filled before it was listed
         g = self.geom.get(meta.get("geometry"))
         if g is None or g.oriented != (meta.get("thin_axis") is not None):
             return False
