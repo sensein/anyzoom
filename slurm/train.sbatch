@@ -27,6 +27,10 @@ cd "$ANYZOOM_REPO"
 ARGS=()
 for a in "$@"; do case "$a" in *.yaml|*.yml) ARGS+=(-c "$a") ;; *) ARGS+=("$a") ;; esac; done
 [ ${#ARGS[@]} -gt 0 ] || { echo "usage: $(basename "$0") CONFIG [CONFIG2 ...] [key=value ...]" >&2; exit 1; }
+# Start the transfer-node job if none is running or queued (ORCD lets jobs submit jobs). ANYZOOM_AUTOSTART=0 skips it.
+if [ "${ANYZOOM_AUTOSTART:-1}" != 0 ]; then
+    "$PY" -m anyzoom.cli ensure-fetchd "${ARGS[@]}" || echo "warning: could not start the fetch daemon" >&2
+fi
 export TMPDIR=${ANYZOOM_JOB_TMP:-/tmp}/anyzoom-${SLURM_JOB_ID:-$$}
 mkdir -p "$TMPDIR"
 RUN_DIR=$("$PY" -m anyzoom.cli train "${ARGS[@]}" --run-dir) || exit 1

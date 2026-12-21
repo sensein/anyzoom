@@ -62,7 +62,8 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], orient: tu
 
 class PoolBatches(IterableDataset):
     def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], batch_size: int,
-                 seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, buffer_blocks: int = 256):
+                 seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, buffer_blocks: int = 256,
+                 allowed_licenses: list[str] | None = None):
         self.pool_root = Path(pool_root)
         self.data = data
         self.modalities = modalities
@@ -72,6 +73,7 @@ class PoolBatches(IterableDataset):
         self.world = world
         self.start_step = start_step
         self.buffer_blocks = buffer_blocks
+        self.allowed_licenses = set(allowed_licenses or [])
         self.geom_p = np.array([g.weight for g in data.geometries], float)
         self.geom_p /= self.geom_p.sum()
 
@@ -95,6 +97,9 @@ class PoolBatches(IterableDataset):
                 last_list = time.monotonic()
             while len(buffer) < self.buffer_blocks // 2 and shards:
                 for block, meta in read_shard(prng.choice(shards)):
+                    lic = [x for x in str(meta.get("license", "")).split(",") if x]
+                    if self.allowed_licenses and not (lic and all(x in self.allowed_licenses for x in lic)):
+                        continue  # a block from a source outside the license rule never reaches the model
                     buffer.append([block, meta, self.data.crops_per_block])
             if not buffer:
                 time.sleep(5)

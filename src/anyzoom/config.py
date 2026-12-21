@@ -58,6 +58,8 @@ class DatasetConfig:
     exclude: list[str] = field(default_factory=list)
     urls: list[str] = field(default_factory=list)
     modality: str = "unknown"
+    # SPDX id, e.g. "spdx:CC-BY-4.0". Read from the dandiset's own metadata for DANDI sources; required for `urls`.
+    license: str = ""
     weight: float = 1.0  # multiplies the dataset's sampling probability
     max_assets: int = 0  # 0: all matching assets
 
@@ -85,6 +87,9 @@ class SourcesConfig:
     channel_tls_cert: str = ""
     channel_tls_key: str = ""
     datasets: list[DatasetConfig] = field(default_factory=list)
+    # Data used for training must carry one of these licenses. Non-commercial (NC) or no-derivatives (ND) data would
+    # bind the trained weights to the same terms, so they are left out for broader use of the released model.
+    allowed_licenses: list[str] = field(default_factory=lambda: ["spdx:CC-BY-4.0", "spdx:CC0-1.0", "spdx:PDDL-1.0"])
 
 
 @dataclass

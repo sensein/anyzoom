@@ -5,6 +5,7 @@
   mirror-check   compare the ORCD DANDI mirror with the bucket for the selected assets
   fetchd         run the transfer-node job (fetch cache owner; --fill also fills the pool)
   channel-check  from any job, check that the transfer-node job's channel is reachable and authenticates
+  ensure-fetchd  submit the transfer-node job if none is running or queued (jobs may submit jobs on ORCD)
   fill           fill the pool without serving requests
   pool           show pool contents
   train          pretrain (needs the `train` extra)
@@ -106,6 +107,14 @@ def cmd_channel_check(args) -> int:
         return 1
 
 
+def cmd_ensure_fetchd(args) -> int:
+    from .autostart import ensure_fetchd
+    from .storage import Layout
+    cfg = _cfg(args)
+    ensure_fetchd(Layout.from_config(cfg), args.config, args.overrides, fill=not args.no_fill, dry_run=args.dry_run)
+    return 0
+
+
 def cmd_fill(args) -> int:
     from .fetchd import make_fetcher
     from .pool.fill import Filler
@@ -168,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--idle-exit", type=float, default=0.0, help="exit after this many idle seconds")
     s = add("channel-check", cmd_channel_check)
     s.add_argument("--url", default="", help="also fetch this URL through the channel")
+    s = add("ensure-fetchd", cmd_ensure_fetchd)
+    s.add_argument("--no-fill", action="store_true", help="start the daemon without filling the pool")
+    s.add_argument("--dry-run", action="store_true")
     add("pool", cmd_pool)
     s = add("train", cmd_train)
     s.add_argument("--run-dir", action="store_true", help="print the run directory and exit")

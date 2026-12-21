@@ -129,3 +129,41 @@ def test_client_prefers_channel(tmp_path, monkeypatch):
     finally:
         srv.stop()
         writer.close()
+
+
+def test_ensure_fetchd_submits_once(tmp_path, monkeypatch):
+    import subprocess
+
+    from anyzoom import autostart
+    from anyzoom.storage import Layout
+
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = "4242\n" if cmd[0] == "sbatch" else ""
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(autostart.shutil, "which", lambda name: "/usr/bin/" + name)
+    lay = Layout(tmp_path)
+    lay.make()
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text("{}\n")
+    assert autostart.ensure_fetchd(lay, [str(cfg)], ["pool.readers=4"], run=fake_run, log=lambda m: None) == "4242"
+    sb = [c for c in calls if c[0] == "sbatch"][0]
+    assert sb[-3:] == [str(cfg.resolve()), "pool.readers=4", "--fill"] and "anyzoom-fetchd" in sb
+
+    # a live writer lock means a daemon is present: nothing is submitted
+    calls.clear()
+    (lay.cache).mkdir(exist_ok=True)
+    from anyzoom.cache.fsutil import LockFile
+    held = LockFile(lay.cache / "writer.lock")
+    assert held.acquire()
+    assert autostart.ensure_fetchd(lay, [str(cfg)], [], run=fake_run, log=lambda m: None) == ""
+    assert not [c for c in calls if c[0] == "sbatch"]
+    held.release()
+
+    # a queued daemon also counts
+    def queued(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, stdout="777 PENDING\n" if cmd[0] == "squeue" else "", stderr="")
+    assert autostart.ensure_fetchd(lay, [str(cfg)], [], run=queued, log=lambda m: None) == ""

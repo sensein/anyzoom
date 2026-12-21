@@ -60,7 +60,8 @@ trainers (GPU partitions) read pool shards only
 ```
 
 * **One job on the data transfer node owns the network and the cache.** `slurm/dtn_fetchd.sbatch` runs
-  `anyzoom fetchd --fill` on `mit_data_transfer`. It reads OME-Zarr stores with HTTP range requests, keeps every
+  `anyzoom fetchd --fill` on `mit_data_transfer`. ORCD lets jobs submit jobs, so trainers and extra fillers submit it
+  themselves (`anyzoom ensure-fetchd`) when no daemon is running or queued; `ANYZOOM_AUTOSTART=0` turns that off. It reads OME-Zarr stores with HTTP range requests, keeps every
   response in the pack cache, and writes sampled blocks into the pool. Absent Zarr chunks are remembered, so empty
   regions cost one request.
 * **Other jobs reach it over an authenticated channel.** The daemon listens on its node's cluster address (the
@@ -114,6 +115,23 @@ be identical and a random sample of objects must be present at the same size; bl
 `sources.use_mirror: auto`, assets found current are read from the mirror and the rest through the fetch cache. The
 check reads the live `partitions.json` on the cluster when it exists, and a copy otherwise.
 
+## Data and weight licenses
+
+The trained weights are meant for broad reuse, so training uses only data without non-commercial (NC) or
+no-derivatives (ND) terms: data under such terms would bind the weights to the same terms. The rule is enforced in
+code. `sources.allowed_licenses` (default CC-BY-4.0, CC0-1.0, PDDL-1.0) is checked against the license each
+dandiset declares in its own metadata; a dataset outside it stops the filler, and a source given by URL must state
+its license in the config. Every pool block records its source's license, and the trainer skips any block whose
+license is not allowed and records the rule in `run.json`.
+
+The pilot sources were checked on 21 December 2026 against their dandiset metadata: DANDI:000108, 000243 and 001278
+are all CC-BY-4.0. SELMA3D 2024 (CC BY-NC) is not used.
+
+The same rule applies to pretrained weights: nothing is initialised from, or distilled from, a checkpoint with NC or
+ND terms. No pretrained weights are used at present. The OpenMind checkpoints (CC-BY-4.0) are planned only as an
+initialisation ablation; share-alike checkpoints such as nnFoundation (CC-BY-SA-4.0) would require the derived
+weights to carry the same license and are not planned.
+
 ## Model
 
 A plain 3-D ViT (Primus-style) with per-axis patch sizes (1x8x8 planes, 4x8x8 slabs, 8x8x8 cubes), rotary position
@@ -144,7 +162,7 @@ Pilot:
 
 ```bash
 scripts/orcd.sh mirror       # which pilot assets the ORCD mirror holds current copies of
-scripts/orcd.sh fetch        # transfer-node job: fetch cache + pool filler
+scripts/orcd.sh fetch        # transfer-node job: fetch cache + pool filler (training jobs also start it if needed)
 scripts/orcd.sh status       # budget, pool, jobs
 sbatch -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/channel_check.sbatch configs/pilot.yaml   # channel reachable from compute?
 # plan placement first: orcd_submit.py --plan --gpus 1 --gpu-type l40s --cpus 16 --mem 96G --time 6:00:00
@@ -171,4 +189,5 @@ The training scripts follow allineate's preemption-safe templates (`train/slurm/
 
 ## License
 
-Apache-2.0. Data: the DANDI and LINC sources in `configs/pilot.yaml` are CC-BY-4.0.
+Code: Apache-2.0. Data: the DANDI and LINC sources in `configs/pilot.yaml` are CC-BY-4.0 (see Data and weight
+licenses).

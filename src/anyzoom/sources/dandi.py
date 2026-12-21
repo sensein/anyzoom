@@ -64,6 +64,15 @@ def list_assets(dandiset: str, version: str = "draft", s3_base: str = S3_BASE) -
     return out
 
 
+def dandiset_license(dandiset: str, version: str = "draft", s3_base: str = S3_BASE) -> list[str]:
+    """Licenses the dandiset's own metadata declares, e.g. ['spdx:CC-BY-4.0']."""
+    data = http.fetch(f"{s3_base}/dandisets/{dandiset}/{version}/dandiset.jsonld")
+    if data is None:
+        raise FileNotFoundError(f"no metadata for dandiset {dandiset}/{version}")
+    lic = json.loads(data).get("license") or []
+    return [lic] if isinstance(lic, str) else list(lic)
+
+
 def select(assets: list[Asset], include: list[str], exclude: list[str], max_assets: int = 0) -> list[Asset]:
     """Keep assets whose path matches any include glob and no exclude glob (fnmatch, '*' crosses '/')."""
     keep = [a for a in assets

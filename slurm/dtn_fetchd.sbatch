@@ -5,7 +5,8 @@
 # More pool throughput: a second filler in its own pool slot, sharing the pool cap (the cache stays with job 0):
 #   sbatch ... slurm/dtn_fetchd.sbatch configs/pilot.yaml --fill --worker 0 --workers 2
 #   sbatch ... slurm/fill.sbatch      configs/pilot.yaml        --worker 1 --workers 2
-# Requeues itself before the time limit and resumes the same block sequence.
+# Requeues itself before the time limit and resumes the same block sequence. Trainers and fillers submit it themselves
+# (anyzoom ensure-fetchd) when none is running or queued, so starting it by hand is optional.
 #SBATCH -J anyzoom-fetchd
 #SBATCH -p mit_data_transfer
 #SBATCH -t 24:00:00
@@ -17,18 +18,22 @@
 #SBATCH -o %x-%j.out
 set -uo pipefail
 . "${ANYZOOM_REPO:-$SLURM_SUBMIT_DIR}/slurm/env.sh"
-CFG=${1:?usage: dtn_fetchd.sbatch CONFIG [--fill] [--worker K --workers N]}; shift
+# Arguments: one or more config files (merged in order), then key=value overrides and fetchd options.
+ARGS=()
+for a in "$@"; do case "$a" in *.yaml|*.yml) ARGS+=(-c "$a") ;; *) ARGS+=("$a") ;; esac; done
+[ ${#ARGS[@]} -gt 0 ] || { echo "usage: dtn_fetchd.sbatch CONFIG [CONFIG2 ...] [key=value ...] [--fill] [--worker K --workers N]" >&2; exit 1; }
 cd "$ANYZOOM_REPO"
-"$PY" -m anyzoom.cli storage -c "$CFG" || { echo "anyzoom root is over its budget; not fetching" >&2; exit 1; }
+CFGS=(); for a in "$@"; do case "$a" in *.yaml|*.yml) CFGS+=(-c "$a") ;; *=*) CFGS+=("$a") ;; esac; done
+"$PY" -m anyzoom.cli storage "${CFGS[@]}" || { echo "anyzoom root is over its budget; not fetching" >&2; exit 1; }
 
 SIG=
 trap 'SIG=USR1; kill -USR1 $PID 2>/dev/null' USR1
 trap 'SIG=TERM; kill -TERM $PID 2>/dev/null' TERM
-"$PY" -m anyzoom.cli fetchd -c "$CFG" "$@" &
+"$PY" -m anyzoom.cli fetchd "${ARGS[@]}" &
 PID=$!
 while true; do wait $PID; rc=$?; kill -0 $PID 2>/dev/null || break; done
 echo "fetchd exit $rc"
-"$PY" -m anyzoom.cli storage -c "$CFG" || true
+"$PY" -m anyzoom.cli storage "${CFGS[@]}" || true
 if [ "$SIG" = USR1 ] && [ -n "${SLURM_JOB_ID:-}" ]; then
     scontrol requeue "$SLURM_JOB_ID" && echo "requeued $SLURM_JOB_ID"
 fi

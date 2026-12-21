@@ -28,7 +28,8 @@ def _pool(root, n=12):
     rng = np.random.default_rng(0)
     for i in range(n):
         w.add(rng.integers(0, 4000, (16, 48, 48), dtype=np.uint16),
-              {"dataset": "d", "modality": "mri", "level": i % 3, "voxel_um": [50.0, 50.0, 50.0]})
+              {"dataset": "d", "modality": "mri", "level": i % 3, "voxel_um": [50.0, 50.0, 50.0],
+               "license": "spdx:CC-BY-4.0"})
     w.close()
 
 
@@ -70,3 +71,21 @@ def test_train_stop_resume_done(tmp_path):
     cfg.write_text(SMOKE.format(root=tmp_path, steps=6).replace("batch_size: 4", "batch_size: 8"))
     rd2 = loop.run_dir(loop.load_config(str(cfg)))
     assert rd2 != rd  # batch size is in the hash, so it is a new run
+
+
+def test_blocks_outside_the_license_rule_are_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, modality, cfg, rng: t)
+    from anyzoom.config import DataConfig, GeometryConfig
+    from anyzoom.data.dataset import PoolBatches
+
+    w = ShardWriter(tmp_path / "pool" / "w00", max_bytes=10**9, shard_bytes=10**9)
+    for lic in ("spdx:CC-BY-NC-4.0", "spdx:CC-BY-4.0"):
+        w.add(np.full((8, 32, 32), 100 if "NC" in lic else 7, np.uint16),
+              {"dataset": lic, "modality": "mri", "level": 0, "voxel_um": [1.0, 1.0, 1.0], "license": lic})
+    w.close()
+    data = DataConfig(geometries=[GeometryConfig("slab", 1.0, [8, 32, 32], [4, 8, 8])], crops_per_block=50)
+    ds = PoolBatches(tmp_path / "pool", data, ["unknown", "mri"], batch_size=4,
+                     allowed_licenses=["spdx:CC-BY-4.0"], buffer_blocks=4)
+    it = iter(ds)
+    for _ in range(5):
+        assert (next(it)["image"] == 7).all()  # every crop is from the CC-BY block, none from the NC one

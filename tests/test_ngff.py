@@ -36,3 +36,15 @@ def test_select_and_mirror_path():
     assert str(mirror_path(a[0])) == "/orcd/data/dandi/002/s3dandiarchive/zarr/bf47be1a-4fed-4105-bcb4-c52534a45b82"
     blob = Asset("000243", "sub-S01/anat/x.nii.gz", "w", "blob", "b04c765b-f437-4ee1-8614-3b3b304993cc", 1)
     assert str(mirror_path(blob)).endswith("/002/s3dandiarchive/blobs/b04/c76/b04c765b-f437-4ee1-8614-3b3b304993cc")
+
+
+def test_license_rule():
+    import pytest
+
+    from anyzoom.pool.fill import LicenseError, check_license
+
+    allowed = ["spdx:CC-BY-4.0", "spdx:CC0-1.0"]
+    assert check_license("a", ["spdx:CC-BY-4.0"], allowed) == "spdx:CC-BY-4.0"
+    for bad in (["spdx:CC-BY-NC-4.0"], ["spdx:CC-BY-4.0", "spdx:CC-BY-NC-SA-4.0"], []):
+        with pytest.raises(LicenseError):
+            check_license("b", bad, allowed)

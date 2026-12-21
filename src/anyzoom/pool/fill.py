@@ -31,7 +31,7 @@ import zarr
 from ..cache.fetcher import Fetcher
 from ..cache.zarrstore import CachedHTTPStore
 from ..config import Config
-from ..sources.dandi import Asset, list_assets, select
+from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import Pyramid, read_pyramid
 from .shards import ShardWriter
 
@@ -42,24 +42,45 @@ class SourceSet:
     modality: str
     weight: float
     assets: list[Asset]
+    license: str = ""
 
     @property
     def bytes(self) -> int:
         return sum(a.size for a in self.assets)
 
 
+class LicenseError(ValueError):
+    pass
+
+
+def check_license(name: str, declared: list[str], allowed: list[str]) -> str:
+    """The dataset's license if every declared license is allowed; LicenseError otherwise."""
+    if not declared or not all(lic in allowed for lic in declared):
+        raise LicenseError(
+            f"dataset {name!r} is licensed {declared or 'without a stated license'}, not one of {allowed}. "
+            "Training on it would bind the model weights to its terms; leave it out or change "
+            "sources.allowed_licenses deliberately.")
+    return ",".join(declared)
+
+
 def resolve_sources(cfg: Config) -> list[SourceSet]:
     out = []
     for ds in cfg.sources.datasets:
+        name = ds.name or ds.dandiset
         if ds.dandiset:
+            declared = dandiset_license(ds.dandiset, ds.version, cfg.sources.s3_base)
+            if ds.license and [ds.license] != declared:
+                raise LicenseError(f"dataset {name!r}: config says {ds.license}, DANDI says {declared}")
+            lic = check_license(name, declared, cfg.sources.allowed_licenses)
             assets = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude,
                             ds.max_assets)
             assets = [a for a in assets if a.kind == "zarr"]
         else:
+            lic = check_license(name, [ds.license] if ds.license else [], cfg.sources.allowed_licenses)
             assets = [Asset("", u, u.rstrip("/") + "/", "zarr", u, 1) for u in ds.urls]
         if not assets:
-            raise ValueError(f"dataset {ds.name!r} selects no Zarr assets")
-        out.append(SourceSet(ds.name or ds.dandiset, ds.modality, ds.weight, assets))
+            raise ValueError(f"dataset {name!r} selects no Zarr assets")
+        out.append(SourceSet(name, ds.modality, ds.weight, assets, lic))
     return out
 
 
@@ -124,7 +145,7 @@ class Sampler:
                     index[ax] = slice(o, o + b)
             block = np.asarray(group[lv.path][tuple(index)])
             block = block.reshape(bshape)
-            meta = {"dataset": s.name, "modality": s.modality, "asset": asset.name, "url": asset.url,
+            meta = {"dataset": s.name, "modality": s.modality, "license": s.license, "asset": asset.name, "url": asset.url,
                     "level": level, "voxel_um": list(lv.voxel_um), "origin_vox": origin,
                     "origin_um": [t + o * v for t, o, v in zip(lv.translation_um, origin, lv.voxel_um)],
                     "shape": bshape, "dtype": str(block.dtype), "target_um": target, "key": list(key),
