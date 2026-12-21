@@ -29,6 +29,7 @@ from torch.utils.data import DataLoader
 
 from ..config import Config, load_config, resolve_path
 from ..data.dataset import PoolBatches, wait_for_pool
+from ..heldout import HeldOut
 from ..model.mae import MAE
 from ..model.vit import build_encoder, check_rope
 from ..storage import Layout, dir_bytes
@@ -157,12 +158,14 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     if cfg.train.compile:
         net = torch.compile(net, dynamic=True)
 
+    heldout = HeldOut.load()
     if is_main:
         info = {**identity, **_git_commit(), "encoder_params": n_params, "world_size": world,
                 "host": socket.gethostname(), "slurm_job": os.environ.get("SLURM_JOB_ID", ""),
                 "restart": os.environ.get("SLURM_RESTART_COUNT", "0"), "resumed_step": step,
                 "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
-                "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses}
+                "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
+                "heldout_sha256": heldout.sha256}
         (rd / "run.json").write_text(json.dumps(info, indent=1))
         with open(rd / "starts.jsonl", "a") as f:
             f.write(json.dumps({**info, "time": time.time()}) + "\n")
@@ -170,7 +173,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     wait_for_pool(lay.pool, cfg.data.min_pool_shards, log=log)
     ds = PoolBatches(lay.pool, cfg.data, cfg.model.modalities, cfg.train.batch_size, seed=cfg.train.seed,
-                     rank=rank, world=world, start_step=step, allowed_licenses=cfg.sources.allowed_licenses)
+                     rank=rank, world=world, start_step=step, allowed_licenses=cfg.sources.allowed_licenses, heldout=heldout)
     loader = DataLoader(ds, batch_size=None, num_workers=cfg.train.num_workers, pin_memory=device.type == "cuda",
                         persistent_workers=cfg.train.num_workers > 0,
                         prefetch_factor=4 if cfg.train.num_workers > 0 else None)

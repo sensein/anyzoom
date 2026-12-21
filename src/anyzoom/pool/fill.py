@@ -34,6 +34,7 @@ import zarr
 from ..cache.fetcher import Fetcher
 from ..cache.zarrstore import CachedHTTPStore
 from ..config import Config
+from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import Pyramid, read_pyramid
 from .shards import ShardWriter
@@ -66,7 +67,9 @@ def check_license(name: str, declared: list[str], allowed: list[str]) -> str:
     return ",".join(declared)
 
 
-def resolve_sources(cfg: Config) -> list[SourceSet]:
+def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> list[SourceSet]:
+    """The assets each dataset selects, without held-out tissue (configs/heldout.yaml), after the license check."""
+    heldout = heldout or HeldOut.load()
     out = []
     for ds in cfg.sources.datasets:
         name = ds.name or ds.dandiset
@@ -75,11 +78,15 @@ def resolve_sources(cfg: Config) -> list[SourceSet]:
             if ds.license and [ds.license] != declared:
                 raise LicenseError(f"dataset {name!r}: config says {ds.license}, DANDI says {declared}")
             lic = check_license(name, declared, cfg.sources.allowed_licenses)
-            assets = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude,
-                            ds.max_assets)
-            assets = [a for a in assets if a.kind == "zarr"]
+            assets = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude)
+            assets, removed = heldout.split([a for a in assets if a.kind == "zarr"])
+            for entry, n in removed.items():
+                log(f"{name}: {n} assets removed as held out ({entry})")
+            assets = assets[: ds.max_assets] if ds.max_assets else assets
         else:
             lic = check_license(name, [ds.license] if ds.license else [], cfg.sources.allowed_licenses)
+            if any("dandiarchive" in u for u in ds.urls):
+                raise ValueError(f"dataset {name!r}: name DANDI assets by dandiset, so that the held-out list applies")
             assets = [Asset("", u, u.rstrip("/") + "/", "zarr", u, 1) for u in ds.urls]
         if not assets:
             raise ValueError(f"dataset {name!r} selects no Zarr assets")

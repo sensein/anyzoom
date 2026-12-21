@@ -33,6 +33,7 @@ src/anyzoom/
     queue.py           file-based request queue between compute jobs and the transfer-node job (fallback)
     fetcher.py         mirror -> cache -> network, in writer / client / direct mode
     zarrstore.py       read-only Zarr v2/v3 store over HTTP that reads through the fetcher (sharded v3 included)
+  heldout.py           held-out donors, slabs and specimens (configs/heldout.yaml), enforced in filler and loader
   sources/
     dandi.py           asset listings from the public DANDI bucket; ORCD mirror paths
     mirror.py          checks whether the ORCD mirror holds a current copy of each asset
@@ -45,7 +46,7 @@ src/anyzoom/
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
   train/loop.py        restart-safe pretraining (single GPU or DDP)
-configs/               pilot.yaml (sources, budget), pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
+configs/               pilot.yaml (sources, budget), heldout.yaml, pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
 slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
 docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
@@ -134,6 +135,13 @@ The same rule applies to pretrained weights: nothing is initialised from, or dis
 ND terms. No pretrained weights are used at present. The OpenMind checkpoints (CC-BY-4.0) are planned only as an
 initialisation ablation; share-alike checkpoints such as nnFoundation (CC-BY-SA-4.0) would require the derived
 weights to carry the same license and are not planned.
+
+## Held-out tissue
+
+`configs/heldout.yaml` lists the donors, slabs and specimens that never enter pretraining, tuning or model selection.
+It applies to every config and cannot be switched off. The filler removes matching assets and logs how many, the
+trainer skips any pool block that matches, and `run.json` records the file's SHA-256. At present it holds out donor
+SChmi53, slab 156 of MITU01 and the two slabs that touch it (DANDI:000108), and specimens Hb1 and Ha1 (DANDI:001278).
 
 ## Model
 

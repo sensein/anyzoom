@@ -13,12 +13,11 @@ sources:
   fetch_mode: writer        # the transfer-node job; compute jobs override with sources.fetch_mode=client
   use_mirror: auto          # use an ORCD mirror copy only where `anyzoom mirror-check` found it current
   channel: http             # signed direct channel to the transfer-node job; the file queue is the fallback
+  # Held-out donors, slabs and specimens are listed in configs/heldout.yaml, which applies to every config.
   datasets:
     - name: dandi-000108
       dandiset: "000108"
       include: ["sub-*/ses-*/micr/*_SPIM.ome.zarr"]
-      # held out from pretraining: donor SChmi53 and slab 156 (allineate splits.json)
-      exclude: ["sub-SChmi53/*", "*_sample-156_*"]
       modality: lightsheet
     - name: dandi-000243
       dandiset: "000243"
@@ -26,9 +25,8 @@ sources:
       modality: mri
     - name: linc-001278-hipct
       dandiset: "001278"
-      # Hb2 HiP-CT for pretraining; Hb1 carries the fibre segmentation and is held out
+      # Hb2 HiP-CT for pretraining; Hb1 and Ha1 are held out
       include: ["sourcedata/raw/sub-Hb2/micr/*_XPCT.ome.zarr"]
-      exclude: ["*sub-Hb1*"]
       modality: xray
 
 # Block templates come from data.geometries (16 x 512 x 512 planes, 64 x 256 x 256 slabs, 160^3 cubes by default).

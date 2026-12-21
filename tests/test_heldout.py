@@ -1,0 +1,70 @@
+"""Held-out tissue reaches neither the pool nor the model (issue 5)."""
+
+import numpy as np
+import pytest
+
+from anyzoom.config import load_config
+from anyzoom.heldout import HeldOut
+from anyzoom.pool import fill
+from anyzoom.sources.dandi import Asset
+
+S = "sub-{0}/ses-x/micr/sub-{0}_ses-x_sample-{1}_stain-NN_run-1_chunk-1_SPIM.ome.zarr"
+OUT = {
+    "000108-SChmi53": ("000108", S.format("SChmi53", "10")),
+    "000108-MITU01-156": ("000108", S.format("MITU01", "156")),
+    "000108-MITU01-155": ("000108", S.format("MITU01", "155")),
+    "000108-MITU01-157": ("000108", S.format("MITU01", "157")),
+    "001278-Hb1": ("001278", "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-a_XPCT.ome.zarr"),
+    "001278-Ha1": ("001278", "sourcedata/raw/sub-Ha1/anat/sub-Ha1_sample-righthemi_acq-FLASH_T2starw.nii.gz"),
+}
+IN = [("000108", S.format("MITU01", "154")), ("000108", S.format("MITU01", "158")), ("000108", S.format("MITU01", "15")),
+      ("000108", S.format("MITU01h3", "156")), ("000108", S.format("MITU01h3", "155")), ("000108", S.format("mEhm", "ADO6R2")),
+      ("001278", "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-a_XPCT.ome.zarr"), ("000243", S.format("SChmi53", "10"))]
+
+
+def test_every_entry_matches_its_tissue_only():
+    h = HeldOut.load()
+    assert {e.id for e in h.entries} == set(OUT) and len(h.sha256) == 64
+    for entry, (dandiset, path) in OUT.items():
+        assert h.find(dandiset, path).id == entry
+        assert h.find_name(f"dandi:{dandiset}/{path}").id == entry
+    for dandiset, path in IN:
+        assert h.find(dandiset, path) is None, path
+
+
+def test_sources_drop_heldout_assets(monkeypatch):
+    listing = {d: [Asset(d, p, f"u{i}/", "zarr", "x", 1) for i, (d2, p) in enumerate([*OUT.values(), *IN]) if d2 == d]
+               for d in ("000108", "001278")}
+    monkeypatch.setattr(fill, "list_assets", lambda d, *a: listing[d])
+    monkeypatch.setattr(fill, "dandiset_license", lambda *a: ["spdx:CC-BY-4.0"])
+    cfg = load_config(overrides=["sources.datasets=[{dandiset: '000108', include: ['*']}, {dandiset: '001278', include: ['*']}]"])
+    messages = []
+    sets = fill.resolve_sources(cfg, log=messages.append)
+    assert sorted((a.dandiset, a.path) for s in sets for a in s.assets) == sorted(x for x in IN if x[0] != "000243")
+    assert len(messages) == len(OUT) and all(" 1 assets removed" in m for m in messages)
+
+
+def test_dandi_urls_must_name_their_dandiset():
+    cfg = load_config(overrides=["sources.datasets=[{urls: ['https://dandiarchive.s3.amazonaws.com/zarr/x/'], "
+                                 "license: 'spdx:CC-BY-4.0'}]"])
+    with pytest.raises(ValueError, match="held-out"):
+        fill.resolve_sources(cfg)
+
+
+def test_a_block_from_slab_155_is_never_cropped(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    from anyzoom.config import DataConfig, GeometryConfig
+    from anyzoom.data.dataset import PoolBatches
+    from anyzoom.pool.shards import ShardWriter
+
+    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, modality, cfg, rng: t)
+    w = ShardWriter(tmp_path / "pool" / "w00", max_bytes=10**9, shard_bytes=10**9)
+    for value, slab in ((155, "155"), (7, "154")):
+        w.add(np.full((8, 32, 32), value, np.uint16),
+              {"dataset": "d", "modality": "lightsheet", "level": 0, "voxel_um": [1.0, 1.0, 1.0], "geometry": "slab",
+               "thin_axis": "z", "asset": f"dandi:000108/{S.format('MITU01', slab)}"})
+    w.close()
+    data = DataConfig(geometries=[GeometryConfig("slab", 1.0, [8, 32, 32], [4, 8, 8])], crops_per_block=5)
+    it = iter(PoolBatches(tmp_path / "pool", data, ["unknown"], batch_size=4, buffer_blocks=4))
+    for _ in range(10):
+        assert (next(it)["image"] == 7).all()
