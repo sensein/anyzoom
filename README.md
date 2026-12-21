@@ -180,9 +180,14 @@ Once per user (see the orcd-remote skill for ssh, uv and the allocation guard):
 git clone git@github.com:sensein/anyzoom.git ~/anyzoom && cd ~/anyzoom
 mkdir -p ~/.config/anyzoom
 echo 'export ANYZOOM_ROOT=/orcd/scratch/bcs/<NNN>/$USER/anyzoom' > ~/.config/anyzoom/env.sh   # orcd_storage.py lists <NNN>
+# if personal scratch is near its file limit, also set ANYZOOM_ENV and UV_CACHE_DIR to directories on group scratch
+# (the environment is about 5.5 GB; it counts toward the 2 TB project limit, see docs/orcd-bringup.md)
 mkdir -p ~/.orcd-jobs && cp <orcd-remote skill>/scripts/orcd_alloc_guard.py ~/.orcd-jobs/
 scripts/orcd.sh env          # uv sync --locked --extra train on a compute node
 ```
+
+Measured limits, partitions and test results from the first run: [docs/orcd-bringup.md](docs/orcd-bringup.md). The
+transfer partition caps a job at 8 CPUs.
 
 Pilot:
 

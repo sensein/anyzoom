@@ -1,11 +1,12 @@
 #!/bin/bash
 # An extra pool filler that reads through the fetch daemon's cache (sources.fetch_mode=client), so only the
 # daemon talks to the network and writes the cache. Give each filler its own --worker and the same --workers.
+# mit_data_transfer caps a job at 8 CPUs (measured in #10).
 #   sbatch -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/fill.sbatch configs/pilot.yaml --worker 1 --workers 2
 #SBATCH -J anyzoom-fill
 #SBATCH -p mit_data_transfer
 #SBATCH -t 24:00:00
-#SBATCH -c 16
+#SBATCH -c 8
 #SBATCH --mem=64G
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@180
