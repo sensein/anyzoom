@@ -14,7 +14,8 @@ Sampling follows the plan:
   voxels); otherwise any block is kept, because the viewer shows edges and empty views too.
 
 Block i of filler w in refresh r comes from a generator seeded by (seed, r, w, i), so a filler restarted after
-preemption continues the same sequence from the block after the last sealed shard.
+preemption continues the same sequence from the block after the last sealed shard. That position is stored in the
+pool manifest, because shards that were evicted no longer show how far the sequence got.
 """
 
 from __future__ import annotations
@@ -203,8 +204,7 @@ class Filler:
         self.worker = worker
         self.refresh_id = refresh_id
         self.stop = threading.Event()
-        done = sum(s["blocks"] for s in self.writer.shards if s.get("refresh") == refresh_id)
-        self.next_index = done
+        self.next_index = self.writer.next_index
         self.blocks = 0
 
     def install_signals(self) -> None:
@@ -222,20 +222,22 @@ class Filler:
                 while len(pending) < readers * 2 and room():
                     key = (self.cfg.pool.seed, self.refresh_id, self.worker, self.next_index)
                     self.next_index += 1
-                    pending.append(pool.submit(self.sampler.sample, key))
-                fut = pending.pop(0)
+                    pending.append((key[3], pool.submit(self.sampler.sample, key)))
+                index, fut = pending.pop(0)  # in index order, so every lower index has a known outcome
                 try:
                     block, meta = fut.result()
                 except Exception as exc:  # a failed read loses one block, not the job
-                    log(f"block failed: {exc!r}")
+                    self.writer.outcome(index, failed=True)
+                    log(f"block {index} failed ({self.writer.failed} so far): {exc!r}")
                     continue
+                self.writer.outcome(index)
                 self.writer.add(block, meta)
                 self.blocks += 1
                 if self.blocks % 100 == 0:
                     rate = self.blocks / (time.time() - t0)
                     log(f"blocks {self.blocks} ({rate:.1f}/s), pool {self.writer.sealed_bytes / 1e9:.1f} GB, "
                         f"fetch {self.sampler.fetcher.counts}")
-            for fut in pending:
+            for _, fut in pending:
                 fut.cancel()
         self.writer.seal()
 
