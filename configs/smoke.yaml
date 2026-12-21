@@ -28,11 +28,11 @@ model:
   decoder_dim: 64
   decoder_depth: 1
 train:
-  steps: 20
-  batch_size: 8
+  samples: 160
+  global_batch: 8
   num_workers: 0
   log_every: 5
-  warmup_steps: 5
+  warmup_samples: 40
   ckpt_every_s: 30
   amp: none
 run:

@@ -1,11 +1,18 @@
 """Batches of crops from the block pool, with per-crop voxel size, level and modality.
 
-Each batch has one geometry (a 2-D plane, a slab or a near-cubic crop, chosen by weight) so its tensors stack. A crop
-comes only from a block stored for its geometry, with the thin axis (xy, xz or yz view) that the block was sampled
-for. Each crop is drawn at a random magnification f, log-uniform in `data.zoom` and equal on every axis: a region of
-f times the crop size is resampled to the crop size, so the crop's voxel size is the block's voxel size times f,
-covering zooms between pyramid levels. f is never below 1, so no axis is upsampled. Every block serves
-`crops_per_block` crops before it leaves the in-memory buffer.
+All samples of one optimizer step share a geometry (a 2-D plane, a slab or a near-cubic crop, chosen by weight), so
+tensors stack and every GPU does the same work. A crop comes only from a block stored for its geometry, with the thin
+axis (xy, xz or yz view) that the block was sampled for. Each crop is drawn at a random magnification f, log-uniform in
+`data.zoom` and equal on every axis: a region of f times the crop size is resampled to the crop size, so the crop's
+voxel size is the block's voxel size times f, covering zooms between pyramid levels. f is never below 1, so no axis is
+upsampled.
+
+Two loaders:
+
+* `PoolBatches` reads whatever shards the pool holds while the filler works. Every block serves `crops_per_block`
+  crops before it leaves the in-memory buffer. What a run sees depends on when it runs.
+* `PinnedBatches` reads the shards of a pinned list (pool/pins.py). Sample i is a function of (seed, i) alone, so runs
+  can be compared, interrupted and continued on another number of GPUs or workers with the same data.
 """
 
 from __future__ import annotations
@@ -24,7 +31,8 @@ from torch.utils.data import IterableDataset, get_worker_info
 
 from ..config import DataConfig
 from ..heldout import HeldOut
-from ..pool.shards import list_shards, read_shard
+from ..pool.pins import read_at, read_index
+from ..pool.shards import decode_block, list_shards, read_shard
 from .augment import augment
 
 # axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
@@ -116,34 +124,31 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
     return t, vox * np.array(region) / np.array(crop)
 
 
-class PoolBatches(IterableDataset):
-    def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], batch_size: int,
-                 seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, buffer_blocks: int = 256,
-                 allowed_licenses: list[str] | None = None, wait_s: float = 3600.0, log=print,
-                 heldout: HeldOut | None = None):
-        self.pool_root = Path(pool_root)
+def step_geometries(weights, seed: int, start: int, n: int) -> np.ndarray:
+    """The geometry index of optimizer steps start..start+n: a function of the seed and the step."""
+    edges = np.cumsum(np.asarray(weights, float) / np.sum(weights))
+    u = [np.random.default_rng([seed, 1, chunk]).random(4096) for chunk in range(start // 4096, (start + n - 1) // 4096 + 1)]
+    u = np.concatenate(u)[start % 4096:start % 4096 + n]
+    return np.minimum(np.searchsorted(edges, u, side="right"), len(edges) - 1)
+
+
+class _Crops:
+    """What both loaders share: which blocks may be used, and how a block becomes a sample."""
+
+    def __init__(self, data: DataConfig, modalities: list[str], seed: int, allowed_licenses: list[str] | None,
+                 heldout: HeldOut | None):
         self.data = data
         self.modalities = modalities
-        self.batch_size = batch_size
         self.seed = seed
-        self.rank = rank
-        self.world = world
-        self.start_step = start_step
-        self.buffer_blocks = buffer_blocks
         self.allowed_licenses = set(allowed_licenses or [])
-        self.geom_p = np.array([g.weight for g in data.geometries], float)
-        self.geom_p /= self.geom_p.sum()
-        self.geom = {g.name: g for g in data.geometries}
-        # blocks each geometry keeps in memory, in proportion to its share of the crops
-        self.target = {g.name: max(1, math.ceil(buffer_blocks / 2 * p)) for g, p in zip(data.geometries, self.geom_p)}
-        self.wait_s = wait_s  # how long to wait for a block of a geometry the pool does not hold yet
-        self.log = log
         self.heldout = heldout or HeldOut.load()
+        self.geom = {g.name: g for g in data.geometries}
+        self.weights = np.array([g.weight for g in data.geometries], float)
 
     def _mod(self, name: str) -> int:
         return self.modalities.index(name) if name in self.modalities else 0
 
-    def usable(self, block: np.ndarray, meta: dict) -> bool:
+    def usable(self, shape, meta: dict) -> bool:
         """Whether a block may serve its geometry. Blocks of older pools name no geometry and are left out."""
         lic = [x for x in str(meta.get("license", "")).split(",") if x]
         if self.allowed_licenses and not (lic and all(x in self.allowed_licenses for x in lic)):
@@ -153,8 +158,47 @@ class PoolBatches(IterableDataset):
         g = self.geom.get(meta.get("geometry"))
         if g is None or g.oriented != (meta.get("thin_axis") is not None):
             return False
-        shape = [block.shape[i] for i in ORIENTATIONS[meta["thin_axis"] or "z"]]
+        shape = [shape[i] for i in ORIENTATIONS[meta["thin_axis"] or "z"]]
         return all(n >= c for n, c in zip(shape, g.crop)) and max_zoom(shape, g.crop) >= self.data.zoom[0]
+
+    def sample(self, block: np.ndarray, meta: dict, g, rng: np.random.Generator) -> tuple:
+        t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, meta["thin_axis"], self.data.zoom, rng)
+        modality = meta.get("modality", "unknown")
+        return augment(t, modality, self.data.augment, rng), vox, meta["level"], self._mod(modality), block_id(meta)
+
+    @staticmethod
+    def collate(samples: list[tuple], g) -> dict:
+        imgs, spacing, level, modality, ids = zip(*samples)
+        return {
+            "image": torch.stack(imgs)[:, None],
+            "spacing_um": torch.tensor(np.stack(spacing), dtype=torch.float32),
+            "level": torch.tensor(level, dtype=torch.float32),
+            "modality": torch.tensor(modality, dtype=torch.long),
+            "patch": torch.tensor(g.patch, dtype=torch.long),
+            "geometry": g.name,
+            "block": torch.tensor(ids, dtype=torch.long),
+        }
+
+
+class PoolBatches(_Crops, IterableDataset):
+    """Endless batches for one process: `accumulate` batches of `batch_size` for each optimizer step from `start_step`."""
+
+    def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], batch_size: int,
+                 seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, buffer_blocks: int = 256,
+                 allowed_licenses: list[str] | None = None, wait_s: float = 3600.0, log=print,
+                 heldout: HeldOut | None = None, accumulate: int = 1):
+        super().__init__(data, modalities, seed, allowed_licenses, heldout)
+        self.pool_root = Path(pool_root)
+        self.batch_size = batch_size
+        self.rank = rank
+        self.world = world
+        self.start_step = start_step
+        self.accumulate = accumulate
+        # blocks each geometry keeps in memory, in proportion to its share of the crops
+        p = self.weights / self.weights.sum()
+        self.target = {g.name: max(1, math.ceil(buffer_blocks / 2 * q)) for g, q in zip(data.geometries, p)}
+        self.wait_s = wait_s  # how long to wait for a block of a geometry the pool does not hold yet
+        self.log = log
 
     def __iter__(self):
         info = get_worker_info()
@@ -182,7 +226,7 @@ class PoolBatches(IterableDataset):
                     for block, meta in read_shard(path):
                         g = meta.get("geometry")
                         # a pool whose shares differ from this run's must not fill memory with the other geometries
-                        if g in buffers and len(buffers[g]) < 4 * self.target[g] and self.usable(block, meta):
+                        if g in buffers and len(buffers[g]) < 4 * self.target[g] and self.usable(block.shape, meta):
                             buffers[g].append([block, meta, self.data.crops_per_block])
                     if len(buffers[name]) >= self.target[name]:
                         return
@@ -195,31 +239,88 @@ class PoolBatches(IterableDataset):
                 time.sleep(min(5.0, self.wait_s / 10))
                 waited = max(waited, 1e-9)
 
+        n = wid  # workers take turns, so worker `wid` makes batches wid, wid + nw, ... of this process
         while True:
-            g = self.data.geometries[int(rng.choice(len(self.data.geometries), p=self.geom_p))]
+            step = self.start_step + n // self.accumulate
+            g = self.data.geometries[int(step_geometries(self.weights, self.seed, step, 1)[0])]
             buffer = buffers[g.name]
-            imgs, spacing, level, modality, ids = [], [], [], [], []
+            samples = []
             for _ in range(self.batch_size):
                 if len(buffer) < self.target[g.name]:
                     refill(g.name)
                 j = int(rng.integers(len(buffer)))
                 block, meta, _uses = buffer[j]
-                t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, meta["thin_axis"], self.data.zoom, rng)
-                imgs.append(augment(t, meta.get("modality", "unknown"), self.data.augment, rng))
-                spacing.append(vox)
-                level.append(meta["level"])
-                ids.append(block_id(meta))
-                modality.append(self._mod(meta.get("modality", "unknown")))
+                samples.append(self.sample(block, meta, g, rng))
                 buffer[j][2] -= 1
                 if buffer[j][2] <= 0:
                     buffer[j] = buffer[-1]
                     buffer.pop()
-            yield {
-                "image": torch.stack(imgs)[:, None],
-                "spacing_um": torch.tensor(np.stack(spacing), dtype=torch.float32),
-                "level": torch.tensor(level, dtype=torch.float32),
-                "modality": torch.tensor(modality, dtype=torch.long),
-                "patch": torch.tensor(g.patch, dtype=torch.long),
-                "geometry": g.name,
-                "block": torch.tensor(ids, dtype=torch.long),
-            }
+            yield self.collate(samples, g)
+            n += nw
+
+
+class PinnedBatches(_Crops, IterableDataset):
+    """Batches over a pinned shard list. Each worker yields its part of every batch; `join` puts the parts together.
+
+    Take the steps of one geometry in order, k = 0, 1, ..., and the positions p = 0 .. global_batch - 1 within a step.
+    Position p uses one block for `crops_per_block` such steps, then takes the next one. The change comes at another
+    step for each p, so a batch holds `global_batch` different blocks and few of them change from one step to the next.
+    The blocks follow a new permutation in every pass over the list.
+    """
+
+    def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], global_batch: int, steps: int,
+                 seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, accumulate: int = 1,
+                 allowed_licenses: list[str] | None = None, heldout: HeldOut | None = None):
+        super().__init__(data, modalities, seed, allowed_licenses, heldout)
+        self.global_batch, self.steps, self.start_step = global_batch, steps, start_step
+        self.rank, self.world, self.accumulate = rank, world, accumulate
+        self.batch_size = global_batch // world // accumulate
+        self.index = read_index(pool_root, data.shard_list, self.usable)
+        missing = [g.name for g in data.geometries if g.weight > 0 and not self.index.get(g.name)]
+        if missing:
+            raise ValueError(f"{data.shard_list} holds no usable blocks for {missing}")
+        self.schedule = step_geometries(self.weights, seed, 0, steps)
+
+    def blocks(self) -> dict[str, int]:
+        return {name: len(v) for name, v in self.index.items()}
+
+    def block_for(self, gi: int, k: int, p: int) -> int:
+        """Index of the block that position p uses at the k-th step of geometry gi."""
+        n = len(self.index[self.data.geometries[gi].name])
+        turn, i = divmod((k + p % self.data.crops_per_block) // self.data.crops_per_block * self.global_batch + p, n)
+        key = (gi, turn)
+        if key not in self._order:
+            if len(self._order) > 8:
+                self._order.clear()
+            self._order[key] = np.random.default_rng([self.seed, 2, gi, turn]).permutation(n)
+        return int(self._order[key][i])
+
+    def __iter__(self):
+        info = get_worker_info()
+        wid, nw = (info.id, info.num_workers) if info else (0, 1)
+        self._order: dict[tuple[int, int], np.ndarray] = {}
+        held: dict[tuple[int, int], tuple[int, np.ndarray, dict]] = {}  # (geometry, position) -> block in use
+        taken = [int((self.schedule[: self.start_step] == gi).sum()) for gi in range(len(self.data.geometries))]
+        part = range(wid * self.batch_size // nw, (wid + 1) * self.batch_size // nw)
+        for step in range(self.start_step, self.steps):
+            gi = int(self.schedule[step])
+            g, k = self.data.geometries[gi], taken[gi]
+            taken[gi] += 1
+            for a in range(self.accumulate):
+                first = (self.rank * self.accumulate + a) * self.batch_size
+                samples = []
+                for p in (first + q for q in part):
+                    b = self.block_for(gi, k, p)
+                    if held.get((gi, p), (-1,))[0] != b:
+                        path, offset, size, meta = self.index[g.name][b]
+                        held[(gi, p)] = b, decode_block(read_at(path, offset, size), meta), meta
+                    _, block, meta = held[(gi, p)]
+                    rng = np.random.default_rng([self.seed, 3, step * self.global_batch + p])
+                    samples.append(self.sample(block, meta, g, rng))
+                yield self.collate(samples, g) if samples else None
+
+    @staticmethod
+    def join(parts: list[dict | None]) -> dict:
+        parts = [p for p in parts if p is not None]
+        return {k: torch.cat([p[k] for p in parts]) if k in ("image", "spacing_um", "level", "modality", "block") else v
+                for k, v in parts[0].items()}

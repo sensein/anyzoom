@@ -3,9 +3,10 @@ model:
   size: vit_b
   mask_ratio: 0.75
 train:
-  batch_size: 128           # per GPU; H100 can take 256
-  steps: 234000
+  samples: 30_000_000       # whatever the GPU count
+  global_batch: 256         # over all GPUs
+  max_batch_per_gpu: 128    # H100 can take 256 (estimate)
   lr: 1.5e-4
-  warmup_steps: 4000
+  warmup_samples: 500_000
 run:
   name: pilot2-vitb-mae

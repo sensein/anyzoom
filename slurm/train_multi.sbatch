@@ -1,7 +1,6 @@
 #!/bin/bash
-# Multi-GPU pretraining on one node with DDP (torchrun). Same arguments as train.sbatch. The global batch is
-# batch_size x GPUs and is part of the run's identity: a restart on another GPU count is refused, so keep --gres fixed
-# or set train.batch_size to keep the product constant.
+# Multi-GPU pretraining on one node with DDP (torchrun). Same arguments as train.sbatch. train.global_batch
+# and train.samples count over all GPUs, so a run can resume on any GPU count that divides the global batch.
 #   sbatch --gres=gpu:h100:4 -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/train_multi.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml
 #SBATCH -J anyzoom-train-ddp
 #SBATCH -p mit_preemptable,mit_normal_gpu

@@ -5,10 +5,11 @@ model:
   size: vit_s
   mask_ratio: 0.75
 train:
-  batch_size: 256           # L40S 48 GB fits batch 256 at about 1,024 tokens (estimate)
-  steps: 117000             # 30 M samples / 256
+  samples: 30_000_000
+  global_batch: 256         # over all GPUs
+  max_batch_per_gpu: 256    # L40S 48 GB fits batch 256 at about 1,024 tokens (estimate)
   lr: 1.5e-4
-  warmup_steps: 2000
+  warmup_samples: 500_000
   ckpt_every_s: 600
 run:
   name: pilot1-vits-mae

@@ -18,7 +18,7 @@ data:
   crops_per_block: 2
   min_pool_shards: 1
 model: {{dim: 48, depth: 1, heads: 2, decoder_dim: 32, decoder_depth: 1}}
-train: {{steps: {steps}, batch_size: 4, num_workers: 0, log_every: 2, warmup_steps: 1, amp: none, ckpt_every_s: 0}}
+train: {{samples: {samples}, global_batch: 4, num_workers: 0, log_every: 2, warmup_samples: 4, amp: none, ckpt_every_s: 0}}
 run: {{root: {root}/runs, name: t}}
 """
 
@@ -58,7 +58,7 @@ def test_crop_block_spacing():
 def test_train_stop_resume_done(tmp_path):
     _pool(tmp_path)
     cfg = tmp_path / "c.yaml"
-    cfg.write_text(SMOKE.format(root=tmp_path, steps=6))
+    cfg.write_text(SMOKE.format(root=tmp_path, samples=24))
     rd = loop.run_dir(loop.load_config(str(cfg)))
     rd.mkdir(parents=True)
     (rd / "STOP").touch()
@@ -70,7 +70,7 @@ def test_train_stop_resume_done(tmp_path):
     assert [s["resumed_step"] for s in starts] == [0, 1]
     assert (rd / "encoder.pt").exists()
     assert loop.main(str(cfg), []) == 0  # finished runs exit at once
-    cfg.write_text(SMOKE.format(root=tmp_path, steps=6).replace("batch_size: 4", "batch_size: 8"))
+    cfg.write_text(SMOKE.format(root=tmp_path, samples=24).replace("global_batch: 4", "global_batch: 8"))
     rd2 = loop.run_dir(loop.load_config(str(cfg)))
     assert rd2 != rd  # batch size is in the hash, so it is a new run
 

@@ -133,6 +133,9 @@ class DataConfig:
     zoom: list[float] = field(default_factory=lambda: [1.0, 2.0])
     crops_per_block: int = 16
     min_pool_shards: int = 4  # trainers wait until the pool has this many shards
+    # A file from `anyzoom pin` that names pool shards. Training then reads only these, sample i depends on the seed and
+    # i alone, and the filler keeps them. Its SHA-256 is part of the run identity, its location is not.
+    shard_list: str = ""
     augment: dict[str, Any] = field(default_factory=lambda: {
         "log_prob": 0.5, "window_lo": [0.5, 5.0], "window_hi": [95.0, 99.9], "gamma": [0.5, 2.0],
         "quantize8_prob": 0.3, "noise_sigma": [0.01, 0.4], "bias_prob": 0.3, "bias_sigma": 0.2,
@@ -191,18 +194,35 @@ class ModelConfig:
 
 @dataclass
 class TrainConfig:
-    steps: int = 30000
-    batch_size: int = 128  # per GPU
+    samples: int = 30_000_000  # length of the run; steps follow from global_batch
+    global_batch: int = 256  # over all GPUs and accumulation steps; part of the run identity
+    max_batch_per_gpu: int = 0  # what fits in memory; larger shares are accumulated. 0: no limit. Not in the identity
     num_workers: int = 8
     lr: float = 1.5e-4  # for a global batch of 256; scaled linearly
     weight_decay: float = 0.05
-    warmup_steps: int = 1000
+    warmup_samples: int = 500_000
     amp: str = "bf16"  # bf16 | none
     log_every: int = 50
     ckpt_every_s: float = 600.0
     keep_ckpts: int = 2
     seed: int = 0
     compile: bool = False
+
+    @property
+    def steps(self) -> int:
+        return math.ceil(self.samples / self.global_batch)
+
+    def split(self, world: int) -> tuple[int, int]:
+        """Samples per GPU and forward pass, and passes accumulated per step, for a number of GPUs."""
+        if self.global_batch % world:
+            raise ValueError(f"train.global_batch {self.global_batch} does not divide over {world} GPUs")
+        share = self.global_batch // world
+        limit = self.max_batch_per_gpu or share
+        accumulate = math.ceil(share / limit)
+        if share % accumulate:
+            raise ValueError(f"{share} samples per GPU do not divide into {accumulate} passes of at most {limit}; "
+                             "change train.max_batch_per_gpu")
+        return share // accumulate, accumulate
 
 
 @dataclass
@@ -226,8 +246,8 @@ class Config:
     _UNHASHED = {"storage": None, "run": None, "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
-                 "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile"},
-                 "pool": {"readers", "compression", "compression_level"}, "data": {"min_pool_shards"}}
+                 "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile", "max_batch_per_gpu"},
+                 "pool": {"readers", "compression", "compression_level"}, "data": {"min_pool_shards", "shard_list"}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)

@@ -1,0 +1,169 @@
+"""Pinned shard lists, restarts on another number of GPUs and reproducible sampling (issue 8)."""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+from torch.utils.data import DataLoader
+
+from anyzoom.config import DataConfig, GeometryConfig, load_config
+from anyzoom.data.dataset import PinnedBatches, step_geometries
+from anyzoom.pool.pins import write_pin
+from anyzoom.pool.shards import PoolPinnedError, ShardWriter, block_codec, list_shards
+from anyzoom.train import loop
+
+GEOMS = [GeometryConfig("plane", 0.4, [1, 16, 16], [1, 8, 8]), GeometryConfig("slab", 0.6, [4, 16, 16], [4, 8, 8])]
+CONFIG = """
+storage: {{root: {root}, max_bytes: 2GB, cache_bytes: 200MB, pool_bytes: 1GB, runs_reserve_bytes: 500MB, pack_bytes: 8MiB}}
+data:
+  geometries:
+    - {{name: plane, weight: 0.4, crop: [1, 16, 16], patch: [1, 8, 8]}}
+    - {{name: slab, weight: 0.6, crop: [4, 16, 16], patch: [4, 8, 8]}}
+  crops_per_block: 3
+  shard_list: {root}/pool/pins/a.json
+model: {{dim: 48, depth: 1, heads: 2, decoder_dim: 32, decoder_depth: 1}}
+train: {{samples: 64, global_batch: 8, num_workers: 0, log_every: 1, warmup_samples: 8, amp: none, ckpt_every_s: 1000}}
+run: {{root: {root}/{runs}, name: t}}
+"""
+
+
+def _fill(root, n=40, shard_bytes=60_000, max_bytes=10**9, **kw):
+    w = ShardWriter(root / "pool" / "w00", max_bytes=max_bytes, shard_bytes=shard_bytes, codec=block_codec("zstd", 1), **kw)
+    rng = np.random.default_rng(0)
+    for i in range(n):
+        w.add(rng.integers(0, 4000, (16, 32, 32), dtype=np.uint16),
+              {"geometry": ("plane", "slab")[i % 2], "thin_axis": "zyx"[0], "dataset": "d", "modality": "mri", "level": i % 3,
+               "voxel_um": [50.0, 50.0, 50.0], "license": "spdx:CC-BY-4.0", "key": [0, 0, 0, i]})
+    return w
+
+
+@pytest.fixture
+def pool(tmp_path):
+    _fill(tmp_path).close()
+    write_pin(tmp_path / "pool", "a")
+    return tmp_path
+
+
+def _batches(root, world=1, accumulate=1, workers=0, start=0, steps=12):
+    data = DataConfig(geometries=GEOMS, crops_per_block=3, shard_list=str(root / "pool" / "pins" / "a.json"))
+    out = {}
+    for rank in range(world):
+        ds = PinnedBatches(root / "pool", data, ["unknown", "mri"], 8, steps, seed=5, rank=rank, world=world,
+                           start_step=start, accumulate=accumulate, allowed_licenses=["spdx:CC-BY-4.0"])
+        loader = DataLoader(ds, batch_size=None, num_workers=workers)
+        for i, b in enumerate(loop.micro_batches(loader)):
+            step, a = start + i // accumulate, i % accumulate
+            out[(step, rank * accumulate + a)] = b
+    return {s: (out[(s, 0)]["geometry"], torch.cat([out[(s, j)]["image"] for j in range(world * accumulate)]),
+                torch.cat([out[(s, j)]["block"] for j in range(world * accumulate)])) for s in range(start, steps)}
+
+
+@pytest.mark.parametrize("layout", [dict(world=2), dict(accumulate=4), dict(world=2, accumulate=2), dict(workers=3),
+                                    dict(start=7), dict(world=4, workers=2, start=5)])
+def test_sample_i_depends_on_the_seed_and_i_only(pool, layout):
+    want, got = _batches(pool), _batches(pool, **layout)
+    assert got.keys() == set(range(layout.get("start", 0), 12))
+    for step, (g, x, ids) in got.items():
+        assert g == want[step][0] and torch.equal(x, want[step][1]) and torch.equal(ids, want[step][2])
+
+
+def test_blocks_are_used_evenly_and_change_gradually(pool):
+    seen: dict = {"plane": [], "slab": []}
+    for g, _, ids in _batches(pool, steps=120).values():
+        seen[g].append(set(ids.tolist()))
+    # different blocks within a batch, except where two passes over the 20 blocks meet
+    assert np.mean([len(x) for steps in seen.values() for x in steps]) > 7
+    for steps in seen.values():
+        n = np.unique([i for s in steps for i in s], return_counts=True)[1]
+        assert len(n) == 20 and n.max() <= 2 * n.min()
+        assert 0 < np.mean([len(a & b) for a, b in zip(steps, steps[1:])]) < 8
+
+
+def test_geometry_shares():
+    g = step_geometries([0.3, 0.5, 0.2], 0, 0, 20_000)
+    assert np.allclose(np.bincount(g) / 20_000, [0.3, 0.5, 0.2], atol=0.02)
+    assert (step_geometries([0.3, 0.5, 0.2], 0, 5000, 100) == g[5000:5100]).all()
+
+
+def test_pinned_shards_are_kept(tmp_path):
+    kw = dict(shard_bytes=60_000, max_bytes=300_000)
+    _fill(tmp_path, 10, **kw).close()
+    pin = write_pin(tmp_path / "pool", "a", shards=2)
+    with pytest.raises(FileExistsError):
+        write_pin(tmp_path / "pool", "a")
+    pinned = {s["path"].split("/")[1] for s in json.loads(pin.read_text())["shards"]}
+    _fill(tmp_path, 60, **kw).close()
+    names = {p.name for p in list_shards(tmp_path / "pool")}
+    assert pinned <= names and len(names) > 2
+    assert sum(p.stat().st_size for p in list_shards(tmp_path / "pool")) <= 300_000
+    write_pin(tmp_path / "pool", "all")
+    with pytest.raises(PoolPinnedError):
+        _fill(tmp_path, 60, **kw)
+
+
+def test_a_missing_shard_is_an_error(pool):
+    list_shards(pool / "pool")[0].unlink()
+    with pytest.raises(FileNotFoundError, match="names 1 shards"):
+        _batches(pool)
+
+
+def _run(cfg, world=1, stop_after=0):
+    """Train in this process or under torchrun. `stop_after` leaves a STOP file for the first step."""
+    if stop_after:
+        rd = loop.run_dir(load_config(str(cfg)))
+        rd.mkdir(parents=True, exist_ok=True)
+        (rd / "STOP").touch()
+    if world == 1:
+        return loop.main(str(cfg), [])
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    env = {**os.environ, "OMP_NUM_THREADS": "1", "MASTER_ADDR": "127.0.0.1", "MASTER_PORT": str(port), "WORLD_SIZE": str(world)}
+    ps = [subprocess.Popen([sys.executable, "-m", "anyzoom.cli", "train", "-c", str(cfg)],
+                           env={**env, "RANK": str(r), "LOCAL_RANK": str(r)}) for r in range(world)]
+    return max(p.wait(timeout=120) for p in ps)
+
+
+def _weights(cfg):
+    return torch.load(loop.run_dir(load_config(str(cfg))) / "encoder.pt", weights_only=False)["encoder"]
+
+
+def test_interrupted_run_equals_uninterrupted_run(pool):
+    a, b = pool / "a.yaml", pool / "b.yaml"
+    a.write_text(CONFIG.format(root=pool, runs="runs-a"))
+    b.write_text(CONFIG.format(root=pool, runs="runs-b"))
+    assert _run(a) == 0
+    assert _run(b, stop_after=1) == loop.EXIT_REQUEUE
+    assert _run(b) == 0
+    wa, wb = _weights(a), _weights(b)
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+    rj = json.loads((loop.run_dir(load_config(str(a))) / "run.json").read_text())
+    assert rj["sampling"].startswith("reproducible") and len(rj["shard_list_sha256"]) == 64
+    assert rj["pool_at_start"]["refresh_ids"] == [0]
+
+
+def test_resume_on_two_processes(pool):
+    cfg = pool / "c.yaml"
+    cfg.write_text(CONFIG.format(root=pool, runs="runs-c"))
+    assert _run(cfg, stop_after=1) == loop.EXIT_REQUEUE
+    assert _run(cfg, world=2) == 0
+    rd = loop.run_dir(load_config(str(cfg)))
+    starts = [json.loads(line) for line in (rd / "starts.jsonl").read_text().splitlines()]
+    assert [(s["world_size"], s["resumed_step"], s["batch_per_gpu"]) for s in starts] == [(1, 0, 8), (2, 1, 4)]
+    assert json.loads((rd / "DONE.json").read_text())["step"] == 8
+    assert len(list((pool / "runs-c").iterdir())) == 1
+
+
+def test_accumulation_matches_one_pass(pool):
+    """Gradients add up: the learning rate, run length and data are unchanged, only masks differ between splits."""
+    cfg = pool / "d.yaml"
+    cfg.write_text(CONFIG.format(root=pool, runs="runs-d").replace("samples: 64", "samples: 64, max_batch_per_gpu: 2"))
+    assert _run(cfg) == 0
+    last = [json.loads(line) for line in (loop.run_dir(load_config(str(cfg))) / "metrics.jsonl").read_text().splitlines()][-1]
+    assert last["step"] == 8 and last["samples"] == 64

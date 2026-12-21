@@ -1,0 +1,108 @@
+"""Pinned shard lists: a fixed training set out of the pool.
+
+`anyzoom pin` writes `<root>/pool/pins/<name>.json`, which names sealed shards. The filler never evicts a shard named in
+that directory, and pinned shards count toward the pool cap. A run with `data.shard_list` reads these shards only.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+import tarfile
+import time
+from pathlib import Path
+
+from ..cache.fsutil import atomic_write_bytes, atomic_write_json, read_json
+
+
+def pins_dir(pool_root: str | os.PathLike) -> Path:
+    return Path(pool_root) / "pins"
+
+
+def pinned_names(pool_root: str | os.PathLike) -> set[str]:
+    """Every pinned shard as `<worker>/<shard>`, over all lists of a pool."""
+    out: set[str] = set()
+    for p in pins_dir(pool_root).glob("*.json"):
+        out |= {s["path"] for s in (read_json(p) or {}).get("shards", [])}
+    return out
+
+
+def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0) -> Path:
+    """Pin the newest `shards` sealed shards of the pool (0: all). A list is never changed once written."""
+    root = Path(pool_root)
+    out = pins_dir(root) / f"{name}.json"
+    if out.exists():
+        raise FileExistsError(f"{out} exists; choose another name, because runs are identified by its content")
+    found = []
+    for m in sorted(root.glob("*/manifest.json")):
+        for s in (read_json(m) or {}).get("shards", []):
+            found.append({"path": f"{m.parent.name}/{s['name']}", "bytes": s["bytes"], "blocks": s["blocks"],
+                          "refresh": s.get("refresh", 0), "sealed": s["sealed"], "geometries": s.get("geometries", {})})
+    found.sort(key=lambda s: (s["sealed"], s["path"]))
+    found = found[-shards:] if shards else found
+    if not found:
+        raise ValueError(f"no sealed shards in {root}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(out, {"version": 1, "created": time.time(), "shards": found})
+    gone = [s["path"] for s in found if not (root / s["path"]).exists()]
+    if gone:  # evicted between reading the manifest and writing the list
+        out.unlink()
+        raise RuntimeError(f"{len(gone)} shards were evicted meanwhile; run the command again")
+    return out
+
+
+def file_sha256(path: str | os.PathLike) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _scan(root: Path, shard_list: Path) -> list[list]:
+    """[shard path, data offset, data bytes, metadata] of every block, in list order."""
+    out = []
+    for s in json.loads(shard_list.read_text())["shards"]:
+        with tarfile.open(root / s["path"], "r:") as tar:
+            data: dict[str, tuple[int, int]] = {}
+            for m in tar:
+                stem, ext = m.name.rsplit(".", 1)
+                if ext == "bin":
+                    data[stem] = (m.offset_data, m.size)
+                elif ext == "json" and stem in data:
+                    out.append([s["path"], *data[stem], json.loads(tar.extractfile(m).read())])
+    return out
+
+
+def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usable) -> dict[str, list[tuple]]:
+    """Where each usable block is: geometry -> [(shard path, data offset, data bytes, metadata)], in list order.
+
+    `usable(shape, meta)` decides whether training may use a block. The scan of all shards is kept next to the list, so
+    that restarts and other processes do not repeat it; the rules are applied to the metadata every time.
+    """
+    root, shard_list = Path(pool_root), Path(shard_list)
+    missing = [s["path"] for s in json.loads(shard_list.read_text())["shards"] if not (root / s["path"]).exists()]
+    if missing:
+        raise FileNotFoundError(f"{shard_list} names {len(missing)} shards that are not in {root}, e.g. {missing[0]}")
+    cache, sha = shard_list.with_suffix(".index.gz"), file_sha256(shard_list)
+    blocks = None
+    if cache.is_file():
+        try:
+            saved = json.loads(gzip.decompress(cache.read_bytes()))
+            blocks = saved["blocks"] if saved["shard_list_sha256"] == sha else None
+        except (OSError, EOFError, ValueError, KeyError):
+            pass
+    if blocks is None:
+        blocks = _scan(root, shard_list)
+        try:
+            atomic_write_bytes(cache, gzip.compress(json.dumps({"shard_list_sha256": sha, "blocks": blocks}).encode(), 1))
+        except OSError:
+            pass  # a list in a read-only place; the next start scans again
+    out: dict[str, list[tuple]] = {}
+    for path, offset, size, meta in blocks:
+        if usable(meta["shape"], meta):
+            out.setdefault(meta["geometry"], []).append((str(root / path), offset, size, meta))
+    return out
+
+
+def read_at(path: str, offset: int, size: int) -> bytes:
+    with open(path, "rb") as f:
+        return os.pread(f.fileno(), size, offset)
