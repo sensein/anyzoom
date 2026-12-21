@@ -44,6 +44,7 @@ from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
 
 EXIT_REQUEUE = 3
+EXIT_NO_POOL = 4  # the pool stayed below data.min_pool_shards for data.pool_wait_s; no requeue, the GPU would only idle
 
 
 def run_dir(cfg: Config) -> Path:
@@ -219,7 +220,13 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             dist.barrier()
         log(f"pinned shard list {pinned.name}: blocks {ds.blocks()}")
     else:
-        wait_for_pool(lay.pool, cfg.data.min_pool_shards, log=log)
+        try:
+            wait_for_pool(lay.pool, cfg.data.min_pool_shards, timeout_s=cfg.data.pool_wait_s, log=log)
+        except TimeoutError as exc:
+            log(f"{exc}; exiting {EXIT_NO_POOL} so the GPU is released (start the fetch daemon, then resubmit)")
+            if ddp:
+                dist.destroy_process_group()
+            return EXIT_NO_POOL
         ds = PoolBatches(lay.pool, cfg.data, cfg.model.modalities, micro, **common)
     loader = DataLoader(ds, batch_size=None, num_workers=cfg.train.num_workers, pin_memory=device.type == "cuda",
                         persistent_workers=cfg.train.num_workers > 0,

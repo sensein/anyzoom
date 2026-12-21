@@ -1,0 +1,29 @@
+# Smoke model and run settings only, to be merged on top of configs/pilot.yaml (or any config that has the sources
+# and storage) when the full smoke config cannot be used, for example because it carries its own, smaller storage
+# budget. Tiny model, few steps; set train.steps=<n> on the command line for a longer run (the run keeps its
+# identity, so a resubmission resumes).
+#   sbatch slurm/train.sbatch configs/pilot.yaml configs/smoke_model.yaml
+data:
+  geometries:
+    - {name: plane, weight: 0.3, crop: [1, 64, 64], patch: [1, 8, 8]}
+    - {name: slab, weight: 0.5, crop: [8, 64, 64], patch: [4, 8, 8]}
+    - {name: cube, weight: 0.2, crop: [32, 32, 32], patch: [8, 8, 8]}
+  crops_per_block: 4
+  min_pool_shards: 1
+model:
+  size: vit_s
+  dim: 96
+  depth: 2
+  heads: 3
+  decoder_dim: 64
+  decoder_depth: 1
+train:
+  steps: 20
+  batch_size: 8
+  num_workers: 0
+  log_every: 5
+  warmup_steps: 5
+  ckpt_every_s: 30
+  amp: none
+run:
+  name: smoke

@@ -1,9 +1,11 @@
 #!/bin/bash
 # Multi-GPU pretraining on one node with DDP (torchrun). Same arguments as train.sbatch. train.global_batch
 # and train.samples count over all GPUs, so a run can resume on any GPU count that divides the global batch.
+# mit_normal_gpu is left out of the default: it caps a user at 2 GPUs, so 4 would queue forever there (orcd_submit.py --plan
+#   reports it; measured 2026-12-21). For 2 GPUs add -p mit_normal_gpu,mit_preemptable --gres=gpu:l40s:2.
 #   sbatch --gres=gpu:h100:4 -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/train_multi.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml
 #SBATCH -J anyzoom-train-ddp
-#SBATCH -p mit_preemptable,mit_normal_gpu
+#SBATCH -p mit_preemptable
 #SBATCH -N 1
 #SBATCH --gres=gpu:h100:4
 #SBATCH -c 32

@@ -3,9 +3,10 @@
 # (orcd_storage.py in the orcd-remote skill lists the <NNN> shard you can write).
 storage:
   root: ${ANYZOOM_ROOT}
-  max_bytes: 2TB            # hard ceiling for everything under root
+  max_bytes: 1.99TB         # hard ceiling for everything under root; the 2 TB project limit also covers the uv environment
+                            # and cache outside root (measured 5.6 GB on 2026-12-21, #10), so 10 GB are kept back
   cache_bytes: 300GB        # raw range responses on the transfer node
-  pool_bytes: 1.5TB         # sampled blocks for trainers
+  pool_bytes: 1.49TB        # sampled blocks for trainers
   runs_reserve_bytes: 200GB # checkpoints and logs
   pack_bytes: 512MiB
 
