@@ -77,3 +77,30 @@ def test_queue_round_trip(tmp_path, monkeypatch):
     n = len(calls)
     assert writer.get("http://h/missing") is None and len(calls) == n
     writer.close()
+
+
+def test_reads_reuse_a_fixed_set_of_threads(monkeypatch):
+    """HTTP sessions belong to threads, so new threads for every read would open a new connection each time."""
+    import numpy as np
+    import zarr
+
+    from anyzoom.cache import http
+    from anyzoom.cache.zarrstore import CachedHTTPStore
+
+    mem = zarr.storage.MemoryStore()
+    zarr.create_array(mem, name="0", data=np.arange(32**3, dtype=np.uint16).reshape(32, 32, 32), chunks=(8, 8, 8))
+    objects = {k: v.to_bytes() for k, v in mem._store_dict.items()}
+    threads = set()
+
+    def fetch(url, byte_range=None):
+        threads.add(threading.get_ident())
+        return objects.get(url.removeprefix("https://x/"))
+
+    monkeypatch.setattr(http, "fetch", fetch)
+    f = Fetcher("direct", workers=4)
+    a = zarr.open_group(store=CachedHTTPStore("https://x/", f), mode="r")["0"]
+    for _ in range(5):
+        assert (a[:] == np.arange(32**3, dtype=np.uint16).reshape(32, 32, 32)).all()
+    f.get_many([(f"https://x/0/c/{i}/0/0", None) for i in range(4)])
+    assert f.counts["fetched"] > 300 and len(threads) <= 8
+    f.close()

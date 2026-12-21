@@ -76,7 +76,7 @@ class SourcesConfig:
     # writer: this process fetches misses and stores them (the DTN job); client: ask the DTN job through the request
     # queue and wait; direct: fetch without caching.
     fetch_mode: str = "writer"
-    fetch_workers: int = 16
+    fetch_workers: int = 64  # threads, each with its own open connections; a 128^3 chunk is one request
     client_timeout_s: float = 600.0
     client_fallback_direct: bool = True
     # Direct channel from compute jobs to the transfer-node job (cache/channel.py): "http" (HMAC-signed requests

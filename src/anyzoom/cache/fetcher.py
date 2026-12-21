@@ -54,6 +54,11 @@ class Fetcher:
             raise ValueError(f"fetch mode must be writer, client or direct, not {mode!r}")
         self.mode = mode
         self.workers = workers
+        # Threads that live as long as the fetcher, because each keeps its HTTP connections open (cache/http.py). A
+        # connection opened per request costs a TLS handshake each time. `requests` runs whole lookups for the Zarr
+        # store and `network` the misses of one lookup; one pool for both could wait for itself.
+        self.requests = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="lookup")
+        self._network = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="network")
         self.local_prefixes = dict(local_prefixes or {})  # URL prefix -> local directory (validated mirror copies)
         self.client_timeout_s = client_timeout_s
         self.client_fallback_direct = client_fallback_direct
@@ -153,9 +158,11 @@ class Fetcher:
                     self._channel_down_until = time.monotonic() + 60
             self._via_queue(items, todo, out)
             return out
-        with ThreadPoolExecutor(max_workers=min(self.workers, len(todo))) as pool:
-            for i, data in zip(todo, pool.map(lambda j: self._fetch_and_store(*items[j]), todo)):
-                out[i] = data
+        if len(todo) == 1:  # the usual case, one chunk: stay on this thread and its open connection
+            out[todo[0]] = self._fetch_and_store(*items[todo[0]])
+            return out
+        for i, data in zip(todo, self._network.map(lambda j: self._fetch_and_store(*items[j]), todo)):
+            out[i] = data
         return out
 
     def _via_queue(self, items, todo, out) -> None:
@@ -182,6 +189,8 @@ class Fetcher:
             self.counts["fallback"] += 1
 
     def close(self) -> None:
+        self.requests.shutdown(wait=True, cancel_futures=True)
+        self._network.shutdown(wait=True, cancel_futures=True)
         if self.writer is not None:
             self.writer.close()
         if self.reader is not None:
