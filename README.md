@@ -138,7 +138,8 @@ weights to carry the same license and are not planned.
 ## Model
 
 A plain 3-D ViT (Primus-style) with per-axis patch sizes (1x8x8 planes, 4x8x8 slabs, 8x8x8 cubes), rotary position
-encoding on each token's physical centre in micrometres (wavelengths 2 um to 10 mm), and adaptive layer norm driven by
+encoding on each token's physical centre in micrometres (wavelengths 16 um to 410 mm, for voxels of 0.34 um to
+1.6 mm), and adaptive layer norm driven by
 per-axis log2 voxel size, level and an instrument embedding (dropped with probability 0.3). Pretraining is MAE with
 tube masking for slabs and per-patch normalised targets. `model.conditioning=false` is the ablation the zoom survey
 asks for. Encoder sizes with conditioning: `vit_s` 23 M, `vit_b` 90 M, `vit_l` 312 M parameters; one modulation layer

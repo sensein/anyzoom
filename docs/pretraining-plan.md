@@ -18,6 +18,7 @@ Dec 21, 2026 · Satra
 > - DANDI:000243 is 6.1 GB because it stores the image twice: a 3.0 GB OME-Zarr and a 3.1 GB NIfTI.
 > - All micro-CT in DANDI:001278 is from specimen Hb1, which is held out, so no micro-CT is available for pretraining.
 > - The ORCD mirror holds current DANDI blobs, but its Zarr copies stopped in May 2026 (see the README).
+> - Rotary wavelengths run from 16 um to 410 mm. The text's range, 1 um to 10 mm, aliases above about 625 um per voxel.
 >
 > The work items derived from this plan are tracked in the repository's issues.
 

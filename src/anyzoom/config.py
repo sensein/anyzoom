@@ -98,7 +98,7 @@ class PoolConfig:
     dataset_power: float = 0.5  # dataset probability proportional to (number of blocks) ** power
     min_share: float = 0.05
     tissue_fraction: float = 0.85  # share of blocks kept only if they pass the content test
-    max_level_voxel_um: float = 2000.0
+    max_level_voxel_um: float = 1600.0  # coarsest level sampled; within model.rope_voxel_um
     seed: int = 0
     readers: int = 8  # blocks read concurrently by the filler
 
@@ -176,8 +176,10 @@ class ModelConfig:
     modalities: list[str] = field(default_factory=lambda: ["unknown", "lightsheet", "xray", "ct", "mri", "dmri", "oct"])
     modality_dropout: float = 0.3
     conditioning: bool = True  # adaptive layer norm on log2 voxel size and level; off for the ablation
-    rope_min_um: float = 1.0
-    rope_max_um: float = 10000.0
+    # Shortest and longest rotary wavelength in um, and the voxel sizes they are meant to serve (`check_rope`).
+    rope_min_um: float = 16.0
+    rope_max_um: float = 410000.0
+    rope_voxel_um: list[float] = field(default_factory=lambda: [0.34, 1600.0])
     decoder_dim: int = 384
     decoder_depth: int = 4
     mask_ratio: float = 0.75
