@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 296" role="img" aria-label="Scale-up starts only after the pilot passes gate A" font-family="Helvetica, Arial, sans-serif" font-size="11.5">
+<rect width="760" height="296" fill="#ffffff"/>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f98"/></marker></defs>
+<text x="24" y="34" font-size="15" font-weight="600" fill="#1f2328">Scale-up starts only after the pilot passes gate A</text>
+<g fill="none" stroke="#8a8f98" stroke-width="1.25"><path d="M180 126.0H208" marker-end="url(#arrow)"/><path d="M380 145.0V210"/><path d="M566 145.0V210"/></g>
+<rect x="24" y="64" width="154" height="124" rx="8" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="36" y="88" font-size="13" font-weight="600" fill="#1f2328">Data path</text><text x="36" y="108" fill="#57606a">Week 1</text>
+<text x="36" y="132" fill="#1f2328">Reader, block pool</text>
+<text x="36" y="148" fill="#1f2328">Loader benchmark</text>
+<text x="36" y="164" fill="#1f2328">CPU only</text>
+<rect x="210" y="64" width="154" height="124" rx="8" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="222" y="88" font-size="13" font-weight="600" fill="#1f2328">Pilot training</text><text x="222" y="108" fill="#57606a">Weeks 2 to 4</text>
+<text x="222" y="132" fill="#1f2328">ViT-S, ViT-B with MAE</text>
+<text x="222" y="148" fill="#1f2328">ResEnc-L, hier1-style</text>
+<text x="222" y="164" fill="#1f2328">Label-efficiency runs</text>
+<text x="222" y="180" fill="#57606a">150 to 300 H100 GPU-h</text>
+<rect x="396" y="64" width="154" height="124" rx="8" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="408" y="88" font-size="13" font-weight="600" fill="#1f2328">Scale-up</text><text x="408" y="108" fill="#57606a">Weeks 5 to 9</text>
+<text x="408" y="132" fill="#1f2328">ViT-B, then ViT-L</text>
+<text x="408" y="148" fill="#1f2328">MAE plus cross-level</text>
+<text x="408" y="164" fill="#1f2328">self-distillation</text>
+<text x="408" y="180" fill="#57606a">most of 2,600 GPU-h</text>
+<rect x="582" y="64" width="154" height="124" rx="8" fill="none" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="594" y="88" font-size="13" font-weight="600" fill="#1f2328">Students, heads</text><text x="594" y="108" fill="#57606a">Weeks 9 to 10</text>
+<text x="594" y="132" fill="#1f2328">ViT-S distilled</text>
+<text x="594" y="148" fill="#1f2328">WebGPU parity tests</text>
+<text x="594" y="164" fill="#1f2328">Segmentation heads</text>
+<polygon points="367,126.0 380,109.0 393,126.0 380,143.0" fill="#e4ecf7" stroke="#2563b8" stroke-width="2"/>
+<polygon points="553,126.0 566,109.0 579,126.0 566,143.0" fill="#ffffff" stroke="#8a8f98" stroke-width="1.25"/>
+<text x="380" y="228" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2328">Gate A</text>
+<text x="380" y="246" text-anchor="middle" fill="#57606a">loader keeps GPUs over 80 % busy</text>
+<text x="380" y="262" text-anchor="middle" fill="#57606a">pretrained beats scratch at</text>
+<text x="380" y="278" text-anchor="middle" fill="#57606a">10 % labels on 2 task sets</text>
+<text x="566" y="228" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2328">Gate B</text>
+<text x="572" y="246" fill="#57606a">ViT-L gain over ViT-B</text>
+<text x="572" y="262" fill="#57606a">justifies the cost, or</text>
+<text x="572" y="278" fill="#57606a">ViT-B is the teacher</text>
+</svg>

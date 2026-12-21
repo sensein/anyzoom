@@ -11,9 +11,10 @@ also the backbone for the segmentation model of [sensein/allineate#199](https://
 (builds on #13 and #14).
 
 This repository holds the package and the ORCD (MIT Engaging) scripts for the pilot of the plan
-"View-based neuroimaging transformer: pre-training plan and supporting reviews" (Claude Doc, 21 December 2026). The
-pilot tests whether self-supervised pretraining on streamed multi-scale data, conditioned on voxel size and level,
-helps label structures when annotations are scarce.
+[View-based neuroimaging transformer: pre-training plan and supporting reviews](docs/pretraining-plan.md)
+(21 December 2026), which includes the model, literature and imaging reviews as appendices. The pilot tests whether
+self-supervised pretraining on streamed multi-scale data, conditioned on voxel size and level, helps label structures
+when annotations are scarce.
 
 Status: the data path, model and trainer run end to end on CPU (one process and two-process DDP) against DANDI:000243,
 000108 and 001278. Nothing has run on ORCD yet; GPU throughput, pool fill rate, the direct channel between jobs and
@@ -46,6 +47,7 @@ src/anyzoom/
 configs/               pilot.yaml (sources, budget), pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
 slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
+docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
 ```
 
 ## Data path on ORCD
