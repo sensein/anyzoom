@@ -42,6 +42,7 @@ src/anyzoom/
     fill.py            block sampling (dataset ** 0.5, one template per geometry and orientation, log-uniform level,
                        85 % of blocks in tissue) and the filler
     tissue.py          tissue masks from a coarse level, cached in ANYZOOM_ROOT/masks
+    pins.py            pinned shard lists for runs that are to be compared
     shards.py          tar shards of compressed blocks, sealed at pack_bytes, evicted oldest first
   fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
@@ -189,8 +190,23 @@ scripts/orcd.sh stop
 ```
 
 Training reads only the pool, so GPU jobs never touch the network. Runs are in `$ANYZOOM_ROOT/runs/<name>-<hash>`
-with `run.json`, `starts.jsonl`, `metrics.jsonl` (loss, samples/s, data-wait fraction), checkpoints and, at the end,
-`encoder.pt`. Resubmitting a config resumes its run; a change to the model, data or global batch starts a new one.
+with `run.json`, `starts.jsonl`, `metrics.jsonl` (loss, samples/s, data-wait fraction, block reuse), checkpoints and,
+at the end, `encoder.pt`. Resubmitting a config resumes its run; a change to the model, data, run length or global
+batch starts a new one.
+
+`train.samples` and `train.global_batch` count over all GPUs. The share per GPU follows from the GPU count, and larger
+shares than `train.max_batch_per_gpu` are accumulated, so a preempted job can resume on one, two or four GPUs.
+
+Runs that are to be compared need the same data. Pin a set of shards and train on that list:
+
+```bash
+"$PY" -m anyzoom.cli pin -c configs/pilot.yaml --name pilot-v1        # writes pool/pins/pilot-v1.json
+scripts/orcd.sh train configs/pilot1_vits_mae.yaml data.shard_list='${ANYZOOM_ROOT}/pool/pins/pilot-v1.json'
+```
+
+With a list, sample i depends on the seed and i only, so an interrupted run sees the same samples as an uninterrupted
+one. The filler keeps pinned shards, which count toward the pool cap, and stops when they fill it. Without a list,
+training reads what the pool holds at the time, and `run.json` says that the sampling is not reproducible.
 
 ## Local use
 

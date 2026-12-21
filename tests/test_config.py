@@ -39,7 +39,17 @@ def test_unknown_key_is_an_error():
 
 
 def test_merge_two_files(tmp_path):
-    (tmp_path / "a.yaml").write_text("model: {size: vit_b}\ntrain: {steps: 5}\n")
-    (tmp_path / "b.yaml").write_text("train: {steps: 7}\n")
+    (tmp_path / "a.yaml").write_text("model: {size: vit_b}\ntrain: {samples: 5}\n")
+    (tmp_path / "b.yaml").write_text("train: {samples: 7}\n")
     cfg = load_config([tmp_path / "a.yaml", tmp_path / "b.yaml"])
-    assert cfg.model.size == "vit_b" and cfg.train.steps == 7
+    assert cfg.model.size == "vit_b" and cfg.train.samples == 7
+
+
+def test_batch_split_and_run_length():
+    cfg = load_config(["configs/pilot.yaml", "configs/pilot2_vitb_mae.yaml"], ["storage.root=/x"])
+    assert cfg.train.samples == 30_000_000 and cfg.train.steps == 117_188
+    assert [cfg.train.split(w) for w in (1, 2, 4)] == [(128, 2), (128, 1), (64, 1)]
+    with pytest.raises(ValueError, match="does not divide over 3"):
+        cfg.train.split(3)
+    other = load_config(["configs/pilot.yaml", "configs/pilot2_vitb_mae.yaml"], ["train.max_batch_per_gpu=32"])
+    assert other.hash() == cfg.hash()  # memory does not change what is trained

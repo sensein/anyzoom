@@ -8,6 +8,7 @@
   ensure-fetchd  submit the transfer-node job if none is running or queued (jobs may submit jobs on ORCD)
   fill           fill the pool without serving requests
   pool           show pool contents
+  pin            fix a set of pool shards for training runs that are to be compared (data.shard_list)
   train          pretrain (needs the `train` extra)
 """
 
@@ -139,6 +140,21 @@ def cmd_pool(args) -> int:
     return 0
 
 
+def cmd_pin(args) -> int:
+    from .pool.pins import file_sha256, write_pin
+    from .storage import Layout
+    path = write_pin(Layout.from_config(_cfg(args)).pool, args.name, args.shards)
+    shards = json.loads(path.read_text())["shards"]
+    per: dict[str, int] = {}
+    for s in shards:
+        for g, n in s["geometries"].items():
+            per[g] = per.get(g, 0) + n
+    print(json.dumps({"shard_list": str(path), "sha256": file_sha256(path), "shards": len(shards),
+                      "bytes": sum(s["bytes"] for s in shards), "blocks": sum(s["blocks"] for s in shards),
+                      "blocks_per_geometry": per}, indent=1))
+    return 0
+
+
 def cmd_train(args) -> int:
     from .train.loop import main as train_main
     return train_main(args.config, args.overrides, print_run_dir=args.run_dir, print_config=args.print_config)
@@ -181,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-fill", action="store_true", help="start the daemon without filling the pool")
     s.add_argument("--dry-run", action="store_true")
     add("pool", cmd_pool)
+    s = add("pin", cmd_pin)
+    s.add_argument("--name", required=True, help="name of the list, written to <root>/pool/pins/<name>.json")
+    s.add_argument("--shards", type=int, default=0, help="number of newest shards to pin (default: all)")
     s = add("train", cmd_train)
     s.add_argument("--run-dir", action="store_true", help="print the run directory and exit")
     s.add_argument("--print-config", action="store_true")

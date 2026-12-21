@@ -42,7 +42,7 @@ from ..config import Config
 from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
-from .shards import ShardWriter, block_codec
+from .shards import PoolPinnedError, ShardWriter, block_codec
 from .tissue import MaskStore, tissue_fraction
 
 
@@ -358,8 +358,12 @@ class Filler:
                     log(f"read {index} failed ({self.writer.failed} so far): {exc!r}")
                     continue
                 self.writer.outcome(index)
-                for block, meta in blocks:
-                    self.writer.add(block, meta)
+                try:
+                    for block, meta in blocks:
+                        self.writer.add(block, meta)
+                except PoolPinnedError as exc:
+                    log(f"filler stopped: {exc}")
+                    break
                 self.blocks += len(blocks)
                 if self.blocks // 100 > (self.blocks - len(blocks)) // 100:
                     rate = self.blocks / (time.time() - t0)

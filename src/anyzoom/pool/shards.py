@@ -1,4 +1,5 @@
-"""Pool shards: tar files of sampled blocks (`.bin` + `.json` per block), sealed at `pack_bytes`, evicted oldest first.
+"""Pool shards: tar files of sampled blocks (`.bin` + `.json` per block), sealed at `pack_bytes`, evicted oldest first
+unless a list in `pins/` names them.
 
 Layout under `<root>/pool/<worker>/`:
 
@@ -15,6 +16,7 @@ Several fillers can run at once, each in its own `<worker>` directory with an eq
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -26,6 +28,7 @@ import numcodecs
 import numpy as np
 
 from ..cache.fsutil import LockFile, atomic_write_json, read_json
+from .pins import pinned_names
 
 
 def block_codec(name: str, level: int):
@@ -42,6 +45,10 @@ def encode_block(block: np.ndarray, codec) -> tuple[bytes, dict]:
 def decode_block(data: bytes, meta: dict) -> np.ndarray:
     raw = data if meta["codec"] is None else numcodecs.get_codec(dict(meta["codec"])).decode(data)
     return np.frombuffer(raw, dtype=np.dtype(meta["dtype"])).reshape(meta["shape"])
+
+
+class PoolPinnedError(RuntimeError):
+    """The pool is at its cap and every shard in it is pinned."""
 
 
 class ShardWriter:
@@ -67,6 +74,7 @@ class ShardWriter:
         self._bytes = 0
         self._n = 0
         self._datasets: dict[str, int] = {}
+        self._geometries: dict[str, int] = {}
         self._tissue: dict[str, list[int]] = {}  # dataset -> blocks per tenth of tissue share
         # refresh id -> {next_index, failed}, as of the last sealed shard. Evicted shards leave the shard list, so the
         # position in the block sequence is kept here and not derived from that list.
@@ -110,8 +118,17 @@ class ShardWriter:
         self.lock.heartbeat()
 
     def _evict_for(self, incoming: int) -> None:
-        while self.shards and self.sealed_bytes + self._bytes + incoming > self.max_bytes:
-            victim = self.shards.pop(0)
+        if self.sealed_bytes + self._bytes + incoming <= self.max_bytes:
+            return
+        pinned = pinned_names(self.root.parent)
+        while self.sealed_bytes + self._bytes + incoming > self.max_bytes:
+            victim = next((s for s in self.shards if f"{self.root.name}/{s['name']}" not in pinned), None)
+            if victim is None:
+                if not self.shards:
+                    return
+                raise PoolPinnedError(f"{self.root}: {self.sealed_bytes} bytes of pinned shards leave no room under "
+                                      f"{self.max_bytes} bytes")
+            self.shards.remove(victim)
             self._write_manifest()
             (self.root / victim["name"]).unlink(missing_ok=True)
 
@@ -133,6 +150,8 @@ class ShardWriter:
         self._bytes += size
         name = meta.get("dataset", "")
         self._datasets[name] = self._datasets.get(name, 0) + 1
+        if meta.get("geometry"):
+            self._geometries[meta["geometry"]] = self._geometries.get(meta["geometry"], 0) + 1
         if meta.get("tissue_fraction") is not None:
             self._tissue.setdefault(name, [0] * 10)[min(int(meta["tissue_fraction"] * 10), 9)] += 1
         if self._bytes >= self.shard_bytes:
@@ -150,10 +169,11 @@ class ShardWriter:
         name = f"shard-{self.refresh_id:04d}-{self.seq:06d}.tar"
         os.replace(self._tmp, self.root / name)
         self.shards.append({"name": name, "bytes": (self.root / name).stat().st_size, "blocks": self._n,
-                            "datasets": self._datasets, "tissue": self._tissue, "sealed": time.time(),
-                            "refresh": self.refresh_id})
+                            "datasets": self._datasets, "geometries": self._geometries, "tissue": self._tissue,
+                            "sealed": time.time(), "refresh": self.refresh_id})
         self.seq += 1
-        self._tar, self._tmp, self._bytes, self._n, self._datasets, self._tissue = None, None, 0, 0, {}, {}
+        self._tar, self._tmp, self._bytes, self._n = None, None, 0, 0
+        self._datasets, self._geometries, self._tissue = {}, {}, {}
         self.progress[str(self.refresh_id)] = dict(self._known)
         self._write_manifest()
 
@@ -201,6 +221,17 @@ def read_shard_meta(path: str | os.PathLike) -> list[dict]:
             return [json.loads(tar.extractfile(m).read()) for m in tar if m.name.endswith(".json")]
     except FileNotFoundError:
         return []
+
+
+def pool_digest(pool_root: str | os.PathLike) -> dict:
+    """What a run could read at this moment: refresh ids, and a hash over the names of all sealed shards."""
+    names, refresh = [], set()
+    for m in sorted(Path(pool_root).glob("*/manifest.json")):
+        for s in (read_json(m, {"shards": []}) or {"shards": []})["shards"]:
+            names.append(f"{m.parent.name}/{s['name']}:{s['sealed']}")
+            refresh.add(s.get("refresh", 0))
+    return {"refresh_ids": sorted(refresh), "shards": len(names),
+            "sha256": hashlib.sha256("\n".join(names).encode()).hexdigest()}
 
 
 def pool_stats(pool_root: str | os.PathLike) -> dict:
