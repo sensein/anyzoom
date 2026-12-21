@@ -4,7 +4,8 @@
   embedding per patch shape, so 2-D and 3-D crops share every other weight.
 * Position: rotary encoding (RoPE) on each token's physical centre in micrometres. Each axis gets a third of the
   rotary pairs, with wavelengths log-spaced from `rope_min_um` to `rope_max_um`, so attention sees physical
-  distances at every level without resampling.
+  distances at every level without resampling. The range has to suit all voxel sizes at once; `check_rope` reports
+  where it leaves fewer than three usable wavelengths.
 * Conditioning: per-axis log2 voxel size, level and an instrument embedding (dropped to "unknown" with probability
   `modality_dropout` in training) feed an MLP whose output sets adaptive layer-norm shift, scale and gate in every
   block. One modulation layer is shared by all blocks, each adding its own learned offset (adaLN-single), so the
@@ -47,19 +48,59 @@ def token_centres_um(grid, patch, spacing_um: torch.Tensor) -> torch.Tensor:
     return idx[None] * spacing_um[:, None, :]
 
 
+def usable_wavelengths(wavelengths: torch.Tensor, voxel_um: float, patch: int, crop: int) -> int:
+    """How many wavelengths lie between two token spacings (shorter ones alias) and four crop extents (longer ones
+    barely change across the crop)."""
+    lo, hi = 2 * patch * voxel_um, 4 * crop * voxel_um
+    return int(((wavelengths >= lo * (1 - 1e-6)) & (wavelengths <= hi * (1 + 1e-6))).sum())
+
+
+def check_rope(rope: PhysicalRoPE, geometries: list, voxel_range_um, max_level_voxel_um: float | None = None,
+               need: int = 3) -> list[str]:
+    """Problems with a wavelength range for the given crops and voxel sizes; an empty list if there are none.
+
+    The thin axis of planes and slabs is left out: it holds one to four tokens, too few for three wavelengths.
+    """
+    lo, hi = (float(v) for v in voxel_range_um)
+    out = []
+    if max_level_voxel_um is not None and max_level_voxel_um > hi * (1 + 1e-6):
+        out.append(f"levels up to {max_level_voxel_um:g} um are sampled, above the design range of {hi:g} um")
+    extent = max(max(g.crop) for g in geometries) * hi
+    longest = max(float(rope.wavelengths(i)[-1]) for i in range(3))
+    if longest < extent * (1 - 1e-6):
+        out.append(f"the longest wavelength, {longest / 1e3:.0f} mm, is shorter than the largest crop, {extent / 1e3:.0f} mm")
+    voxels = torch.logspace(math.log10(lo), math.log10(hi), 200, dtype=torch.float64).tolist()
+    for g in geometries:
+        axes = (1, 2) if g.crop[0] < min(g.crop[1:]) else (0, 1, 2)
+        for ax in axes:
+            n = [usable_wavelengths(rope.wavelengths(ax), v, g.patch[ax], g.crop[ax]) for v in voxels]
+            if min(n) < need:
+                short = 100 * sum(c < need for c in n) / len(n)
+                out.append(f"{g.name} crops have {min(n)} usable wavelengths on axis {'zyx'[ax]} at "
+                           f"{voxels[n.index(min(n))]:.3g} um per voxel, and fewer than {need} at {short:.0f} % of voxel "
+                           "sizes")
+    return out
+
+
 class PhysicalRoPE(nn.Module):
+    """Rotary encoding with wavelengths from `min_um` to `max_um`, log-spaced, on each of three axes."""
+
     def __init__(self, head_dim: int, min_um: float, max_um: float):
         super().__init__()
         pairs = head_dim // 2
-        split = [pairs // 3 + (1 if i < pairs % 3 else 0) for i in range(3)]
+        # pairs that do not divide by three go to the last two axes, which are in-plane in every crop
+        split = [pairs // 3 + (1 if i >= 3 - pairs % 3 else 0) for i in range(3)]
         freqs = []
         for n in split:
-            wl = torch.logspace(math.log10(min_um * 2), math.log10(max_um), max(n, 1))[:n]
+            wl = torch.logspace(math.log10(min_um), math.log10(max_um), max(n, 1))[:n]
             freqs.append(2 * math.pi / wl)
         self.split = split
         for i, f in enumerate(freqs):
             self.register_buffer(f"freq{i}", f, persistent=False)
         self.rot_dim = 2 * sum(split)
+
+    def wavelengths(self, axis: int) -> torch.Tensor:
+        return 2 * math.pi / getattr(self, f"freq{axis}")
 
     def angles(self, pos_um: torch.Tensor) -> torch.Tensor:
         """pos_um (B, N, 3) -> angles (B, N, pairs)."""
@@ -133,8 +174,8 @@ class Conditioning(nn.Module):
 
 class ViTEncoder(nn.Module):
     def __init__(self, dim: int, depth: int, heads: int, patches: list, n_modalities: int = 8,
-                 conditioning: bool = True, modality_dropout: float = 0.3, rope_min_um: float = 1.0,
-                 rope_max_um: float = 10000.0, in_chans: int = 1):
+                 conditioning: bool = True, modality_dropout: float = 0.3, rope_min_um: float = 16.0,
+                 rope_max_um: float = 410000.0, in_chans: int = 1):
         super().__init__()
         self.dim = dim
         self.conditioning = conditioning

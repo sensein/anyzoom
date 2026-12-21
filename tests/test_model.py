@@ -2,9 +2,9 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from anyzoom.config import ModelConfig
+from anyzoom.config import DataConfig, ModelConfig, load_config
 from anyzoom.model.mae import MAE, make_mask
-from anyzoom.model.vit import PhysicalRoPE, build_encoder, patchify
+from anyzoom.model.vit import PhysicalRoPE, build_encoder, check_rope, patchify, usable_wavelengths
 
 PATCHES = [[1, 8, 8], [4, 8, 8], [8, 8, 8]]
 
@@ -27,6 +27,31 @@ def test_rope_depends_on_relative_physical_position():
         return (rope.rotate(q, a)[..., 0, :] * rope.rotate(k, a)[..., 1, :]).sum()
 
     assert torch.allclose(score(pos), score(pos + shift), atol=1e-3)
+
+
+@pytest.mark.parametrize("size", ["vit_s", "vit_b", "vit_l"])
+@pytest.mark.parametrize("voxel", [0.34, 2.56, 50.0, 400.0, 1600.0])
+def test_rope_range_covers_every_voxel_size(size, voxel):
+    """In-plane axes of planes and slabs have three usable wavelengths. Cubes span too few octaves for the 10 or 11
+    wavelengths of a head and keep at least two."""
+    cfg = ModelConfig(size=size, depth=1)
+    mae = MAE(build_encoder(cfg, PATCHES), PATCHES, cfg.decoder_dim, 1)
+    for rope in (mae.encoder.rope, mae.dec_rope):
+        assert min(float(rope.wavelengths(a)[-1]) for a in range(3)) >= 256 * 1600.0
+        for g in DataConfig().geometries:
+            for ax in (1, 2) if g.oriented else (0, 1, 2):
+                n = usable_wavelengths(rope.wavelengths(ax), voxel, g.patch[ax], g.crop[ax])
+                assert n >= (3 if g.oriented else 2), (g.name, ax)
+
+
+def test_check_rope_reports_a_short_range():
+    cfg = load_config()
+    args = (cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um)
+    found = check_rope(PhysicalRoPE(64, cfg.model.rope_min_um, cfg.model.rope_max_um), *args)
+    assert found and all(m.startswith("cube") for m in found)  # the known trade-off
+    old = check_rope(PhysicalRoPE(64, 2.0, 10000.0), *args)
+    assert any("longest wavelength" in m for m in old) and any(m.startswith("plane crops have 0") for m in old)
+    assert any("above the design range" in m for m in check_rope(PhysicalRoPE(64, 16.0, 410000.0), *args[:2], 4000.0))
 
 
 def test_tube_mask_hides_whole_columns():
