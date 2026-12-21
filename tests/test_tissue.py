@@ -16,10 +16,10 @@ from anyzoom.sources.ngff import Level, Pyramid
 RNG = np.random.default_rng(0)
 
 
-def _volume(shape=(48, 48, 96), background=110.0, sd=5.0, tissue=900.0):
+def _volume(shape=(48, 48, 96), background=110.0, sd=5.0, tissue=900.0, start=62):
     """Camera background with tissue in the right third."""
     v = RNG.normal(background, sd, shape)
-    v[:, :, 64:] = RNG.normal(tissue, 60, (*shape[:2], shape[2] - 64))
+    v[:, :, start:] = RNG.normal(tissue, 60, (*shape[:2], shape[2] - start))
     return v.clip(1).astype(np.uint16)
 
 
@@ -81,7 +81,7 @@ def sampler(tmp_path):
 
 
 def test_blocks_are_placed_in_tissue(sampler, tmp_path):
-    metas = [sampler.plan((0, 0, 0, i))[1] for i in range(400)]
+    metas = [sampler.plan((0, 0, 0, i))[2][0] for i in range(400)]
     drawn = [m["tissue_fraction"] for m in metas if m["tissue_draw"]]
     assert 0.80 < len(drawn) / 400 < 0.90 and min(drawn) >= 0.5
     uniform = [m["tissue_fraction"] for m in metas if not m["tissue_draw"]]
@@ -90,7 +90,7 @@ def test_blocks_are_placed_in_tissue(sampler, tmp_path):
     assert len(list((tmp_path / "masks").glob("*.npz"))) == 1
     again = MaskStore(tmp_path / "masks").get("u/", None, None, "lightsheet")  # read from disk, not computed
     assert (again.array() == sampler.masks.get("u/", None, None, "lightsheet").array()).all()
-    block, meta = sampler.sample((0, 0, 0, 0))
+    block, meta = sampler.sample((0, 0, 0, 0))[0]
     assert list(block.shape) == meta["shape"]
 
 
@@ -101,7 +101,7 @@ def test_blocks_without_data_are_not_placed(sampler):
     g.create_array("0", data=v, chunks=(32, 32, 32))
     sampler._pyramids["u/"] = (g, sampler._pyramids["u/"][1])
     for i in range(100):
-        block, meta = sampler.sample((0, 0, 0, i))
+        block, _ = sampler.sample((0, 0, 0, i))[0]
         assert np.count_nonzero(block) >= 0.2 * block.size
 
 
@@ -120,7 +120,7 @@ def test_an_unusable_store_is_skipped_once(sampler, capsys):
         return real(asset)
 
     sampler.pyramid = pyramid
-    assert all(sampler.plan((0, 0, 0, i))[1]["asset"].endswith("/a") for i in range(20))
+    assert all(sampler.plan((0, 0, 0, i))[2][0]["asset"].endswith("/a") for i in range(20))
     assert opened.count("broken") == 1 and capsys.readouterr().out.count("skipping") == 1
 
 

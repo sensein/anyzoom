@@ -28,7 +28,7 @@ import torch.distributed as dist
 from torch.utils.data import DataLoader
 
 from ..config import Config, load_config, resolve_path
-from ..data.dataset import PoolBatches, wait_for_pool
+from ..data.dataset import PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
 from ..model.mae import MAE
 from ..model.vit import build_encoder, check_rope
@@ -146,11 +146,14 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                              {"params": no_decay, "weight_decay": 0.0}], lr=base_lr, betas=(0.9, 0.95),
                             fused=device.type == "cuda")
     step = 0
+    reuse = ReuseCounter()  # of this process; workers of other processes read other shards
     state = _load_latest(rd, log)
     if state is not None:
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
         step = state["step"]
+        if "reuse" in state:
+            reuse.load_state_dict(state["reuse"])
         log(f"resumed from step {step}")
     # each step uses one patch shape, so the other shapes' embedding and prediction layers get no gradient
     net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
@@ -185,6 +188,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             return
         path = rd / "checkpoints" / f"ckpt-{step:08d}.pt"
         _atomic_save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step, "identity": identity,
+                      "reuse": reuse.state_dict(),
                       "config": cfg.to_dict()}, path)
         for old in _checkpoints(rd)[: -cfg.train.keep_ckpts]:
             old.unlink(missing_ok=True)
@@ -208,6 +212,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         t0 = time.monotonic()
         batch = next(it)
         wait_log += time.monotonic() - t0
+        reuse.add(batch["block"])
         x = batch["image"].to(device, non_blocking=True)
         sp = batch["spacing_um"].to(device, non_blocking=True)
         lv = batch["level"].to(device, non_blocking=True)
@@ -227,7 +232,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             dt = time.monotonic() - t_log
             rec = {"step": step, "loss": loss.item(), "lr": opt.param_groups[0]["lr"], "grad_norm": gnorm.item(),
                    "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt, "geometry": batch["geometry"],
-                   "tokens": info["tokens"], "time": time.time()}
+                   "tokens": info["tokens"], **reuse.summary(), "time": time.time()}
             if device.type == "cuda":
                 rec["max_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
             if metrics:

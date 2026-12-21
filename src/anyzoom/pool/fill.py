@@ -14,8 +14,12 @@ Sampling follows the plan:
   (any position with data if the dataset has no others), because the viewer shows edges, background and empty views
   too. The tissue share of every block is in its metadata.
 
-Block i of filler w in refresh r comes from a generator seeded by (seed, r, w, i), so a filler restarted after
-preemption continues the same sequence from the block after the last sealed shard. That position is stored in the
+Reads cover whole chunks, so nothing is fetched that is not used or at least decoded once. Planes and slabs are thinner
+than a chunk, so one read yields up to `pool.blocks_per_read` of them; they share a `read_id`, because neighbouring
+blocks are correlated.
+
+Read i of filler w in refresh r comes from a generator seeded by (seed, r, w, i), so a filler restarted after
+preemption continues the same sequence from the read after the last sealed shard. That position is stored in the
 pool manifest, because shards that were evicted no longer show how far the sequence got.
 """
 
@@ -38,7 +42,7 @@ from ..config import Config
 from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
-from .shards import ShardWriter
+from .shards import ShardWriter, block_codec
 from .tissue import MaskStore, tissue_fraction
 
 
@@ -55,6 +59,7 @@ class SourceSet:
         return sum(a.size for a in self.assets)
 
 
+READ_DEPTH = 128  # voxels read along a thin axis: one chunk of DANDI:000108, two of the sharded stores
 MIN_DATA = 0.25  # share of a block's voxels that must hold data; the padding around an X-ray field of view holds none
 
 
@@ -149,8 +154,12 @@ class Sampler:
         self.probs = dataset_probs(sets, cfg.pool.dataset_power, cfg.pool.min_share)
         self.asset_probs = [np.array([a.size for a in s.assets], float) / max(s.bytes, 1) for s in sets]
         self.geometries = cfg.data.geometries
-        w = np.array([g.weight for g in self.geometries], float)
-        self.geom_probs = w / w.sum()  # every block serves the same number of crops, so block shares are crop shares
+        # One read of whole chunks yields several thin blocks. Reads are drawn in proportion to weight over blocks per
+        # read, so that blocks have the shares of the crops; every block serves the same number of crops.
+        self.blocks_per_read = [min(cfg.pool.blocks_per_read, max(1, READ_DEPTH // cfg.data.template(g)[0])) if g.oriented
+                                else 1 for g in self.geometries]
+        w = np.array([g.weight / n for g, n in zip(self.geometries, self.blocks_per_read)], float)
+        self.geom_probs = w / w.sum()
         self.masks = MaskStore(mask_root)
         self._pyramids: dict[str, tuple[zarr.Group, Pyramid]] = {}
         self._lock = threading.Lock()
@@ -178,48 +187,76 @@ class Sampler:
                 self._pyramids[asset.url] = hit
         return hit
 
-    def place(self, asset: Asset, modality: str, level: int, size: list[int], want_tissue: bool,
-              nrng: np.random.Generator) -> tuple[list[int], float | None] | None:
-        """Origin and tissue share of a block, or None if the asset has no position that fits."""
+    def region(self, level_shape, chunks, template: list[int], thin: int, count: int, centre) -> tuple[list, list]:
+        """Start and end of the read, on chunk boundaries (or the edge of the level), as close to `centre` as they allow.
+
+        The read holds `count` blocks along the thin axis and one along each other axis.
+        """
+        lo, hi = [], []
+        for ax, (n, c, b) in enumerate(zip(level_shape, chunks, template)):
+            extent = min(b * count if ax == thin else b, n)
+            k = math.ceil(extent / c)
+            j = min(max(round((centre[ax] - extent / 2) / c), 0), max(math.ceil(n / c) - k, 0))
+            while min((j + k) * c, n) - j * c < min(b, n):  # the last chunk of a level can be short
+                j -= 1
+                k += 1
+            lo.append(j * c)
+            hi.append(min((j + k) * c, n))
+        return lo, hi
+
+    def cut(self, lo, hi, template: list[int], thin: int, nrng: np.random.Generator) -> list[tuple[list, list]]:
+        """Origins and sizes of blocks that do not overlap along the thin axis, in random order. They share their
+        position on the other axes, which is random where the read is larger than the block."""
+        size = [min(b, h - o) for b, o, h in zip(template, lo, hi)]
+        at = [o + int(nrng.integers(0, h - o - z + 1)) for o, h, z in zip(lo, hi, size)]
+        steps = nrng.permutation((hi[thin] - lo[thin]) // size[thin])
+        return [([lo[thin] + int(i) * size[thin] if ax == thin else at[ax] for ax in range(3)], size) for i in steps]
+
+    def place(self, asset: Asset, modality: str, level: int, template: list[int], thin: int, count: int,
+              want_tissue: bool, nrng: np.random.Generator):
+        """A read and the blocks to keep from it: (lo, hi, [(origin, size, tissue share)]). None if nothing fits."""
         group, pyr = self.pyramid(asset)
         shape = pyr.spatial_shape(level)
+        chunks = [pyr.levels[level].chunks[i] if i >= 0 else 1 for i in pyr.spatial]
         packed = self.masks.get(asset.url, group, pyr, modality)
-        if not want_tissue:
-            found = None
-            mask, data = (None, None) if packed is None else (packed.array(), packed.data())
-            for _ in range(16):
-                origin = [int(nrng.integers(0, n - b + 1)) for n, b in zip(shape, size)]
-                if mask is None:
-                    return origin, None
-                if tissue_fraction(data, origin, size, shape) < MIN_DATA:
-                    continue
-                found = origin, tissue_fraction(mask, origin, size, shape)
-                if found[1] < 0.5:  # otherwise tissue would exceed its share in assets that are mostly tissue
-                    break
-            return found
-        if packed is None or packed.fraction == 0:
+        if packed is None:
+            if want_tissue:
+                return None
+            lo, hi = self.region(shape, chunks, template, thin, count, [nrng.random() * n for n in shape])
+            return lo, hi, [(o, z, None) for o, z in self.cut(lo, hi, template, thin, nrng)[:count]]
+        if want_tissue and packed.fraction == 0:
             return None
-        mask = packed.array()
-        voxels = np.flatnonzero(mask)
+        mask, data = packed.array(), packed.data()
+        voxels = np.flatnonzero(mask) if want_tissue else None
+        spare = None  # blocks that are mostly tissue although another kind was wanted
         for _ in range(16):
-            at = np.unravel_index(int(voxels[nrng.integers(len(voxels))]), mask.shape)
-            centre = [(i + nrng.random()) * n / k for i, n, k in zip(at, shape, mask.shape)]
-            origin = [int(min(max(round(c - b / 2), 0), n - b)) for c, b, n in zip(centre, size, shape)]
-            f = tissue_fraction(mask, origin, size, shape)
-            if f >= 0.5:
-                return origin, f
-        return None
+            if want_tissue:
+                at = np.unravel_index(int(voxels[nrng.integers(len(voxels))]), mask.shape)
+                centre = [(i + nrng.random()) * n / k for i, n, k in zip(at, shape, mask.shape)]
+            else:
+                centre = [nrng.random() * n for n in shape]
+            lo, hi = self.region(shape, chunks, template, thin, count, centre)
+            blocks = [(o, z, tissue_fraction(mask, o, z, shape)) for o, z in self.cut(lo, hi, template, thin, nrng)
+                      if tissue_fraction(data, o, z, shape) >= MIN_DATA]
+            good = [b for b in blocks if (b[2] >= 0.5) == want_tissue][:count]
+            if good:
+                return lo, hi, good
+            if blocks and not want_tissue:
+                spare = lo, hi, blocks[:count]
+                if packed.fraction > 0.98 * packed.data_fraction:
+                    break  # nothing else in this asset
+        return spare
 
-    def plan(self, key: tuple) -> tuple[Asset, dict]:
-        """Everything about block `key` except its voxels."""
+    def plan(self, key: tuple) -> tuple[Asset, tuple[list, list], list[dict]]:
+        """Everything about read `key` except its voxels: the asset, the region and the metadata of its blocks."""
         rng = random.Random(repr(key))
         nrng = np.random.default_rng(rng.getrandbits(64))
         want_tissue = rng.random() < self.cfg.pool.tissue_fraction
         gi = int(nrng.choice(len(self.geometries), p=self.geom_probs))  # fixed over retries, so its share is kept
-        geom = self.geometries[gi]
+        geom, count = self.geometries[gi], self.blocks_per_read[gi]
         si = int(nrng.choice(len(self.sets), p=self.probs))  # likewise
         s = self.sets[si]
-        spare = None  # a block that is mostly tissue although another kind was wanted
+        spare, spares = None, 0
         for attempt in range(32):
             asset = s.assets[int(nrng.choice(len(s.assets), p=self.asset_probs[si]))]
             if not self.usable(asset):
@@ -236,50 +273,60 @@ class Sampler:
             level = min(pyr.finest_level_for(target), top)
             lv = pyr.levels[level]
             template = orient_shape(self.cfg.data.template(geom), thin)
-            size = [min(b, n) for b, n in zip(template, pyr.spatial_shape(level))]
-            placed = self.place(asset, s.modality, level, size, want_tissue, nrng)
+            placed = self.place(asset, s.modality, level, template, thin, count, want_tissue, nrng)
             if placed is None:
                 continue
-            origin, fraction = placed
-            plan = asset, {
+            lo, hi, blocks = placed
+            plan = asset, (lo, hi), [{
                 "geometry": geom.name, "thin_axis": "zyx"[thin] if geom.oriented else None,
                 "dataset": s.name, "modality": s.modality, "license": s.license, "asset": asset.name, "url": asset.url,
                 "level": level, "voxel_um": list(lv.voxel_um), "origin_vox": origin,
                 "origin_um": [t + o * v for t, o, v in zip(lv.translation_um, origin, lv.voxel_um)],
-                "shape": size, "target_um": target, "key": list(key), "attempt": attempt,
-                "tissue_draw": want_tissue, "tissue_fraction": None if fraction is None else round(fraction, 4)}
+                "shape": size, "target_um": target, "key": list(key), "part": part, "attempt": attempt,
+                "read_id": "-".join(str(k) for k in key), "tissue_draw": want_tissue,
+                "tissue_fraction": None if fraction is None else round(fraction, 4)}
+                for part, (origin, size, fraction) in enumerate(blocks)]
+            fraction = blocks[0][2]
             if want_tissue or fraction is None or fraction < 0.5:
                 return plan
-            spare = plan  # an asset inside the sample shows no background; another one may
+            spare, spares = plan, spares + 1  # an asset inside the sample shows no background; another one may
+            if spares == 8:
+                break
         if spare is not None:
             return spare
         raise ValueError(f"{s.name}: 32 draws gave no asset with {'tissue and ' if want_tissue else ''}room for a "
                          f"{geom.name} crop {geom.crop}")
 
-    def read(self, asset: Asset, meta: dict) -> np.ndarray:
+    def read(self, asset: Asset, level: int, lo, hi) -> np.ndarray:
         group, pyr = self.pyramid(asset)
-        lv = pyr.levels[meta["level"]]
+        lv = pyr.levels[level]
         index: list = [0] * len(lv.shape)
-        for ax, o, b in zip(pyr.spatial, meta["origin_vox"], meta["shape"]):
+        for ax, o, e in zip(pyr.spatial, lo, hi):
             if ax >= 0:
-                index[ax] = slice(o, o + b)
-        return np.asarray(group[lv.path][tuple(index)]).reshape(meta["shape"])
+                index[ax] = slice(o, e)
+        return np.asarray(group[lv.path][tuple(index)]).reshape([e - o for o, e in zip(lo, hi)])
 
-    def sample(self, key: tuple) -> tuple[np.ndarray, dict]:
-        asset, meta = self.plan(key)
-        block = self.read(asset, meta)
-        return block, {**meta, "dtype": str(block.dtype)}
+    def sample(self, key: tuple) -> list[tuple[np.ndarray, dict]]:
+        """The blocks of one read."""
+        asset, (lo, hi), metas = self.plan(key)
+        x = self.read(asset, metas[0]["level"], lo, hi)
+        out = []
+        for m in metas:
+            inner = tuple(slice(o - a, o - a + n) for o, a, n in zip(m["origin_vox"], lo, m["shape"]))
+            out.append((x[inner], {**m, "dtype": str(x.dtype)}))
+        return out
 
 
 class Filler:
-    """Fill the pool continuously until stopped (SIGTERM/SIGUSR1/SIGINT) or `max_blocks` is reached."""
+    """Fill the pool continuously until stopped (SIGTERM/SIGUSR1/SIGINT) or at least `max_blocks` are written."""
 
     def __init__(self, cfg: Config, fetcher: Fetcher, pool_root, worker: int = 0, n_workers: int = 1,
                  refresh_id: int = 0):
         self.cfg = cfg
         sizes = cfg.storage.sizes()
         self.writer = ShardWriter(pool_root / f"w{worker:02d}", max_bytes=sizes["pool_bytes"] // n_workers,
-                                  shard_bytes=sizes["pack_bytes"], refresh_id=refresh_id)
+                                  shard_bytes=sizes["pack_bytes"], refresh_id=refresh_id,
+                                  codec=block_codec(cfg.pool.compression, cfg.pool.compression_level))
         self.sampler = Sampler(cfg, resolve_sources(cfg), fetcher, mask_root=pool_root.parent / "masks")
         self.worker = worker
         self.refresh_id = refresh_id
@@ -305,15 +352,16 @@ class Filler:
                     pending.append((key[3], pool.submit(self.sampler.sample, key)))
                 index, fut = pending.pop(0)  # in index order, so every lower index has a known outcome
                 try:
-                    block, meta = fut.result()
-                except Exception as exc:  # a failed read loses one block, not the job
+                    blocks = fut.result()
+                except Exception as exc:  # a failed read loses its blocks, not the job
                     self.writer.outcome(index, failed=True)
-                    log(f"block {index} failed ({self.writer.failed} so far): {exc!r}")
+                    log(f"read {index} failed ({self.writer.failed} so far): {exc!r}")
                     continue
                 self.writer.outcome(index)
-                self.writer.add(block, meta)
-                self.blocks += 1
-                if self.blocks % 100 == 0:
+                for block, meta in blocks:
+                    self.writer.add(block, meta)
+                self.blocks += len(blocks)
+                if self.blocks // 100 > (self.blocks - len(blocks)) // 100:
                     rate = self.blocks / (time.time() - t0)
                     log(f"blocks {self.blocks} ({rate:.1f}/s), pool {self.writer.sealed_bytes / 1e9:.1f} GB, "
                         f"fetch {self.sampler.fetcher.counts}")

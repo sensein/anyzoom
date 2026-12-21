@@ -36,6 +36,13 @@ pool:
   tissue_fraction: 0.85
   readers: 16
 
+data:
+  # A 30 M sample run at 64 crops per block needs about 470,000 blocks. Blocks average about 4.3 MB, so 2,400 shards
+  # hold about 300,000; at the 12 blocks/s measured on a 4-core cloud machine (not on ORCD) a filler adds the rest in
+  # four hours of training. Recompute this from the ORCD rates of issue 11. Submit training once the pool is this full,
+  # because a job that waits holds its GPU.
+  min_pool_shards: 2400
+
 run:
   root: ${ANYZOOM_ROOT}/runs
   name: pilot

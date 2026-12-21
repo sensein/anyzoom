@@ -64,7 +64,7 @@ class FlakySampler:
     def sample(self, key):
         if key[3] % 3 == 2:
             raise OSError("no route")
-        return np.zeros((16, 32, 32), np.uint16), {"dataset": "d", "key": list(key)}
+        return [(np.zeros((16, 32, 32), np.uint16), {"dataset": "d", "key": list(key)})]
 
 
 @pytest.mark.parametrize("blocks", [(7, 9), (1, 30)])

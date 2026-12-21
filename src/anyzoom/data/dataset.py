@@ -10,6 +10,8 @@ covering zooms between pyramid levels. f is never below 1, so no axis is upsampl
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import random
 import time
@@ -27,6 +29,46 @@ from .augment import augment
 
 # axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
 ORIENTATIONS = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}
+
+
+def block_id(meta: dict) -> int:
+    """A stable 63-bit id of a pool block, from its read and its part of that read."""
+    name = json.dumps([meta.get("key"), meta.get("part", 0), meta.get("asset"), meta.get("origin_vox")])
+    return int.from_bytes(hashlib.blake2b(name.encode(), digest_size=8).digest(), "big") >> 1
+
+
+class ReuseCounter:
+    """How many crops each pool block has served, from the block ids that come with every batch."""
+
+    def __init__(self):
+        self.ids = np.zeros(0, np.int64)
+        self.counts = np.zeros(0, np.int64)
+        self._new: list[np.ndarray] = []
+
+    def add(self, ids) -> None:
+        self._new.append(np.asarray(ids, dtype=np.int64))
+
+    def _merge(self) -> None:
+        if self._new:
+            ids = np.concatenate([self.ids, *self._new])
+            n = np.concatenate([self.counts, np.ones(len(ids) - len(self.ids), np.int64)])
+            self.ids, inverse = np.unique(ids, return_inverse=True)
+            self.counts = np.bincount(inverse, weights=n).astype(np.int64)
+            self._new = []
+
+    def summary(self) -> dict:
+        self._merge()
+        if not len(self.ids):
+            return {}
+        return {"blocks_seen": len(self.ids), "reuse_mean": float(self.counts.mean()),
+                "reuse_p95": float(np.percentile(self.counts, 95))}
+
+    def state_dict(self) -> dict:
+        self._merge()
+        return {"ids": torch.from_numpy(self.ids.copy()), "counts": torch.from_numpy(self.counts.copy())}
+
+    def load_state_dict(self, state: dict) -> None:
+        self.ids, self.counts, self._new = state["ids"].numpy(), state["counts"].numpy(), []
 
 
 def wait_for_pool(pool_root: Path, min_shards: int, timeout_s: float = 6 * 3600, log=print) -> None:
@@ -156,7 +198,7 @@ class PoolBatches(IterableDataset):
         while True:
             g = self.data.geometries[int(rng.choice(len(self.data.geometries), p=self.geom_p))]
             buffer = buffers[g.name]
-            imgs, spacing, level, modality = [], [], [], []
+            imgs, spacing, level, modality, ids = [], [], [], [], []
             for _ in range(self.batch_size):
                 if len(buffer) < self.target[g.name]:
                     refill(g.name)
@@ -166,6 +208,7 @@ class PoolBatches(IterableDataset):
                 imgs.append(augment(t, meta.get("modality", "unknown"), self.data.augment, rng))
                 spacing.append(vox)
                 level.append(meta["level"])
+                ids.append(block_id(meta))
                 modality.append(self._mod(meta.get("modality", "unknown")))
                 buffer[j][2] -= 1
                 if buffer[j][2] <= 0:
@@ -178,4 +221,5 @@ class PoolBatches(IterableDataset):
                 "modality": torch.tensor(modality, dtype=torch.long),
                 "patch": torch.tensor(g.patch, dtype=torch.long),
                 "geometry": g.name,
+                "block": torch.tensor(ids, dtype=torch.long),
             }

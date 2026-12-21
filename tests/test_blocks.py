@@ -103,7 +103,7 @@ def test_sampler_stores_every_template_and_orientation(tmp_path):
     cfg, s = _sampler((40, 160, 160), tmp_path, geoms)
     seen: dict = {}
     for i in range(300):
-        block, meta = s.sample((0, 0, 0, i))
+        block, meta = s.sample((0, 0, 0, i))[0]
         g = next(g for g in geoms if g.name == meta["geometry"])
         thin = meta["thin_axis"]
         assert (thin is None) == (g.name == "cube")
@@ -111,8 +111,9 @@ def test_sampler_stores_every_template_and_orientation(tmp_path):
         assert all(c <= n <= t for c, n, t in zip(g.crop, shape, cfg.data.template(g)))
         seen[(g.name, thin)] = seen.get((g.name, thin), 0) + 1
     assert len(seen) == 7
-    share = {g.name: sum(n for (name, _), n in seen.items() if name == g.name) / 300 for g in geoms}
-    assert all(abs(share[g.name] - g.weight) < 0.1 for g in geoms)
+    metas = [m for i in range(600) for m in s.plan((1, 0, 0, i))[2]]
+    share = {g.name: np.mean([m["geometry"] == g.name for m in metas]) for g in geoms}
+    assert all(abs(share[g.name] - g.weight) < 0.1 for g in geoms), share  # shares of blocks, not of reads
 
 
 def test_sampler_refuses_an_asset_smaller_than_the_crop(tmp_path):

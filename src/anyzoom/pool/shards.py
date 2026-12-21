@@ -1,4 +1,4 @@
-"""Pool shards: tar files of sampled blocks (`.npy` + `.json` per block), sealed at `pack_bytes`, evicted oldest first.
+"""Pool shards: tar files of sampled blocks (`.bin` + `.json` per block), sealed at `pack_bytes`, evicted oldest first.
 
 Layout under `<root>/pool/<worker>/`:
 
@@ -6,6 +6,9 @@ Layout under `<root>/pool/<worker>/`:
     shard-<refresh>-<seq>.tar  one sealed shard
     .open-<seq>.tar            the shard being written (never read by trainers)
     writer.lock
+
+Blocks are compressed with the codec named in their metadata. Shards of earlier versions hold uncompressed `.npy` files
+and are still read.
 
 Several fillers can run at once, each in its own `<worker>` directory with an equal share of `pool_bytes`.
 """
@@ -19,13 +22,32 @@ import tarfile
 import time
 from pathlib import Path
 
+import numcodecs
 import numpy as np
 
 from ..cache.fsutil import LockFile, atomic_write_json, read_json
 
 
+def block_codec(name: str, level: int):
+    """Blosc with bit shuffle and the named compressor (zstd, lz4, ...), or None for "none"."""
+    return None if name == "none" else numcodecs.Blosc(cname=name, clevel=level, shuffle=numcodecs.Blosc.BITSHUFFLE)
+
+
+def encode_block(block: np.ndarray, codec) -> tuple[bytes, dict]:
+    x = np.ascontiguousarray(block)
+    data = x.tobytes() if codec is None else bytes(codec.encode(x))
+    return data, {"codec": None if codec is None else codec.get_config(), "dtype": x.dtype.str, "shape": list(x.shape)}
+
+
+def decode_block(data: bytes, meta: dict) -> np.ndarray:
+    raw = data if meta["codec"] is None else numcodecs.get_codec(dict(meta["codec"])).decode(data)
+    return np.frombuffer(raw, dtype=np.dtype(meta["dtype"])).reshape(meta["shape"])
+
+
 class ShardWriter:
-    def __init__(self, root: str | os.PathLike, max_bytes: int, shard_bytes: int, refresh_id: int = 0):
+    def __init__(self, root: str | os.PathLike, max_bytes: int, shard_bytes: int, refresh_id: int = 0,
+                 codec=None):
+        self.codec = codec
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.max_bytes = int(max_bytes)
@@ -94,16 +116,15 @@ class ShardWriter:
             (self.root / victim["name"]).unlink(missing_ok=True)
 
     def add(self, block: np.ndarray, meta: dict) -> None:
-        buf = io.BytesIO()
-        np.save(buf, np.ascontiguousarray(block), allow_pickle=False)
-        data = buf.getvalue()
+        data, how = encode_block(block, self.codec)
+        meta = {**meta, **how}
         js = json.dumps(meta, sort_keys=True).encode()
         size = len(data) + len(js) + 2048  # tar headers
         if self._tar is None:
             self._evict_for(self.shard_bytes)
             self._tmp = self.root / f".open-{self.seq:06d}.tar"
             self._tar = tarfile.open(self._tmp, "w")
-        for name, payload in ((f"{self._n:06d}.npy", data), (f"{self._n:06d}.json", js)):
+        for name, payload in ((f"{self._n:06d}.bin", data), (f"{self._n:06d}.json", js)):
             info = tarfile.TarInfo(name)
             info.size = len(payload)
             info.mtime = int(time.time())
@@ -158,13 +179,19 @@ def read_shard(path: str | os.PathLike) -> list[tuple[np.ndarray, dict]]:
             for member in tar:
                 stem, ext = member.name.rsplit(".", 1)
                 payload = tar.extractfile(member).read()
-                if ext == "npy":
+                if ext == "bin":
+                    blocks.setdefault(stem, {})["data"] = payload
+                elif ext == "npy":  # earlier versions
                     blocks.setdefault(stem, {})["x"] = np.load(io.BytesIO(payload), allow_pickle=False)
                 elif ext == "json":
                     blocks.setdefault(stem, {})["meta"] = json.loads(payload)
     except FileNotFoundError:
         return []
-    return [(b["x"], b["meta"]) for _, b in sorted(blocks.items()) if "x" in b and "meta" in b]
+    out = []
+    for _, b in sorted(blocks.items()):
+        if "meta" in b and ("x" in b or "data" in b):
+            out.append((b["x"] if "x" in b else decode_block(b["data"], b["meta"]), b["meta"]))
+    return out
 
 
 def read_shard_meta(path: str | os.PathLike) -> list[dict]:
