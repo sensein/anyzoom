@@ -58,7 +58,7 @@ def test_manifest_without_the_index_still_opens(tmp_path):
 class FlakySampler:
     """Every third read fails."""
 
-    def __init__(self, cfg, sets, fetcher):
+    def __init__(self, cfg, sets, fetcher, mask_root=None):
         self.fetcher = type("F", (), {"counts": {}})()
 
     def sample(self, key):

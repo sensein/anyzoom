@@ -40,7 +40,8 @@ src/anyzoom/
     ngff.py            OME-NGFF 0.4-0.6 multiscales -> per-level voxel size in um
   pool/
     fill.py            block sampling (dataset ** 0.5, one template per geometry and orientation, log-uniform level,
-                       content test) and the filler
+                       85 % of blocks in tissue) and the filler
+    tissue.py          tissue masks from a coarse level, cached in ANYZOOM_ROOT/masks
     shards.py          tar shards of blocks, sealed at pack_bytes, evicted oldest first
   fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
@@ -98,7 +99,7 @@ trainers (GPU partitions) read pool shards only
 `storage.max_bytes: 2TB` covers everything under `ANYZOOM_ROOT`. It is split into fixed caps, checked when a config
 loads: `cache_bytes` 300 GB + `pool_bytes` 1.5 TB + `runs_reserve_bytes` 200 GB. The cache and the pool each evict
 their oldest packs or shards before a write would pass their cap; several fillers share the pool cap equally. The
-trainer checks checkpoints and logs against the reserve and keeps only the newest checkpoint if they pass it.
+trainer checks checkpoints, logs and tissue masks against the reserve and keeps only the newest checkpoint if they pass it.
 `anyzoom storage` (or `scripts/orcd.sh status`) reports usage, and the transfer-node job refuses to start when the root
 is over budget. All caps are configurable.
 

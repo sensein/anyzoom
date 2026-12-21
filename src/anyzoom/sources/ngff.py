@@ -41,6 +41,10 @@ class Pyramid:
         return best
 
 
+class IncompletePyramidError(ValueError):
+    """The metadata lists levels that the store does not hold, as after an interrupted upload."""
+
+
 def _transforms(ts: list | None) -> tuple[np.ndarray | None, np.ndarray | None]:
     scale, trans = None, None
     for t in ts or []:
@@ -85,7 +89,10 @@ def read_pyramid(group: zarr.Group, url: str = "") -> Pyramid:
     top_scale, top_trans = _transforms(ms.get("coordinateTransformations"))
     pyr = Pyramid(url=url, axes=names, spatial=spatial)
     for i, ds in enumerate(ms["datasets"]):
-        arr = group[ds["path"]]
+        try:
+            arr = group[ds["path"]]
+        except KeyError as exc:
+            raise IncompletePyramidError(f"{url}: level {ds['path']} is listed but missing") from exc
         scale, trans = _transforms(ds.get("coordinateTransformations"))
         n = len(names)
         scale = np.ones(n) if scale is None else scale

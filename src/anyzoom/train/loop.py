@@ -32,7 +32,7 @@ from ..data.dataset import PoolBatches, wait_for_pool
 from ..heldout import HeldOut
 from ..model.mae import MAE
 from ..model.vit import build_encoder, check_rope
-from ..storage import Layout, dir_bytes
+from ..storage import Layout, reserve_bytes
 
 EXIT_REQUEUE = 3
 
@@ -191,9 +191,9 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if final:
             _atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step},
                          rd / "encoder.pt")
-        used = dir_bytes(lay.runs) + (dir_bytes(lay.logs) if lay.logs.exists() else 0)
+        used = reserve_bytes(lay)
         if used > reserve:
-            log(f"WARNING: runs and logs use {used / 1e9:.1f} GB, over the reserve of {reserve / 1e9:.0f} GB; "
+            log(f"WARNING: runs, logs and masks use {used / 1e9:.1f} GB, over the reserve of {reserve / 1e9:.0f} GB; "
                 f"keeping only the newest checkpoint")
             for old in _checkpoints(rd)[:-1]:
                 old.unlink(missing_ok=True)

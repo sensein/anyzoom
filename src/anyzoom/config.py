@@ -96,8 +96,8 @@ class SourcesConfig:
 @dataclass
 class PoolConfig:
     dataset_power: float = 0.5  # dataset probability proportional to (number of blocks) ** power
-    min_share: float = 0.05
-    tissue_fraction: float = 0.85  # share of blocks kept only if they pass the content test
+    min_share: float = 0.05  # least share of the blocks for any modality
+    tissue_fraction: float = 0.85  # share of blocks that are at least half tissue; the rest show edges and background
     max_level_voxel_um: float = 1600.0  # coarsest level sampled; within model.rope_voxel_um
     seed: int = 0
     readers: int = 8  # blocks read concurrently by the filler
