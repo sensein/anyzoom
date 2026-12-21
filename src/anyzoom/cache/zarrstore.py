@@ -55,13 +55,14 @@ class CachedHTTPStore(Store):
     async def get(self, key: str, prototype: BufferPrototype | None = None,
                   byte_range: ByteRequest | None = None) -> Buffer | None:
         prototype = prototype or default_buffer_prototype()
-        data = await asyncio.to_thread(self.fetcher.get, self.base_url + key, _range(byte_range))
+        data = await asyncio.get_running_loop().run_in_executor(
+            self.fetcher.requests, self.fetcher.get, self.base_url + key, _range(byte_range))
         return None if data is None else prototype.buffer.from_bytes(data)
 
     async def get_partial_values(self, prototype: BufferPrototype,
                                  key_ranges: Iterable[tuple[str, ByteRequest | None]]) -> list[Buffer | None]:
         items = [(self.base_url + k, _range(r)) for k, r in key_ranges]
-        results = await asyncio.to_thread(self.fetcher.get_many, items)
+        results = await asyncio.get_running_loop().run_in_executor(self.fetcher.requests, self.fetcher.get_many, items)
         return [None if d is None else prototype.buffer.from_bytes(d) for d in results]
 
     async def exists(self, key: str) -> bool:
