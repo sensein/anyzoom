@@ -31,8 +31,8 @@ sources:
       exclude: ["*sub-Hb1*"]
       modality: xray
 
+# Block templates come from data.geometries (16 x 512 x 512 planes, 64 x 256 x 256 slabs, 160^3 cubes by default).
 pool:
-  block: [64, 256, 256]
   dataset_power: 0.5
   min_share: 0.05
   tissue_fraction: 0.85

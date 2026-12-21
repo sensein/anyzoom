@@ -30,7 +30,7 @@ class Pyramid:
 
     def spatial_shape(self, level: int) -> tuple[int, int, int]:
         s = self.levels[level].shape
-        return tuple(s[i] for i in self.spatial)
+        return tuple(s[i] if i >= 0 else 1 for i in self.spatial)  # -1: the missing z of a 2-D image
 
     def finest_level_for(self, target_um: float) -> int:
         """The coarsest level whose largest voxel side is still at or below `target_um` (level 0 if none)."""

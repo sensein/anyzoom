@@ -12,7 +12,6 @@ sources:
       include: ["sub-*/anat/*.ome.zarr"]
       modality: mri
 pool:
-  block: [32, 128, 128]
   readers: 4
 data:
   geometries:

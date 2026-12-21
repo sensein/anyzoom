@@ -1,9 +1,10 @@
 """Batches of crops from the block pool, with per-crop voxel size, level and modality.
 
-Each batch has one geometry (a 2-D plane, a slab or a near-cubic crop, chosen by weight) so its tensors stack. Planes
-and slabs take a random orientation (xy, xz or yz), as the viewer shows. Each crop is drawn at a random magnification
-f, log-uniform in `data.zoom`: a region of f times the crop size is resampled to the crop size, so the crop's voxel
-size is the block's voxel size times f, covering zooms between pyramid levels. Every block serves
+Each batch has one geometry (a 2-D plane, a slab or a near-cubic crop, chosen by weight) so its tensors stack. A crop
+comes only from a block stored for its geometry, with the thin axis (xy, xz or yz view) that the block was sampled
+for. Each crop is drawn at a random magnification f, log-uniform in `data.zoom` and equal on every axis: a region of
+f times the crop size is resampled to the crop size, so the crop's voxel size is the block's voxel size times f,
+covering zooms between pyramid levels. f is never below 1, so no axis is upsampled. Every block serves
 `crops_per_block` crops before it leaves the in-memory buffer.
 """
 
@@ -23,8 +24,8 @@ from ..config import DataConfig
 from ..pool.shards import list_shards, read_shard
 from .augment import augment
 
-# axis orders that put the plane (or slab) normal first: xy (z normal), xz (y normal), yz (x normal)
-ORIENTATIONS = [(0, 1, 2), (1, 0, 2), (2, 0, 1)]
+# axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
+ORIENTATIONS = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}
 
 
 def wait_for_pool(pool_root: Path, min_shards: int, timeout_s: float = 6 * 3600, log=print) -> None:
@@ -36,34 +37,46 @@ def wait_for_pool(pool_root: Path, min_shards: int, timeout_s: float = 6 * 3600,
         time.sleep(60)
 
 
-def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], orient: tuple, zoom: float,
+def max_zoom(shape, crop) -> float:
+    """The largest common magnification at which a crop still fits a block (both thin axis first)."""
+    return min(n / c for n, c in zip(shape, crop) if c > 1)
+
+
+def draw_region(shape, crop, zoom, rng: np.random.Generator) -> tuple[list[int], list[int]]:
+    """Origin and size of the source region for one crop. Shapes are thin axis first; `zoom` is (low, high).
+
+    The region has at least as many voxels as the crop on every axis; a block too small for that is an error.
+    """
+    top = min(max_zoom(shape, crop), zoom[1])
+    if top < zoom[0] or any(n < c for n, c in zip(shape, crop)):
+        raise ValueError(f"block {tuple(shape)} is too small for crop {tuple(crop)} at magnification {zoom[0]}")
+    f = math.exp(rng.uniform(math.log(zoom[0]), math.log(top)))
+    region = [1 if c == 1 else min(max(round(c * f), c), n) for c, n in zip(crop, shape)]
+    origin = [int(rng.integers(0, n - r + 1)) for n, r in zip(shape, region)]
+    return origin, region
+
+
+def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis: str | None, zoom,
                rng: np.random.Generator) -> tuple[torch.Tensor, np.ndarray]:
-    """Crop and resample one block. Returns (crop tensor D,H,W) and its voxel size in um (z, y, x after orient)."""
-    x = np.transpose(block, orient)
-    vox = voxel[list(orient)].astype(np.float64)
-    out_vox = np.empty(3)
-    region = []
-    for ax in range(3):
-        want = crop[ax] * zoom if crop[ax] > 1 else 1
-        r = int(max(1, min(round(want), x.shape[ax])))
-        region.append(r)
-    origin = [int(rng.integers(0, x.shape[ax] - region[ax] + 1)) for ax in range(3)]
-    sub = x[origin[0]:origin[0] + region[0], origin[1]:origin[1] + region[1], origin[2]:origin[2] + region[2]]
+    """Crop and resample one z, y, x block. Returns the crop and its voxel size in um, both thin axis first."""
+    order = ORIENTATIONS[thin_axis or "z"]
+    x = np.transpose(block, order)
+    vox = np.asarray(voxel, dtype=np.float64)[list(order)]
+    origin, region = draw_region(x.shape, crop, zoom, rng)
+    sub = x[tuple(slice(o, o + r) for o, r in zip(origin, region))]
     t = torch.from_numpy(np.ascontiguousarray(sub).astype(np.float32))
     if list(t.shape) != list(crop):
         if crop[0] == 1:  # a plane: resample in 2-D
             t = F.interpolate(t[None], size=tuple(crop[1:]), mode="bilinear", align_corners=False)[0]
         else:
             t = F.interpolate(t[None, None], size=tuple(crop), mode="trilinear", align_corners=False)[0, 0]
-    for ax in range(3):
-        out_vox[ax] = vox[ax] * region[ax] / crop[ax]
-    return t, out_vox
+    return t, vox * np.array(region) / np.array(crop)
 
 
 class PoolBatches(IterableDataset):
     def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], batch_size: int,
                  seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, buffer_blocks: int = 256,
-                 allowed_licenses: list[str] | None = None):
+                 allowed_licenses: list[str] | None = None, wait_s: float = 3600.0, log=print):
         self.pool_root = Path(pool_root)
         self.data = data
         self.modalities = modalities
@@ -76,42 +89,75 @@ class PoolBatches(IterableDataset):
         self.allowed_licenses = set(allowed_licenses or [])
         self.geom_p = np.array([g.weight for g in data.geometries], float)
         self.geom_p /= self.geom_p.sum()
+        self.geom = {g.name: g for g in data.geometries}
+        # blocks each geometry keeps in memory, in proportion to its share of the crops
+        self.target = {g.name: max(1, math.ceil(buffer_blocks / 2 * p)) for g, p in zip(data.geometries, self.geom_p)}
+        self.wait_s = wait_s  # how long to wait for a block of a geometry the pool does not hold yet
+        self.log = log
 
     def _mod(self, name: str) -> int:
         return self.modalities.index(name) if name in self.modalities else 0
+
+    def usable(self, block: np.ndarray, meta: dict) -> bool:
+        """Whether a block may serve its geometry. Blocks of older pools name no geometry and are left out."""
+        lic = [x for x in str(meta.get("license", "")).split(",") if x]
+        if self.allowed_licenses and not (lic and all(x in self.allowed_licenses for x in lic)):
+            return False  # a block from a source outside the license rule never reaches the model
+        g = self.geom.get(meta.get("geometry"))
+        if g is None or g.oriented != (meta.get("thin_axis") is not None):
+            return False
+        shape = [block.shape[i] for i in ORIENTATIONS[meta["thin_axis"] or "z"]]
+        return all(n >= c for n, c in zip(shape, g.crop)) and max_zoom(shape, g.crop) >= self.data.zoom[0]
 
     def __iter__(self):
         info = get_worker_info()
         wid, nw = (info.id, info.num_workers) if info else (0, 1)
         stream = self.rank * nw + wid
+        n_streams = max(1, nw * self.world)
         rng = np.random.default_rng([self.seed, self.start_step, stream])
         prng = random.Random(f"{self.seed}:{self.start_step}:{stream}")
-        buffer: list[list] = []  # [block, meta, uses_left]
+        buffers: dict[str, list[list]] = {n: [] for n in self.geom}  # name -> [block, meta, uses left]
         shards: list[Path] = []
+        all_shards: list[Path] = []
         last_list = 0.0
+
+        def refill(name: str) -> None:
+            """Read shards until `name` has its share of the buffer. Waits when the pool holds no such block."""
+            nonlocal shards, all_shards, last_list
+            waited, t0 = 0.0, time.monotonic()
+            while len(buffers[name]) < self.target[name]:
+                if time.monotonic() - last_list > 60 or not shards or waited:
+                    all_shards = list_shards(self.pool_root)
+                    shards = all_shards[stream % max(1, min(len(all_shards), n_streams))::n_streams] or all_shards
+                    last_list = time.monotonic()
+                # this worker's own shards first, then any shard: a small share may not hold every geometry
+                for path in prng.sample(shards, len(shards)) + prng.sample(all_shards, len(all_shards)):
+                    for block, meta in read_shard(path):
+                        g = meta.get("geometry")
+                        # a pool whose shares differ from this run's must not fill memory with the other geometries
+                        if g in buffers and len(buffers[g]) < 4 * self.target[g] and self.usable(block, meta):
+                            buffers[g].append([block, meta, self.data.crops_per_block])
+                    if len(buffers[name]) >= self.target[name]:
+                        return
+                if buffers[name]:
+                    return  # fewer distinct blocks than wanted, but enough to go on
+                waited = time.monotonic() - t0
+                if waited > self.wait_s:
+                    raise TimeoutError(f"pool {self.pool_root} has no usable {name!r} block after {waited:.0f} s")
+                self.log(f"waiting for a {name!r} block: none usable in {len(all_shards)} shards")
+                time.sleep(min(5.0, self.wait_s / 10))
+                waited = max(waited, 1e-9)
+
         while True:
-            if time.monotonic() - last_list > 60 or not shards:
-                all_shards = list_shards(self.pool_root)
-                shards = all_shards[stream % max(1, min(len(all_shards), nw * self.world))::max(1, nw * self.world)] \
-                    or all_shards
-                last_list = time.monotonic()
-            while len(buffer) < self.buffer_blocks // 2 and shards:
-                for block, meta in read_shard(prng.choice(shards)):
-                    lic = [x for x in str(meta.get("license", "")).split(",") if x]
-                    if self.allowed_licenses and not (lic and all(x in self.allowed_licenses for x in lic)):
-                        continue  # a block from a source outside the license rule never reaches the model
-                    buffer.append([block, meta, self.data.crops_per_block])
-            if not buffer:
-                time.sleep(5)
-                continue
             g = self.data.geometries[int(rng.choice(len(self.data.geometries), p=self.geom_p))]
-            orient = ORIENTATIONS[int(rng.integers(3))] if g.crop[0] < g.crop[1] else (0, 1, 2)
+            buffer = buffers[g.name]
             imgs, spacing, level, modality = [], [], [], []
             for _ in range(self.batch_size):
+                if len(buffer) < self.target[g.name]:
+                    refill(g.name)
                 j = int(rng.integers(len(buffer)))
                 block, meta, _uses = buffer[j]
-                zoom = math.exp(rng.uniform(math.log(self.data.zoom[0]), math.log(self.data.zoom[1])))
-                t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, orient, zoom, rng)
+                t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, meta["thin_axis"], self.data.zoom, rng)
                 imgs.append(augment(t, meta.get("modality", "unknown"), self.data.augment, rng))
                 spacing.append(vox)
                 level.append(meta["level"])
@@ -120,10 +166,6 @@ class PoolBatches(IterableDataset):
                 if buffer[j][2] <= 0:
                     buffer[j] = buffer[-1]
                     buffer.pop()
-                    if not buffer:
-                        break
-            if len(imgs) < self.batch_size:
-                continue
             yield {
                 "image": torch.stack(imgs)[:, None],
                 "spacing_um": torch.tensor(np.stack(spacing), dtype=torch.float32),
