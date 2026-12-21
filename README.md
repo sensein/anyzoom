@@ -38,7 +38,8 @@ src/anyzoom/
     mirror.py          checks whether the ORCD mirror holds a current copy of each asset
     ngff.py            OME-NGFF 0.4-0.6 multiscales -> per-level voxel size in um
   pool/
-    fill.py            block sampling (dataset ** 0.5, log-uniform level, content test) and the filler
+    fill.py            block sampling (dataset ** 0.5, one template per geometry and orientation, log-uniform level,
+                       content test) and the filler
     shards.py          tar shards of blocks, sealed at pack_bytes, evicted oldest first
   fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation

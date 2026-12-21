@@ -28,7 +28,8 @@ def _pool(root, n=12):
     rng = np.random.default_rng(0)
     for i in range(n):
         w.add(rng.integers(0, 4000, (16, 48, 48), dtype=np.uint16),
-              {"dataset": "d", "modality": "mri", "level": i % 3, "voxel_um": [50.0, 50.0, 50.0],
+              {"geometry": ("plane", "slab")[i % 2], "thin_axis": "z", "dataset": "d", "modality": "mri",
+               "level": i % 3, "voxel_um": [50.0, 50.0, 50.0],
                "license": "spdx:CC-BY-4.0"})
     w.close()
 
@@ -45,12 +46,13 @@ def test_shard_eviction(tmp_path):
 
 def test_crop_block_spacing():
     rng = np.random.default_rng(0)
-    block = np.zeros((16, 64, 64), np.uint16)
-    t, vox = crop_block(block, np.array([2.0, 3.0, 4.0]), [1, 32, 32], (1, 0, 2), 1.5, rng)
+    block = np.zeros((64, 16, 64), np.uint16)
+    # a plane normal to y at a fixed magnification of 1.5: 48 source voxels become 32 on both in-plane axes
+    t, vox = crop_block(block, np.array([2.0, 3.0, 4.0]), [1, 32, 32], "y", [1.5, 1.5], rng)
     assert t.shape == (1, 32, 32)
-    # orient (1, 0, 2) puts the block's y axis first: a plane normal to y. The block's z (16 voxels) limits the
-    # region on the new y axis, so that axis is upsampled: 16 voxels of 2 um become 32 voxels of 1 um.
-    assert np.allclose(vox, [3.0, 2.0 * 16 / 32, 4.0 * 48 / 32])
+    assert np.allclose(vox, [3.0, 2.0 * 1.5, 4.0 * 1.5])
+    with pytest.raises(ValueError, match="too small"):  # the same block cannot serve a plane normal to z
+        crop_block(block, np.array([2.0, 3.0, 4.0]), [1, 32, 32], "z", [1.5, 1.5], rng)
 
 
 def test_train_stop_resume_done(tmp_path):
@@ -81,7 +83,8 @@ def test_blocks_outside_the_license_rule_are_skipped(tmp_path, monkeypatch):
     w = ShardWriter(tmp_path / "pool" / "w00", max_bytes=10**9, shard_bytes=10**9)
     for lic in ("spdx:CC-BY-NC-4.0", "spdx:CC-BY-4.0"):
         w.add(np.full((8, 32, 32), 100 if "NC" in lic else 7, np.uint16),
-              {"dataset": lic, "modality": "mri", "level": 0, "voxel_um": [1.0, 1.0, 1.0], "license": lic})
+              {"dataset": lic, "modality": "mri", "level": 0, "voxel_um": [1.0, 1.0, 1.0], "license": lic,
+               "geometry": "slab", "thin_axis": "z"})
     w.close()
     data = DataConfig(geometries=[GeometryConfig("slab", 1.0, [8, 32, 32], [4, 8, 8])], crops_per_block=50)
     ds = PoolBatches(tmp_path / "pool", data, ["unknown", "mri"], batch_size=4,

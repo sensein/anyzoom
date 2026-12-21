@@ -11,6 +11,7 @@ import copy
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -94,7 +95,6 @@ class SourcesConfig:
 
 @dataclass
 class PoolConfig:
-    block: list[int] = field(default_factory=lambda: [64, 256, 256])  # z, y, x voxels at the sampled level
     dataset_power: float = 0.5  # dataset probability proportional to (number of blocks) ** power
     min_share: float = 0.05
     tissue_fraction: float = 0.85  # share of blocks kept only if they pass the content test
@@ -107,8 +107,16 @@ class PoolConfig:
 class GeometryConfig:
     name: str = "slab"
     weight: float = 1.0
+    # Crop and patch are in thin-first order: for planes and slabs the first axis is the one normal to the view.
     crop: list[int] = field(default_factory=lambda: [16, 128, 128])
     patch: list[int] = field(default_factory=lambda: [4, 8, 8])
+    # Block template stored in the pool for this geometry, thin axis first. Empty: derived by `DataConfig.template`.
+    block: list[int] = field(default_factory=list)
+
+    @property
+    def oriented(self) -> bool:
+        """Planes and slabs take one of three orientations; cubes have one."""
+        return self.crop[0] < min(self.crop[1:])
 
 
 @dataclass
@@ -118,7 +126,8 @@ class DataConfig:
         GeometryConfig("slab", 0.5, [16, 128, 128], [4, 8, 8]),
         GeometryConfig("cube", 0.2, [80, 80, 80], [8, 8, 8]),
     ])
-    zoom: list[float] = field(default_factory=lambda: [1.0, 2.0])  # continuous magnification, log-uniform
+    # Source voxels per crop voxel, log-uniform and the same on every axis. At least 1: a crop is never upsampled.
+    zoom: list[float] = field(default_factory=lambda: [1.0, 2.0])
     crops_per_block: int = 16
     min_pool_shards: int = 4  # trainers wait until the pool has this many shards
     augment: dict[str, Any] = field(default_factory=lambda: {
@@ -127,6 +136,35 @@ class DataConfig:
         "missing_prob": 0.05, "invert_prob": 0.5, "monotone_prob": 0.3,
         "invert_modalities": ["ct", "mri", "xray"],
     })
+
+    def template(self, g: GeometryConfig) -> list[int]:
+        """Block shape stored for a geometry, thin axis first.
+
+        By default each in-plane axis (every axis of a cube) holds the crop at the largest magnification. The thin
+        axis holds 16 planes for a plane geometry and four crop depths for a slab, so one block serves several
+        positions along it. With the default geometries: 16 x 512 x 512, 64 x 256 x 256 and 160 x 160 x 160.
+        """
+        if g.block:
+            return list(g.block)
+        full = [math.ceil(c * self.zoom[1]) for c in g.crop]
+        if g.oriented:
+            full[0] = 16 if g.crop[0] == 1 else max(full[0], 4 * g.crop[0])
+        return full
+
+    def validate(self) -> None:
+        if not 1.0 <= self.zoom[0] <= self.zoom[1]:
+            raise ValueError(f"data.zoom must satisfy 1 <= low <= high, got {self.zoom}; below 1 a crop is upsampled")
+        names = [g.name for g in self.geometries]
+        if len(set(names)) != len(names):
+            raise ValueError(f"data.geometries: names must be unique, got {names}")
+        for g in self.geometries:
+            block = self.template(g)
+            if len(g.crop) != 3 or len(g.patch) != 3 or len(block) != 3:
+                raise ValueError(f"geometry {g.name!r}: crop, patch and block need three values, thin axis first")
+            if any(c % p for c, p in zip(g.crop, g.patch)):
+                raise ValueError(f"geometry {g.name!r}: crop {g.crop} is not a multiple of patch {g.patch}")
+            if any(b < c for b, c in zip(block, g.crop)):
+                raise ValueError(f"geometry {g.name!r}: block {block} is smaller than crop {g.crop}")
 
 
 @dataclass
@@ -272,6 +310,7 @@ def load_config(path: str | os.PathLike | list | None = None, overrides: list[st
         _set_dotted(data, k, yaml.safe_load(v))
     cfg = _build(Config, data, "")
     cfg.storage.validate()
+    cfg.data.validate()
     return cfg
 
 

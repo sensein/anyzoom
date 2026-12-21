@@ -5,8 +5,10 @@ Sampling follows the plan:
 * dataset: probability proportional to (bytes in its selected assets) ** `dataset_power`, times its `weight`, with a
   floor of `min_share`, so DANDI:000108 (376.7 TB) does not crowd out the smaller instruments;
 * asset: proportional to its size within the dataset;
-* level: a target voxel size drawn log-uniformly over the asset's pyramid, read from the coarsest level at or finer
-  than it (the trainer resamples crops continuously on top of this);
+* geometry: planes, slabs and cubes in the shares of `data.geometries`, each with its own block template; planes and
+  slabs also draw their thin axis (z, y or x), so every orientation is stored at measured resolution;
+* level: a target voxel size drawn log-uniformly over the levels large enough for the crop in that orientation, read
+  from the coarsest level at or finer than it (the trainer resamples crops continuously on top of this);
 * position: uniform over the level's volume;
 * content: with probability `tissue_fraction` a block must pass a simple content test (enough non-zero, non-flat
   voxels); otherwise any block is kept, because the viewer shows edges and empty views too.
@@ -92,6 +94,22 @@ def dataset_probs(sets: list[SourceSet], power: float, min_share: float) -> np.n
     return p / p.sum()
 
 
+def orient_shape(shape, thin_axis: int) -> list[int]:
+    """A thin-first shape in z, y, x order: the thin extent on `thin_axis`, the other two in order."""
+    out = list(shape[1:])
+    out.insert(thin_axis, shape[0])
+    return out
+
+
+def coarsest_fitting_level(pyr: Pyramid, need: list[int]) -> int:
+    """The coarsest level at least as large as `need` (z, y, x) on every axis; -1 if even level 0 is smaller."""
+    best = -1
+    for lv in pyr.levels:
+        if all(s >= n for s, n in zip(pyr.spatial_shape(lv.index), need)):
+            best = lv.index
+    return best
+
+
 def content_ok(block: np.ndarray) -> bool:
     x = block.astype(np.float32, copy=False)
     nz = np.count_nonzero(x) / x.size
@@ -108,6 +126,9 @@ class Sampler:
         self.fetcher = fetcher
         self.probs = dataset_probs(sets, cfg.pool.dataset_power, cfg.pool.min_share)
         self.asset_probs = [np.array([a.size for a in s.assets], float) / max(s.bytes, 1) for s in sets]
+        self.geometries = cfg.data.geometries
+        w = np.array([g.weight for g in self.geometries], float)
+        self.geom_probs = w / w.sum()  # every block serves the same number of crops, so block shares are crop shares
         self._pyramids: dict[str, tuple[zarr.Group, Pyramid]] = {}
         self._lock = threading.Lock()
 
@@ -125,19 +146,27 @@ class Sampler:
         rng = random.Random(repr(key))
         nrng = np.random.default_rng(rng.getrandbits(64))
         want_content = rng.random() < self.cfg.pool.tissue_fraction
+        gi = int(nrng.choice(len(self.geometries), p=self.geom_probs))  # fixed over retries, so its share is kept
+        geom = self.geometries[gi]
         last = None
         for attempt in range(8):
             si = int(nrng.choice(len(self.sets), p=self.probs))
             s = self.sets[si]
             asset = s.assets[int(nrng.choice(len(s.assets), p=self.asset_probs[si]))]
             group, pyr = self.pyramid(asset)
+            thin = rng.randrange(3) if geom.oriented else 0
+            # A level smaller than the crop would need padding, which waits for variable token counts (issue 15).
+            top = coarsest_fitting_level(pyr, orient_shape(geom.crop, thin))
+            if top < 0:
+                continue
             finest = max(pyr.levels[0].voxel_um)
-            coarsest = min(max(pyr.levels[-1].voxel_um), self.cfg.pool.max_level_voxel_um)
+            coarsest = min(max(pyr.levels[top].voxel_um), self.cfg.pool.max_level_voxel_um)
             target = math.exp(rng.uniform(math.log(finest), math.log(max(coarsest, finest))))
-            level = pyr.finest_level_for(target)
+            level = min(pyr.finest_level_for(target), top)
             lv = pyr.levels[level]
             shape = pyr.spatial_shape(level)
-            bshape = [min(b, s_) for b, s_ in zip(self.cfg.pool.block, shape)]
+            template = orient_shape(self.cfg.data.template(geom), thin)
+            bshape = [min(b, s_) for b, s_ in zip(template, shape)]
             origin = [rng.randint(0, s_ - b) for s_, b in zip(shape, bshape)]
             index = [0] * len(lv.shape)
             for ax, o, b in zip(pyr.spatial, origin, bshape):
@@ -145,7 +174,8 @@ class Sampler:
                     index[ax] = slice(o, o + b)
             block = np.asarray(group[lv.path][tuple(index)])
             block = block.reshape(bshape)
-            meta = {"dataset": s.name, "modality": s.modality, "license": s.license, "asset": asset.name, "url": asset.url,
+            meta = {"geometry": geom.name, "thin_axis": "zyx"[thin] if geom.oriented else None,
+                    "dataset": s.name, "modality": s.modality, "license": s.license, "asset": asset.name, "url": asset.url,
                     "level": level, "voxel_um": list(lv.voxel_um), "origin_vox": origin,
                     "origin_um": [t + o * v for t, o, v in zip(lv.translation_um, origin, lv.voxel_um)],
                     "shape": bshape, "dtype": str(block.dtype), "target_um": target, "key": list(key),
@@ -155,6 +185,8 @@ class Sampler:
             last = (block, meta)
             if ok or not want_content:
                 return last
+        if last is None:
+            raise ValueError(f"no asset drawn in 8 attempts is large enough for a {geom.name} crop {geom.crop}")
         return last
 
 
