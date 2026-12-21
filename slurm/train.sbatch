@@ -2,7 +2,7 @@
 # Single-GPU pretraining from the block pool, preemption-safe. Adapted from allineate's train/slurm/train.sbatch
 # (Apache-2.0). Plan placement first (orcd_submit.py --plan in the orcd-remote skill) and override on the command line:
 #   sbatch -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/train.sbatch configs/pilot.yaml configs/pilot1_vits_mae.yaml
-#   sbatch -p pi_satra --gres=gpu:h100:1 ... slurm/train.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml model.conditioning=false
+#   sbatch -p <owned partition> --gres=gpu:h100:1 ... slurm/train.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml model.conditioning=false
 # The first config is the shared one (sources, storage); the second, if given, is merged on top; key=value overrides follow.
 #SBATCH -J anyzoom-train
 #SBATCH -p mit_preemptable,mit_normal_gpu

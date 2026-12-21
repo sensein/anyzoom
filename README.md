@@ -125,7 +125,7 @@ scripts/orcd.sh fetch        # transfer-node job: fetch cache + pool filler
 scripts/orcd.sh status       # budget, pool, jobs
 # plan placement first: orcd_submit.py --plan --gpus 1 --gpu-type l40s --cpus 16 --mem 96G --time 6:00:00
 scripts/orcd.sh train configs/pilot1_vits_mae.yaml
-SBATCH_FLAGS="-p pi_satra --gres=gpu:h100:1" scripts/orcd.sh train configs/pilot1_vits_mae.yaml model.conditioning=false
+SBATCH_FLAGS="-p <owned partition> --gres=gpu:h100:1" scripts/orcd.sh train configs/pilot1_vits_mae.yaml model.conditioning=false
 sbatch --gres=gpu:h100:4 -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/train_multi.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml
 scripts/orcd.sh stop
 ```
