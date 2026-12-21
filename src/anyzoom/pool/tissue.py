@@ -113,12 +113,6 @@ def _halve(v: np.ndarray) -> np.ndarray:
     return v
 
 
-def _bins(origin: int, size: int, n_level: int, n_mask: int) -> tuple[int, np.ndarray]:
-    """For voxels origin..origin+size of a level: the first mask voxel they fall in, and how many fall in each."""
-    idx = ((np.arange(origin, origin + size) + 0.5) * n_mask / n_level).astype(np.int64).clip(0, n_mask - 1)
-    return int(idx[0]), np.bincount(idx - idx[0])
-
-
 @dataclass
 class Mask:
     """Tissue, and voxels that hold data at all (0 is no data), packed to bits."""
@@ -126,11 +120,13 @@ class Mask:
     shape: tuple[int, int, int]
     bits: np.ndarray
     data_bits: np.ndarray
-    fraction: float
+    fraction: float  # tissue over all voxels
+    data_fraction: float  # voxels with data over all voxels
 
     @classmethod
     def pack(cls, tissue: np.ndarray, data: np.ndarray) -> Mask:
-        return cls(tuple(tissue.shape), np.packbits(tissue), np.packbits(data), float(tissue.mean()))
+        return cls(tuple(tissue.shape), np.packbits(tissue), np.packbits(data), float(tissue.mean()),
+                   float(data.mean()))
 
     def _unpack(self, bits: np.ndarray) -> np.ndarray:
         return np.unpackbits(bits, count=int(np.prod(self.shape))).reshape(self.shape).astype(bool)
@@ -143,10 +139,15 @@ class Mask:
 
 
 def tissue_fraction(m: np.ndarray, origin, size, level_shape) -> float:
-    """Share of a block's voxels that lie in the mask. Levels share a field of view, so positions map by proportion."""
-    b = [_bins(o, n, lv, k) for o, n, lv, k in zip(origin, size, level_shape, m.shape)]
-    sub = m[tuple(slice(i, i + len(w)) for i, w in b)].astype(np.float64)
-    return float(np.einsum("zyx,z,y,x->", sub, *[w for _, w in b]) / np.prod([float(n) for n in size]))
+    """Share of a block's voxels that lie in the mask, from at most 64 positions per axis.
+
+    Levels share a field of view, so positions map between levels by proportion.
+    """
+    at = []
+    for o, n, full, k in zip(origin, size, level_shape, m.shape):
+        x = np.arange(n) if n <= 64 else np.linspace(0, n - 1, 64)
+        at.append(((o + x + 0.5) * k / full).astype(np.int64).clip(0, k - 1))
+    return float(m[np.ix_(*at)].mean())
 
 
 class MaskStore:
@@ -187,7 +188,8 @@ class MaskStore:
             return None
         try:
             with np.load(path) as d:
-                return Mask(tuple(int(n) for n in d["shape"]), d["bits"], d["data_bits"], float(d["fraction"]))
+                return Mask(tuple(int(n) for n in d["shape"]), d["bits"], d["data_bits"], float(d["fraction"]),
+                            float(d["data_fraction"]))
         except (OSError, ValueError, KeyError):
             return None  # written by a job that was killed; compute it again
 
@@ -206,6 +208,6 @@ class MaskStore:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(f".{path.stem}.{os.getpid()}.tmp.npz")
             np.savez_compressed(tmp, shape=np.array(mask.shape), bits=mask.bits, data_bits=mask.data_bits,
-                                fraction=mask.fraction)
+                                fraction=mask.fraction, data_fraction=mask.data_fraction)
             os.replace(tmp, path)
         return mask

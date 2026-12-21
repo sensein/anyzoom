@@ -42,7 +42,7 @@ src/anyzoom/
     fill.py            block sampling (dataset ** 0.5, one template per geometry and orientation, log-uniform level,
                        85 % of blocks in tissue) and the filler
     tissue.py          tissue masks from a coarse level, cached in ANYZOOM_ROOT/masks
-    shards.py          tar shards of blocks, sealed at pack_bytes, evicted oldest first
+    shards.py          tar shards of compressed blocks, sealed at pack_bytes, evicted oldest first
   fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
@@ -89,6 +89,9 @@ trainers (GPU partitions) read pool shards only
   unverified. If they do not, everything still works through the queue. An SSH tunnel from the
   compute node to the transfer node (`ssh -N -L`) is another route, but it needs a key on the cluster and is not set
   up by these scripts.
+* **Reads cover whole chunks.** A plane or slab block is thinner than a chunk, so one read gives up to four planes or
+  two slabs. Blocks are stored with Blosc (zstd, bit shuffle), which decodes in about 7 ms per block. `metrics.jsonl`
+  reports how many crops each block has served (`reuse_mean`, `reuse_p95`).
 * **Inodes.** Responses go into 512 MiB pack files with one index each, and blocks into 512 MiB tar shards, so 2 TB is
   under 10,000 files and the 1 M inode cap on scratch is not reached.
 * **Restarts.** The daemon requeues itself before the time limit; claimed requests of a dead daemon return to the

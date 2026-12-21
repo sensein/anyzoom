@@ -99,8 +99,11 @@ class PoolConfig:
     min_share: float = 0.05  # least share of the blocks for any modality
     tissue_fraction: float = 0.85  # share of blocks that are at least half tissue; the rest show edges and background
     max_level_voxel_um: float = 1600.0  # coarsest level sampled; within model.rope_voxel_um
+    blocks_per_read: int = 4  # most blocks kept from one read of whole chunks (planes 4, slabs 2, cubes 1)
+    compression: str = "zstd"  # Blosc compressor with bit shuffle, or none; lossless
+    compression_level: int = 5
     seed: int = 0
-    readers: int = 8  # blocks read concurrently by the filler
+    readers: int = 8  # reads done concurrently by the filler
 
 
 @dataclass
@@ -224,7 +227,7 @@ class Config:
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
                  "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile"},
-                 "pool": {"readers"}}
+                 "pool": {"readers", "compression", "compression_level"}, "data": {"min_pool_shards"}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)

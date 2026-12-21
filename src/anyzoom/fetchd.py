@@ -13,6 +13,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import zarr
+
 from .cache.fetcher import Fetcher
 from .cache.queue import RequestQueue
 from .config import Config
@@ -23,6 +25,7 @@ from .storage import Layout
 def make_fetcher(cfg: Config, mode: str | None = None) -> Fetcher:
     lay = Layout.from_config(cfg)
     lay.make()
+    zarr.config.set({"async.concurrency": cfg.sources.fetch_workers})  # chunks requested at once within one read
     sizes = cfg.storage.sizes()
     local = {}
     if cfg.sources.use_mirror == "auto":
