@@ -3,9 +3,9 @@
 Three modes, set by `sources.fetch_mode`:
 
 * ``writer``: this process owns the pack cache (the job on the data transfer node). Misses are fetched and stored.
-* ``client``: another job owns the cache. Misses are sent to it through the request queue; the reply says where in
-  the cache each object landed, and the client reads it from there. After `timeout` the client can fetch directly
-  (``client_fallback_direct``) without storing.
+* ``client``: another job owns the cache. Misses go to it over the direct channel (cache/channel.py) when one is
+  published; if that fails, through the request queue, whose reply says where in the cache each object landed. After
+  `timeout` the client can fetch directly (``client_fallback_direct``) without storing.
 * ``direct``: no cache; for tests and one-off reads.
 
 Objects that do not exist (absent Zarr chunks, which Zarr reads as fill value) are remembered as such, so a sparse
@@ -15,6 +15,7 @@ array does not cost a request per empty chunk on every pass.
 from __future__ import annotations
 
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -47,7 +48,8 @@ class Fetcher:
     def __init__(self, mode: str = "direct", cache_root: str | os.PathLike | None = None,
                  cache_bytes: int = 0, pack_bytes: int = 512 * 2**20, queue_root: str | os.PathLike | None = None,
                  client_timeout_s: float = 600.0, client_fallback_direct: bool = True, workers: int = 16,
-                 local_prefixes: dict[str, str] | None = None):
+                 local_prefixes: dict[str, str] | None = None, channel_root: str | os.PathLike | None = None,
+                 channel_tls_cert: str = ""):
         if mode not in ("writer", "client", "direct"):
             raise ValueError(f"fetch mode must be writer, client or direct, not {mode!r}")
         self.mode = mode
@@ -58,12 +60,18 @@ class Fetcher:
         self.writer: PackWriter | None = None
         self.reader: PackReader | None = None
         self.queue: RequestQueue | None = None
-        self.counts = {"local": 0, "cache": 0, "fetched": 0, "missing": 0, "queued": 0, "fallback": 0}
+        self.counts = {"local": 0, "cache": 0, "fetched": 0, "missing": 0, "channel": 0, "queued": 0, "fallback": 0}
+        self.channel = None
+        self.channel_error = ""
+        self._channel_down_until = 0.0
         if mode == "writer":
             self.writer = PackWriter(cache_root, max_bytes=cache_bytes, pack_bytes=pack_bytes)
         elif mode == "client":
             self.reader = PackReader(cache_root)
             self.queue = RequestQueue(queue_root)
+            if channel_root is not None:
+                from .channel import ChannelClient
+                self.channel = ChannelClient(channel_root, timeout_s=client_timeout_s, tls_cert=channel_tls_cert)
 
     # ----- helpers -----
     def _local(self, url: str, byte_range: tuple | None) -> tuple[bool, bytes | None]:
@@ -133,6 +141,16 @@ class Fetcher:
         if not todo:
             return out
         if self.mode == "client":
+            if self.channel is not None and time.monotonic() >= self._channel_down_until:
+                from .channel import ChannelError
+                try:
+                    for i, data in zip(todo, self.channel.get_many([items[i] for i in todo])):
+                        out[i] = data
+                    self.counts["channel"] += len(todo)
+                    return out
+                except ChannelError as exc:
+                    self.channel_error = str(exc)  # fall back to the file queue; retry the channel in a minute
+                    self._channel_down_until = time.monotonic() + 60
             self._via_queue(items, todo, out)
             return out
         with ThreadPoolExecutor(max_workers=min(self.workers, len(todo))) as pool:

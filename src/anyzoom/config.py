@@ -76,6 +76,14 @@ class SourcesConfig:
     fetch_workers: int = 16
     client_timeout_s: float = 600.0
     client_fallback_direct: bool = True
+    # Direct channel from compute jobs to the transfer-node job (cache/channel.py): "http" (HMAC-signed requests
+    # and replies, HTTPS when a certificate is given) or "off". Clients fall back to the file queue when it fails.
+    channel: str = "http"
+    channel_bind: str = ""  # default: the address the node's hostname resolves to, not 0.0.0.0
+    channel_port: int = 0  # 0: any free port, published in <root>/fetchd/endpoint.json
+    channel_allowed_prefixes: list[str] = field(default_factory=lambda: ["https://"])
+    channel_tls_cert: str = ""
+    channel_tls_key: str = ""
     datasets: list[DatasetConfig] = field(default_factory=list)
 
 
@@ -168,7 +176,8 @@ class Config:
 
     # sections and keys left out of the hash
     _UNHASHED = {"storage": None, "run": None, "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
-                 "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base"},
+                 "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
+                 "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
                  "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile"},
                  "pool": {"readers"}}
 

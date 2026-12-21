@@ -12,6 +12,7 @@ storage:
 sources:
   fetch_mode: writer        # the transfer-node job; compute jobs override with sources.fetch_mode=client
   use_mirror: auto          # use an ORCD mirror copy only where `anyzoom mirror-check` found it current
+  channel: http             # signed direct channel to the transfer-node job; the file queue is the fallback
   datasets:
     - name: dandi-000108
       dandiset: "000108"

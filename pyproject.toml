@@ -1,7 +1,7 @@
 [project]
 name = "anyzoom"
 version = "0.1.0"
-description = "View-based, voxel-size-conditioned transformer backbone for multi-scale neuroimaging, with ORCD data caching and training scripts"
+description = "Toward a model that labels neuroanatomical structures in images from any sample and modality: voxel-size-conditioned pretraining on multi-scale neuroimaging, with ORCD data caching and training scripts"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

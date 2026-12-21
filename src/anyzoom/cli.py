@@ -4,6 +4,7 @@
   assets         list the assets each configured dataset selects
   mirror-check   compare the ORCD DANDI mirror with the bucket for the selected assets
   fetchd         run the transfer-node job (fetch cache owner; --fill also fills the pool)
+  channel-check  from any job, check that the transfer-node job's channel is reachable and authenticates
   fill           fill the pool without serving requests
   pool           show pool contents
   train          pretrain (needs the `train` extra)
@@ -79,6 +80,32 @@ def cmd_fetchd(args) -> int:
     return 0
 
 
+def cmd_channel_check(args) -> int:
+    import socket
+    import time
+
+    from .cache.channel import ChannelClient, ChannelError, channel_dir
+    from .cache.fsutil import read_json
+    from .storage import Layout
+    cfg = _cfg(args)
+    lay = Layout.from_config(cfg)
+    ep = read_json(channel_dir(lay.root) / "endpoint.json")
+    print(f"from {socket.gethostname()}: endpoint {ep}")
+    client = ChannelClient(lay.root, timeout_s=30, tls_cert=cfg.sources.channel_tls_cert)
+    try:
+        t0 = time.time()
+        h = client.health()
+        print(f"reachable and authenticated in {1000 * (time.time() - t0):.0f} ms: {json.dumps(h)}")
+        if args.url:
+            t0 = time.time()
+            data = client.get_many([(args.url, None)])[0]
+            print(f"fetched {args.url}: {None if data is None else len(data)} bytes in {time.time() - t0:.2f} s")
+        return 0
+    except ChannelError as exc:
+        print(f"channel not usable from this node ({exc}); clients will use the file queue")
+        return 1
+
+
 def cmd_fill(args) -> int:
     from .fetchd import make_fetcher
     from .pool.fill import Filler
@@ -139,6 +166,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "fetchd":
             s.add_argument("--fill", action="store_true", help="also fill the pool")
             s.add_argument("--idle-exit", type=float, default=0.0, help="exit after this many idle seconds")
+    s = add("channel-check", cmd_channel_check)
+    s.add_argument("--url", default="", help="also fetch this URL through the channel")
     add("pool", cmd_pool)
     s = add("train", cmd_train)
     s.add_argument("--run-dir", action="store_true", help="print the run directory and exit")

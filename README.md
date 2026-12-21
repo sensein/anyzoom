@@ -1,16 +1,23 @@
 # anyzoom
 
-A view-based backbone for multi-scale neuroimaging. The model sees what a viewer shows: a crop at one pyramid level,
-as a 2-D plane or a 3-D slab, with its per-axis voxel size and level. One set of weights is meant to cover light-sheet,
-HiP-CT and MRI data from about 0.3 um to 1.6 mm voxels. The encoder is the backbone for the single segmentation model
-of [sensein/allineate#199](https://github.com/sensein/allineate/issues/199) (builds on #13 and #14).
+The goal of anyzoom is to train and disseminate a model that labels neuroanatomical structures in an image from any
+sample and any imaging modality. Reaching any sample and any modality is the eventual aim; the current experiments
+work toward it with the datasets at hand: light-sheet microscopy of cleared human tissue (DANDI:000108), ex vivo MRI
+(DANDI:000243) and synchrotron HiP-CT (DANDI:001278, LINC).
+
+The model sees what a viewer shows: a crop at one pyramid level, as a 2-D plane or a 3-D slab, with its per-axis voxel
+size and level, and it is meant to label the structures that are visible at that scale. The pretrained encoder is
+also the backbone for the segmentation model of [sensein/allineate#199](https://github.com/sensein/allineate/issues/199)
+(builds on #13 and #14).
 
 This repository holds the package and the ORCD (MIT Engaging) scripts for the pilot of the plan
-"View-based neuroimaging transformer: pre-training plan and supporting reviews" (Claude Doc, 21 December 2026).
+"View-based neuroimaging transformer: pre-training plan and supporting reviews" (Claude Doc, 21 December 2026). The
+pilot tests whether self-supervised pretraining on streamed multi-scale data, conditioned on voxel size and level,
+helps label structures when annotations are scarce.
 
 Status: the data path, model and trainer run end to end on CPU (one process and two-process DDP) against DANDI:000243,
-000108 and 001278. Nothing has run on ORCD yet; GPU throughput, pool fill rate and partition entitlements are still to be
-measured (Pilot 0 in the plan).
+000108 and 001278. Nothing has run on ORCD yet; GPU throughput, pool fill rate, the direct channel between jobs and
+partition entitlements are still to be measured (Pilot 0 in the plan).
 
 ## Layout
 
@@ -21,7 +28,8 @@ src/anyzoom/
   cache/
     packstore.py       size-capped, append-only pack cache (few inodes, FIFO eviction, one writer, many readers)
     http.py            HTTP range requests with retries
-    queue.py           file-based request queue between compute jobs and the transfer-node job
+    channel.py         authenticated direct channel to the transfer-node job (HMAC-signed HTTP, optional TLS)
+    queue.py           file-based request queue between compute jobs and the transfer-node job (fallback)
     fetcher.py         mirror -> cache -> network, in writer / client / direct mode
     zarrstore.py       read-only Zarr v2/v3 store over HTTP that reads through the fetcher (sharded v3 included)
   sources/
@@ -36,7 +44,7 @@ src/anyzoom/
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
   train/loop.py        restart-safe pretraining (single GPU or DDP)
 configs/               pilot.yaml (sources, budget), pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
-slurm/                 setup_env, mirror_check, dtn_fetchd, fill, train, train_multi
+slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
 ```
 
@@ -46,8 +54,8 @@ scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train 
 DANDI S3 / other HTTPS ──range requests──> dtn_fetchd (mit_data_transfer)
                                               │ owns ANYZOOM_ROOT/cache   (cap 300 GB)
                                               │ fills ANYZOOM_ROOT/pool   (cap 1.5 TB)
-compute jobs ──queue/pending/*.json──────────>│
-            <──queue/done/*.json (where in the cache)
+compute jobs ──signed HTTP(S) to host:port──>│  (endpoint in ANYZOOM_ROOT/fetchd/endpoint.json)
+            └──fallback: queue/pending/*.json>│
 trainers (GPU partitions) read pool shards only
 ```
 
@@ -55,11 +63,26 @@ trainers (GPU partitions) read pool shards only
   `anyzoom fetchd --fill` on `mit_data_transfer`. It reads OME-Zarr stores with HTTP range requests, keeps every
   response in the pack cache, and writes sampled blocks into the pool. Absent Zarr chunks are remembered, so empty
   regions cost one request.
-* **Other jobs ask it for data through files, not ports.** A compute job with `sources.fetch_mode=client` writes a
-  request file to `queue/pending/`; the daemon claims it, fetches every (URL, byte range) into the cache and replies
-  with where each object landed. The client reads it from there. After `client_timeout_s` the client can fetch
-  directly (`client_fallback_direct`). Extra fillers (`slurm/fill.sbatch`) use this mode, so only the daemon talks to
-  the network.
+* **Other jobs reach it over an authenticated channel.** The daemon listens on its node's cluster address (the
+  address its hostname resolves to, not 0.0.0.0) and publishes host and port in `fetchd/endpoint.json`. At each start
+  it writes a new 256-bit secret to `fetchd/token` (mode 0600 in a 0700 directory, so only your account can read it).
+  The secret never crosses the network: every request carries a timestamp, a nonce and an HMAC-SHA256 of the method,
+  path, timestamp, nonce and body, and the daemon refuses a wrong MAC, a clock skew over 60 s or a reused nonce.
+  Every reply is signed over the request's nonce and the body, so a client detects tampering. The daemon fetches only
+  `https://` URLs (`sources.channel_allowed_prefixes`), so the secret cannot turn it into a proxy to internal
+  addresses. The data are public archive objects and travel unencrypted by default; set `sources.channel_tls_cert`
+  and `sources.channel_tls_key` for HTTPS, with clients pinned to that certificate.
+* **The file queue is the fallback.** When the channel cannot be reached (a firewall between partitions, a daemon
+  restarting on another node), a client writes a request file to `queue/pending/`; the daemon claims it, fetches every
+  (URL, byte range) into the cache and replies with where each object landed. The client retries the channel after a
+  minute, and after `client_timeout_s` it can fetch directly (`client_fallback_direct`). Extra fillers
+  (`slurm/fill.sbatch`) use client mode, so only the daemon talks to the network.
+* **Check it on ORCD before relying on it.** `slurm/channel_check.sbatch` runs `anyzoom channel-check` on a compute
+  partition and reports whether the daemon is reachable and authenticates from there. This has not been tested on
+  ORCD yet: whether `mit_data_transfer` nodes accept connections from compute nodes, and on which interface, is
+  unverified. If they do not, everything still works through the queue. An SSH tunnel from the
+  compute node to the transfer node (`ssh -N -L`) is another route, but it needs a key on the cluster and is not set
+  up by these scripts.
 * **Inodes.** Responses go into 512 MiB pack files with one index each, and blocks into 512 MiB tar shards, so 2 TB is
   under 10,000 files and the 1 M inode cap on scratch is not reached.
 * **Restarts.** The daemon requeues itself before the time limit; claimed requests of a dead daemon return to the
@@ -123,6 +146,7 @@ Pilot:
 scripts/orcd.sh mirror       # which pilot assets the ORCD mirror holds current copies of
 scripts/orcd.sh fetch        # transfer-node job: fetch cache + pool filler
 scripts/orcd.sh status       # budget, pool, jobs
+sbatch -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/channel_check.sbatch configs/pilot.yaml   # channel reachable from compute?
 # plan placement first: orcd_submit.py --plan --gpus 1 --gpu-type l40s --cpus 16 --mem 96G --time 6:00:00
 scripts/orcd.sh train configs/pilot1_vits_mae.yaml
 SBATCH_FLAGS="-p <owned partition> --gres=gpu:h100:1" scripts/orcd.sh train configs/pilot1_vits_mae.yaml model.conditioning=false
