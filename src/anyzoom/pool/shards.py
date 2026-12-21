@@ -2,7 +2,7 @@
 
 Layout under `<root>/pool/<worker>/`:
 
-    manifest.json              sealed shards, newest last
+    manifest.json              sealed shards, newest last, and per refresh id the next block index to draw
     shard-<refresh>-<seq>.tar  one sealed shard
     .open-<seq>.tar            the shard being written (never read by trainers)
     writer.lock
@@ -45,14 +45,44 @@ class ShardWriter:
         self._bytes = 0
         self._n = 0
         self._datasets: dict[str, int] = {}
+        # refresh id -> {next_index, failed}, as of the last sealed shard. Evicted shards leave the shard list, so the
+        # position in the block sequence is kept here and not derived from that list.
+        self.progress: dict[str, dict[str, int]] = {k: dict(v) for k, v in m.get("progress", {}).items()}
+        key = str(refresh_id)
+        if key not in self.progress:
+            self.progress[key] = {"next_index": self._next_index_from_shards(), "failed": 0}
+        self._known = dict(self.progress[key])  # includes outcomes since the last sealed shard
         self._write_manifest()
+
+    def _next_index_from_shards(self) -> int:
+        """For manifests written before the index was stored: one past the largest index still in the shards."""
+        best, blocks = -1, 0
+        for s in self.shards:
+            if s.get("refresh") == self.refresh_id:
+                blocks += s["blocks"]
+                best = max([best] + [m["key"][3] for m in read_shard_meta(self.root / s["name"]) if len(m.get("key", [])) == 4])
+        return max(best + 1, blocks)
+
+    @property
+    def next_index(self) -> int:
+        """One past the highest block index with a known outcome (written or failed)."""
+        return self._known["next_index"]
+
+    @property
+    def failed(self) -> int:
+        return self._known["failed"]
+
+    def outcome(self, index: int, failed: bool = False) -> None:
+        """Record that block `index` was read, before it is added, or that it failed. Saved when a shard is sealed."""
+        self._known["next_index"] = max(self._known["next_index"], index + 1)
+        self._known["failed"] += int(failed)
 
     @property
     def sealed_bytes(self) -> int:
         return sum(s["bytes"] for s in self.shards)
 
     def _write_manifest(self) -> None:
-        atomic_write_json(self.manifest_path, {"shards": self.shards, "bytes": self.sealed_bytes,
+        atomic_write_json(self.manifest_path, {"shards": self.shards, "bytes": self.sealed_bytes, "progress": self.progress,
                                                "max_bytes": self.max_bytes, "updated": time.time()})
         self.lock.heartbeat()
 
@@ -85,6 +115,9 @@ class ShardWriter:
 
     def seal(self) -> None:
         if self._tar is None:
+            if self._known != self.progress[str(self.refresh_id)]:  # only failures since the last shard
+                self.progress[str(self.refresh_id)] = dict(self._known)
+                self._write_manifest()
             return
         self._tar.close()
         with open(self._tmp, "rb+") as f:
@@ -95,6 +128,7 @@ class ShardWriter:
                             "datasets": self._datasets, "sealed": time.time(), "refresh": self.refresh_id})
         self.seq += 1
         self._tar, self._tmp, self._bytes, self._n, self._datasets = None, None, 0, 0, {}
+        self.progress[str(self.refresh_id)] = dict(self._known)
         self._write_manifest()
 
     def close(self) -> None:
@@ -128,14 +162,24 @@ def read_shard(path: str | os.PathLike) -> list[tuple[np.ndarray, dict]]:
     return [(b["x"], b["meta"]) for _, b in sorted(blocks.items()) if "x" in b and "meta" in b]
 
 
+def read_shard_meta(path: str | os.PathLike) -> list[dict]:
+    """The metadata of every block of a shard, without reading the blocks. [] if the shard is gone."""
+    try:
+        with tarfile.open(path, "r") as tar:
+            return [json.loads(tar.extractfile(m).read()) for m in tar if m.name.endswith(".json")]
+    except FileNotFoundError:
+        return []
+
+
 def pool_stats(pool_root: str | os.PathLike) -> dict:
-    total, n, blocks, per = 0, 0, 0, {}
+    total, n, blocks, failed, per = 0, 0, 0, 0, {}
     for m in Path(pool_root).glob("*/manifest.json"):
         d = read_json(m, {"shards": []}) or {"shards": []}
+        failed += sum(p.get("failed", 0) for p in d.get("progress", {}).values())
         for s in d["shards"]:
             total += s["bytes"]
             n += 1
             blocks += s["blocks"]
             for k, v in s.get("datasets", {}).items():
                 per[k] = per.get(k, 0) + v
-    return {"shards": n, "blocks": blocks, "bytes": total, "blocks_per_dataset": per}
+    return {"shards": n, "blocks": blocks, "bytes": total, "failed_reads": failed, "blocks_per_dataset": per}

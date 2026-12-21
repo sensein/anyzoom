@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         s = add(name, fn)
         s.add_argument("--worker", type=int, default=0)
         s.add_argument("--workers", type=int, default=1, help="number of fillers sharing the pool cap")
-        s.add_argument("--refresh", type=int, default=0, help="pool refresh id (recorded with checkpoints)")
+        s.add_argument("--refresh", type=int, default=0, help="pool refresh id: a new id draws a new sequence of blocks")
         s.add_argument("--max-blocks", type=int, default=0)
         if name == "fetchd":
             s.add_argument("--fill", action="store_true", help="also fill the pool")
