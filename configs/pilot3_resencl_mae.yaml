@@ -1,0 +1,13 @@
+# Pilot 3a: ResEnc-L U-Net, masked reconstruction with the mask, target, augmentation and samples of pilot 1.
+model:
+  name: resenc_l
+  mask_ratio: 0.75
+train:
+  samples: 30_000_000
+  global_batch: 256         # over all GPUs
+  max_batch_per_gpu: 32     # an estimate for 80 GB; `anyzoom bench model --size resenc_l` measures it
+  lr: 1.5e-4
+  warmup_samples: 500_000
+  ckpt_every_s: 600
+run:
+  name: pilot3-resencl-mae

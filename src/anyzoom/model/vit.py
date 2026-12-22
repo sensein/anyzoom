@@ -410,6 +410,11 @@ class ViTEncoder(nn.Module):
         out = self.forward_tokens([tokens], [pos], conds, rows)[0]
         return out[:, :n], grid
 
+    def features(self, g: dict) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """The tokens of a group as one feature map (b, dim, gz, gy, gx) with its voxel size in um (b, 3)."""
+        x, grid = self(g["image"], g["spacing_um"], g["level"], g["modality"], g["patch"], g.get("context"))
+        return [(x.transpose(1, 2).reshape(len(x), -1, *grid), g["spacing_um"] * g["spacing_um"].new_tensor(g["patch"]))]
+
 
 def build_encoder(model_cfg, patches: list) -> ViTEncoder:
     dim, depth, heads = SIZES[model_cfg.size]

@@ -220,6 +220,10 @@ class DataConfig:
 
 @dataclass
 class ModelConfig:
+    name: str = "vit"  # vit | resenc_l: residual encoder U-Net (model/build.py)
+    channels: list[int] = field(default_factory=list)  # resenc_l: per stage; empty for the published configuration
+    blocks: list[int] = field(default_factory=list)  # resenc_l: residual blocks per stage
+    # The rest of this section is for the vit, except modalities, modality_dropout, conditioning, mask_ratio and norm_pix_loss.
     size: str = "vit_s"  # vit_s | vit_b | vit_l
     dim: int = 0  # 0: from size
     depth: int = 0
@@ -246,6 +250,12 @@ class ModelConfig:
     decoder_depth: int = 4
     mask_ratio: float = 0.75
     norm_pix_loss: bool = True
+
+    def validate(self) -> None:
+        if self.name not in ("vit", "resenc_l"):
+            raise ValueError(f"model.name must be vit or resenc_l, not {self.name!r}")
+        if len(self.channels) != len(self.blocks):
+            raise ValueError("model.channels and model.blocks need one value per stage")
 
 
 @dataclass
@@ -394,7 +404,11 @@ def load_config(path: str | os.PathLike | list | None = None, overrides: list[st
     cfg = _build(Config, data, "")
     cfg.storage.validate()
     cfg.data.validate()
-    if cfg.data.batching == "packed" and cfg.model.patch_embed != "shared":
+    cfg.model.validate()
+    if cfg.model.name != "vit":
+        if cfg.data.context_prob:
+            raise ValueError(f"model.name={cfg.model.name} has no input for a context crop; set data.context_prob=0")
+    elif cfg.data.batching == "packed" and cfg.model.patch_embed != "shared":
         raise ValueError("data.batching=packed needs model.patch_embed=shared, because the patch shapes follow from the data")
     return cfg
 
