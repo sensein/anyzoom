@@ -174,6 +174,10 @@ the MRI and HiP-CT sets comes from one specimen, so their coarse levels are trai
 The same three breakdowns of the training loss are in `metrics.jsonl` (`loss_by_dataset`, `loss_by_level`, `loss_by_geometry`), each
 as the mean and the number of samples since the last line.
 
+`anyzoom report RUN_DIR --out docs/runs/NAME` (extra `figures`) copies the records of a run without paths, host names, and job ids,
+and draws two figures: the losses, and validation crops with the hidden patches as the newest checkpoint predicts them. It needs the
+shards of the list, but no GPU, and it can be used while the run goes on.
+
 ## Batches
 
 `data.batching` sets how crops are combined:

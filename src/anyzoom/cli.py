@@ -10,6 +10,7 @@
   pool           show pool contents
   pin            fix a set of pool shards for training runs that are to be compared (data.shard_list)
   train          pretrain (needs the `train` extra)
+  report         figures and a copy of a run's records without paths, for docs/runs (needs the `figures` extra)
   bench          measure the filler, the loader or the model: anyzoom bench fill|loader|model -c CONFIG
 """
 
@@ -278,6 +279,14 @@ def cmd_train(args) -> int:
     return train_main(args.config, args.overrides, print_run_dir=args.run_dir, print_config=args.print_config)
 
 
+def cmd_report(args) -> int:
+    from pathlib import Path
+
+    from .train.report import report
+    print(json.dumps(report(Path(args.run), Path(args.out), args.ratio, args.examples), indent=1))
+    return 0
+
+
 def cmd_bench_fill(args) -> int:
     from .bench import bench_fill
     bench_fill(_cfg(args), args.dataset, blocks=args.blocks, assets=args.assets)
@@ -418,6 +427,12 @@ def main(argv: list[str] | None = None) -> int:
     s = add("train", cmd_train)
     s.add_argument("--run-dir", action="store_true", help="print the run directory and exit")
     s.add_argument("--print-config", action="store_true")
+    s = sub.add_parser("report", help="a run's figures and records without paths, for docs/runs")
+    s.add_argument("run", help="run directory")
+    s.add_argument("--out", required=True, help="directory to write to, e.g. docs/runs/<run>")
+    s.add_argument("--ratio", type=float, default=0.75, help="mask ratio of the reconstructions")
+    s.add_argument("--examples", type=int, default=2, help="crops shown for each dataset and geometry")
+    s.set_defaults(fn=cmd_report)
     bench = sub.add_parser("bench").add_subparsers(dest="what", required=True)
     s = add("fill", cmd_bench_fill, bench, help="blocks/s and time per stage for each dataset")
     s.add_argument("--dataset", action="append", default=[], help="only this dataset; repeat for several")

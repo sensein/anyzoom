@@ -195,3 +195,39 @@ def test_every_kind_of_run_can_be_scored(tmp_path, over):
     x = inputs(g, "cpu")[0]["image"]
     assert 0 <= x.min() and x.max() <= 1 and x.std() > 0.05
     assert not FixedCrops(pool, crops, cfg.data, cfg.model.modalities, [], ["spdx:CC0-1.0"]).crops
+
+
+@pytest.mark.parametrize("over", [[], ["train.ckpt_format=sharded", "model.name=resenc_l", "model.channels=[8,16]",
+                                       "model.blocks=[1,1]"]])
+def test_a_report_holds_figures_and_no_paths(tmp_path, over, monkeypatch):
+    pytest.importorskip("torch")
+    pytest.importorskip("matplotlib")
+    from anyzoom.cli import main
+    from anyzoom.train import loop
+    monkeypatch.setenv("ANYZOOM_ROOT", str(tmp_path))
+    write_pin(_pool(tmp_path), "a", data=DataConfig(geometries=GEOMS), crops=12, **QUIET)
+    (tmp_path / "c.yaml").write_text(CONFIG.format(root=tmp_path))
+    assert loop.main(str(tmp_path / "c.yaml"), over) == 0
+    rd = loop.run_dir(load_config(str(tmp_path / "c.yaml"), over))
+    assert main(["report", str(rd), "--out", str(tmp_path / "docs")]) == 0
+    files = {p.name: p for p in (tmp_path / "docs").iterdir()}
+    assert files.keys() == {"config.yaml", "run.json", "metrics.jsonl", "validation.jsonl", "MODEL_CARD.md", "loss.png",
+                            "reconstruction.png"}
+    for name, p in files.items():
+        if not name.endswith(".png"):
+            assert str(tmp_path) not in p.read_text() and "/root" not in p.read_text(), name
+    kept = json.loads(files["run.json"].read_text())
+    assert "host" not in kept and "pool" not in kept and kept["config_hash"]
+    load_config(str(files["config.yaml"]))  # can be used again
+
+
+def test_filled_in_patches_are_put_back_in_place():
+    torch = pytest.importorskip("torch")
+    from anyzoom.model.masked import filled_in, targets, unpatchify
+    from anyzoom.model.vit import patchify
+    x = torch.rand(2, 1, 4, 16, 24)
+    raw, grid = patchify(x, [2, 8, 8])
+    assert torch.equal(unpatchify(raw, grid, [2, 8, 8]), x)
+    hidden = torch.rand(raw.shape[:2]) < 0.5
+    out = filled_in(targets(raw, True), raw, hidden, grid, [2, 8, 8], True)
+    assert torch.allclose(out["filled"], x, atol=1e-4) and out["visible"].isnan().float().mean() == hidden.float().mean()
