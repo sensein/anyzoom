@@ -76,8 +76,32 @@ are to be repeated after #9 and #8 merge (see "Still to do").
 
 GPU time used: about 0.3 GPU-hours (measured from `sacct` elapsed time; estimate was under 2).
 
+## Repeat on the final block format (main at `2242e86`, 2026-12-21)
+
+The pool from the first run was deleted. Directives 5 and 9 were repeated from an empty pool, with a short fill only
+(about 600 blocks), because a long fill waits for the benchmarks of #11 and for #14.
+
+- **Fill, 8 CPUs, `configs/pilot.yaml`, new pool and empty mask store.** Both jobs ran side by side on one node.
+
+  | `fetch_workers` | Blocks | Blocks/s | Pool bytes/s | CPU cores busy | Peak memory | Job |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 64 | 601 | 5.9 | about 24 MB/s | 4.5 of 8 | 7.7 GB | 33994657 |
+  | 128 | 601 | 5.8 | about 24 MB/s | 4.8 of 8 | 8.2 GB | 33994658 |
+
+  The rate grew from 4.1 blocks/s (first 100 blocks) to 5.9; the worker count made no difference. The rates are the
+  wall time of the whole job (106 s, including the start). `anyzoom pool`: 5 shards, 625 blocks, 2.56 GB, 0 failed reads,
+  555 / 25 / 45 blocks from DANDI:000108 / 000243 / 001278. `anyzoom storage`: 8.0 GB (cache 5.5 GB, pool 2.6 GB, masks
+  and logs 11 MB). These are short, start-up dominated figures; the steady rate comes from `anyzoom bench fill` (#11).
+- **Smoke training, `configs/smoke.yaml`, 200,000 samples, global batch 8, on the repeat pool.** Run stopped on one H100
+  and resumed on two, with a forced requeue on two:
+
+  | Step | Job | Result |
+  | --- | --- | --- |
+  | 1 H100, `scancel -s TERM` | 33994962 | checkpoint at step 1,883, exit 3, no requeue |
+  | 2 H100, same config | 33995056 | "resumed from step 1883", global batch 8 = 2 x 1 x 4 |
+  | forced requeue on 2 H100 (`scancel -b -s USR1`) | 33995056 | checkpoint at step 4,392, requeued, "resumed from step 4392" |
+  | finish | 33995056 | done at step 25,000 (200,000 samples), exit 0 |
+
 ## Still to do (blocks the closing of #10)
 
-- Repeat directive 5 (fill, from an empty pool) and 9 after #9 and #8 merge; the pool written at `8775f46` was deleted.
 - Channel check from the preemptable GPU partition, with a request served by the channel.
-- Report the fill rate at `fetch_workers` 64 and 128 on the new block format.
