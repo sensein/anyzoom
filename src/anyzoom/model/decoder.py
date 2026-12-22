@@ -66,7 +66,7 @@ class QueryDecoder(nn.Module):
                  rope_min_um: float = 16.0, rope_max_um: float = 410000.0, max_memory: int = 4096):
         super().__init__()
         self.max_memory = max_memory
-        self.query = nn.Parameter(torch.randn(classes, dim) * 0.02)
+        self.query = nn.Parameter(torch.randn(classes, dim))  # far apart, or the classes start equal and separate slowly
         self.scale = nn.Sequential(nn.Linear(4, dim), nn.SiLU(), nn.Linear(dim, dim))
         self.memory = nn.ModuleList([nn.Sequential(nn.GroupNorm(1, c), nn.Conv3d(c, dim, 1)) for c in channels])
         self.rope = PhysicalRoPE(64, rope_min_um, rope_max_um)

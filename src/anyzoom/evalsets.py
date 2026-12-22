@@ -13,7 +13,7 @@ labels may have different voxel sizes. A voxel of the view gets the label that c
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -25,7 +25,7 @@ import zarr
 from .cache.zarrstore import CachedHTTPStore
 from .convert import convert_asset, is_nifti
 from .heldout import HeldOut
-from .ontology import Ontology
+from .ontology import Class, Ontology
 from .sources.dandi import Asset, list_assets
 from .sources.ngff import Pyramid, read_pyramid
 
@@ -66,6 +66,7 @@ class EvalSet:
     provenance_note: str
     classes: dict  # label value, or "any" for instance numbers -> class name
     terms: dict[str, str]  # class name -> ontology identifier
+    sizes: dict[str, tuple[float, float | None]]  # class name -> smallest and largest extent in um, for classes of its own
     cases: tuple[Case, ...]
     background: tuple[int, ...] = ()  # label values besides 0 that count as background
     ignore: tuple[int, ...] = ()  # label values that are neither right nor wrong
@@ -79,6 +80,19 @@ class EvalSet:
     def report_as(self) -> str:
         """`accuracy` for labels made by people, `agreement` for all others."""
         return PROVENANCE[self.provenance]
+
+    @property
+    def ontology(self) -> Ontology:
+        """The classes of this set for a decoder and its loss, in the order of `names`, with parents that are in the set."""
+        whole = {c.name: c for c in Ontology.load().classes}
+        out = []
+        for n in self.names[1:]:
+            if n in whole:
+                c = whole[n]
+                out.append(replace(c, parent=c.parent if c.parent in self.names else ""))
+            else:
+                out.append(Class(n, self.terms[n], n, self.sizes.get(n, (1e-3, None)), f"configs/eval/{self.id}.yaml"))
+        return Ontology(out)
 
     def require(self, training: bool = False) -> None:
         """EvalSetError if the set may not be used: at all without a license, and to train weights unless the license is open
@@ -134,7 +148,6 @@ class Volume:
     image: tuple[zarr.Group, Pyramid]
     labels: tuple[zarr.Group, Pyramid]
     mask: tuple[zarr.Group, Pyramid] | None = None
-    _lookup: tuple = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         for other in (self.labels, self.mask):
@@ -148,6 +161,16 @@ class Volume:
                 u, v = (np.asarray(m)[:3, :3] / np.linalg.norm(np.asarray(m)[:3, :3], axis=0) for m in turned)
                 if np.abs(u - v).max() > 1e-3:
                     raise EvalSetError(f"{self.set.id}, {self.case.specimen}: the labels are rotated against the image")
+
+    def cached(self, levels: list[int]) -> Volume:
+        """The same volume with these levels of the image, and the labels, in memory."""
+        def load(what, keep):
+            group, pyr = what
+            return {pyr.levels[i].path: np.asarray(group[pyr.levels[i].path][...]) for i in keep}, pyr
+        out = replace(self, image=self.image, labels=self.labels, mask=self.mask)
+        out.image, out.labels = load(self.image, levels), load(self.labels, [0])
+        out.mask = load(self.mask, [0]) if self.mask else None
+        return out
 
     @property
     def pyramid(self) -> Pyramid:
@@ -239,7 +262,7 @@ def overlay(view: View, opacity: float = 0.55) -> np.ndarray:
     return np.concatenate([gray, gap, colored], 1).round().astype(np.uint8)[::-1 if ax else 1]  # superior is up
 
 
-def _read(group: zarr.Group, pyr: Pyramid, level: int, lo, hi) -> np.ndarray:
+def _read(group, pyr: Pyramid, level: int, lo, hi) -> np.ndarray:
     lv = pyr.levels[level]
     index: list = [0] * len(lv.shape)
     for ax, a, b in zip(pyr.spatial, lo, hi):
@@ -258,14 +281,16 @@ def load_set(path: Path, ontology: Ontology | None = None, heldout: HeldOut | No
     ontology, heldout = ontology or Ontology.load(), heldout or HeldOut.load()
     d = yaml.safe_load(Path(path).read_text())
     name = Path(path).stem
-    known, terms, classes = {c.name: c.term for c in ontology.classes}, {}, {}
+    known, terms, classes, sizes = {c.name: c.term for c in ontology.classes}, {}, {}, {}
     for value, c in d.pop("classes").items():
         c = {"name": c, "term": known.get(c)} if isinstance(c, str) else c
         if c["term"] is None or (c["name"] in known and c["term"] != known[c["name"]]):
             raise EvalSetError(f"{path}: class {c['name']!r} is not in configs/ontology.yaml with this term, and needs its own")
         classes[value], terms[c["name"]] = c["name"], c["term"]
+        if "size_um" in c:
+            sizes[c["name"]] = tuple(c["size_um"])
     cases = tuple(Case(**{k: tuple(v) if isinstance(v, list) else v for k, v in c.items()}) for c in d.pop("cases"))
-    s = EvalSet(id=name, classes=classes, terms=terms, cases=cases,
+    s = EvalSet(id=name, classes=classes, terms=terms, sizes=sizes, cases=cases,
                 **{k: tuple(v) if isinstance(v, list) else v for k, v in d.items()})
     if s.provenance not in PROVENANCE or not s.provenance_note:
         raise EvalSetError(f"{path}: provenance is one of {list(PROVENANCE)}, with a note on how the labels were made")

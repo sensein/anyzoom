@@ -141,6 +141,62 @@ def cmd_pool(args) -> int:
     return 0
 
 
+def cmd_finetune(args) -> int:
+    from pathlib import Path
+
+    import torch
+
+    from . import finetune as ft
+    from .evalsets import load_sets
+    from .fetchd import make_fetcher
+    from .storage import Layout
+    cfg, plan = _cfg(args), ft.plan_from(args.plan)
+    s = load_sets()[args.set]
+    s.require(training=True)
+    arms = {}
+    for item in args.encoder:
+        name, _, path = item.partition("=")
+        if not path or name.endswith("-scratch"):
+            raise SystemExit(f"--encoder {item}: give NAME=PATH")
+        arms[name] = ft.encoder_from(path, cfg)
+        arms[name + "-scratch"] = ft.scratch_of(path)
+    if not arms:
+        arms["scratch"] = ft.encoder_from(None, cfg)
+    grid = [(arm, mode, f, seed, split) for f in args.fractions for seed in args.seeds for mode in args.modes
+            for split in ft.donor_splits([c.specimen for c in s.cases]) for arm in arms]
+    mine = grid[args.task::args.of]
+    out = Path(args.out)
+    names = [f"{s.id}-{arm}-{mode}-{f:g}-s{seed}-test-{split[0]}" for arm, mode, f, seed, split in mine]
+    if args.list:
+        print("\n".join(names))
+        return 0
+    todo = [(n, g) for n, g in zip(names, mine) if not (out / f"{n}.json").exists()]
+    print(f"{len(todo)} of {len(mine)} cells to run ({len(grid)} in the grid)", flush=True)
+    if not todo:
+        return 0
+    fetcher = make_fetcher(cfg, mode="direct")
+    try:
+        root = Layout.from_config(cfg).converted
+        volumes = [s.open(c.specimen, fetcher, root, training=True).cached([plan.level]) for c in s.cases]
+    finally:
+        fetcher.close()
+    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    for name, (arm, mode, f, seed, split) in todo:
+        print(name, flush=True)
+        result, kept, model = ft.run_one(volumes, arm, arms[arm], split, f, seed, mode, plan, device)
+        ft.write_run(out, name, result, kept, model if args.keep_weights else None)
+        print(f"  test Dice {result['test']['mean_dice']:.3f} with {result['train_units']} units", flush=True)
+    return 0
+
+
+def cmd_finetune_report(args) -> int:
+    from pathlib import Path
+
+    from .finetune import report
+    print(report([json.loads(p.read_text()) for p in sorted(Path(args.dir).glob("*.json"))]))
+    return 0
+
+
 def cmd_evalset(args) -> int:
     from .evalsets import load_sets, overlay
     from .fetchd import make_fetcher
@@ -365,6 +421,23 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--precision", action="append", choices=["fp32", "fp16"], default=[])
     s.add_argument("--tokens", type=int, default=1024, help="tokens of the test case of a ViT")
     s.add_argument("--pool-crops", type=int, default=0, help="also check this many crops per geometry from the block pool")
+    s = add("finetune", cmd_finetune, help="label efficiency of encoders against the same architecture from random weights")
+    s.add_argument("--set", required=True, help="an evaluation set (anyzoom evalset)")
+    s.add_argument("--encoder", action="append", default=[], metavar="NAME=PATH",
+                   help="encoder.pt of a finished run; without any, only the architecture of the config from random weights")
+    s.add_argument("--out", required=True, help="directory for the results; finished cells are skipped")
+    s.add_argument("--fractions", type=float, nargs="+", default=[0.01, 0.05, 0.1, 0.25, 1.0])
+    s.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    s.add_argument("--modes", nargs="+", choices=["frozen", "full"], default=["frozen", "full"])
+    s.add_argument("--plan", nargs="+", default=[], metavar="KEY=VALUE", help="fields of finetune.Plan, e.g. steps=500")
+    s.add_argument("--task", type=int, default=0, help="run only the cells of this part of --of parts (a Slurm array)")
+    s.add_argument("--of", type=int, default=1)
+    s.add_argument("--list", action="store_true", help="print the cells of this part and stop")
+    s.add_argument("--keep-weights", action="store_true", help="about 0.4 GB per run for a ViT-B")
+    s.add_argument("--device", default="")
+    s = sub.add_parser("finetune-report", help="tables of all results in a directory of anyzoom finetune")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_finetune_report)
     s = add("evalset", cmd_evalset, help="list the labeled sets of configs/eval, or draw the labels of one over the image")
     s.add_argument("--name", help="the set; without it all sets are listed")
     s.add_argument("--specimen")

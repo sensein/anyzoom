@@ -13,7 +13,7 @@ unknown origin is reported as **agreement**, because the labels can be wrong in 
 | `uct_axons` | micro-CT, 0.36 um | axon segments | Hb1, one trim of 0.7 mm | CC-BY-4.0 | program (agreement) | 1,138 segments, 45 mm in total |
 | `hipct_fibers` | HiP-CT, 0.86 um | white-matter fibers | Hb1, internal capsule | CC-BY-4.0 | not stated (agreement) | not counted; 20 % of the voxels in one place |
 | `supersynth` | FLASH MRI, 0.12 mm; labels 1 mm | white matter, cortex, other tissue | Ha1, Hb1 | CC-BY-4.0 | SuperSynth network (agreement) | white matter 229 and 160 cm3, cortex 229 and 197 cm3 |
-| `cellseg3d_nuclei` | mesoSPIM light-sheet | nuclei | 1 mouse | CC-BY-4.0, to be confirmed on the live page | people (accuracy) | 2,632 nuclei; cannot be loaded yet |
+| `cellseg3d_nuclei` | mesoSPIM light-sheet | nuclei | 1 mouse | CC-BY-4.0 | people (accuracy) | 2,632 nuclei; cannot be loaded yet |
 | `selma3d_2024` | light-sheet | c-Fos cells, vessels, nuclei, plaques | not stated | CC-BY-NC-4.0 | people (accuracy) | cannot be loaded yet; external test only |
 
 Volumes of the subcortical nuclei in mm3:
