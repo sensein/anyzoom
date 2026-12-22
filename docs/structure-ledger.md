@@ -38,8 +38,8 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 31 | Segmento | layers with 2 human examples | human labels: inner 0.74 and 0.80, outer 0.57 and 0.74 | no |
 | 32 | Segmento | HiP-CT hemisphere to slab | agreement 0.74 and 0.77; loses white matter in the middle | no |
 | 33 | Segmento | MRI brain to HiP-CT | agreement 0.01 and 0.37: gray and white swapped | no |
-| 34 | VesSynth | HiP-CT midbrain and block, brainstem MRI | VESSYNTH_LEDGER | no: license |
+| 34 | VesSynth | HiP-CT midbrain and block, brainstem MRI | seen: follows dark vessels in all three; misses the bright vessels of the block. About 1 % of voxels labeled | kept apart, not for training: no license for the weights |
 | 35 | Blind reading | 16 brainstem views, 8 structures, twice | 12 found, 3 missed, 6 beyond the labels; 127 of 128 answers repeated | reported |
 
-**Resources.** GPU: GPUHOURS GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download. Disk: STORAGE.
-GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento)VESJOB.
+**Resources.** GPU: 0.37 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download. Disk: 30 GB, of which the labels take less than 10 MB.
+GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth).

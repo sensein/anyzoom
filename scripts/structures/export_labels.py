@@ -22,16 +22,16 @@ def put(name, lab, vox, org, names, **p):
     d, path = p["source_image"].split("/", 1) if p["source_image"].startswith("dandi:") else ("", "")
     if d:
         allowed(Asset(d[6:], path, "", "zarr", "", 0))
+    p.setdefault("job", "interactive session on a compute node")
+    p.setdefault("kind", "model visual reading, not ground truth")
     p = (
         dict(
-            kind="model visual reading, not ground truth",
             tool_version="anyzoom " + commit[:12],
             license="Apache-2.0 (code of this repository); the labels follow the image license",
-            job="interactive session on a compute node",
             **p,
         )
         if "tool_version" not in p
-        else dict(kind="model visual reading, not ground truth", job="interactive session on a compute node", **p)
+        else p
     )
     f = write_labels(O + name + ".ome.zarr", lab, vox, org, names, p, levels=3)
     rows.append(
@@ -263,3 +263,50 @@ if 1:
         training_use="no: the names are not certain",
     )
     json.dump(rows, open(O + "manifest.json", "w"), indent=1)
+H = hashlib.sha256(open(W + "tools/VesSynth/models/weights/HiPCT_model50_epoch_490", "rb").read()).hexdigest()
+T2 = hashlib.sha256(open(W + "tools/VesSynth/models/weights/T2star_model23_epoch465", "rb").read()).hexdigest()
+for n, f, vx, c, t0, src, h, lv in (
+    (
+        "001278-Hb2_zoom1_L3_vessels",
+        "zoom1_L3",
+        18.984,
+        (340, 300, 300),
+        9.492 - 1.187,
+        "dandi:001278/sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-zoom1_XPCT.ome.zarr",
+        H,
+        3,
+    ),
+    (
+        "001278-Hb2_STNblock_L2_vessels",
+        "stn_L2",
+        31.54,
+        (700, 500, 650),
+        11.8,
+        "dandi:001278/sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-overview_XPCT.ome.zarr",
+        H,
+        2,
+    ),
+    ("000243-S01_L1_vessels", "S01_L1", 100.0, (60, 80, 280), 25.0, "dandi:000243/sub-S01/anat/sub-S01_T2w.ome.zarr", T2, 1),
+):
+    m = (nib.load(W + f"tools/out/ves/ves_{f}_vessels_binary_th_0.3.nii.gz").get_fdata() > 0).astype(np.uint8)
+    put(
+        n,
+        m,
+        (vx,) * 3,
+        [a * vx + t0 for a in c],
+        {1: "vessel_segment"},
+        kind="tool output, checked by eye on one plane",
+        source_image=src,
+        method="VesSynth, " + ("T2star" if h == T2 else "HiPCT") + " model, threshold 0.3",
+        tool="VesSynth",
+        tool_version="1f02f40b6d25ec062d730812073152e5f23dfc8f",
+        weights_sha256=h,
+        license="code MIT; no license stated for the weights",
+        job="34022200",
+        settings=dict(crop_first_voxel=c, voxel_um=vx),
+        input_level=lv,
+        confidence=dict(vessel_segment=0.85 if f != "stn_L2" else 0.6),
+        unknown_note="Bright vessels are missed." if f == "stn_L2" else "Unlabeled is unknown.",
+        training_use="no: weights without a license",
+    )
+json.dump(rows, open(O + "manifest.json", "w"), indent=1)

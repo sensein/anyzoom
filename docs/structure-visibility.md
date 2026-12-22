@@ -21,6 +21,8 @@ between tools, or between a tool and my labels, is called agreement.
    expanded MBP slab the myelin stain is dark where it does not reach. An earlier rule ("white matter is dimmer") fails here.
 5. **Start label training with cortex and white matter from MRI and HiP-CT.** These reach human borders within one voxel in MRI.
    Cells, vessels and named layers in DANDI:000108 are not ready.
+6. **Vessel labels wait for one license.** VesSynth is the only tool here with good vessel labels, in HiP-CT and
+   in MRI. The question is already open as issue 8 of its repository.
 
 ## Review of the work this builds on
 
@@ -102,6 +104,7 @@ optimistic. They show that a class is separable once found, not that it was foun
 - **Window 6500 to 19000** for the midbrain and 7000 to 23000 for the medulla. Gamma 0.5 suits dark nuclei, and gamma 2 the
   bright central gray. With the full range, the separation of the red nucleus falls from 3.5 to 2.1.
 - Whole brain at 0.5 to 1 mm: cortex, white matter, striatum, pallidum, thalamus and ventricles.
+- Vessels are dark and visible from 50 to 200 um.
 - Layers: two groups at 120 um. I cannot see six.
 
 ![Whole ex vivo brain](figures/structures-mri-brain.jpg)
@@ -167,6 +170,7 @@ label images in the coordinates of their source. **0 means unknown, not backgrou
 | Brainstem: 17 labels of 9 structures | 200 um | (a) | with limits: one specimen; colliculus and lemniscus not usable |
 | HiP-CT midbrain: red nucleus, crus, mammillary body, oculomotor nerve | 76 um | (a) | with limits: cut by the field of view |
 | YO band and rim | 41 um | (a) | not usable until the layer is named |
+| Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | good by eye, **not for training**: weights without a license |
 | YO cells, LEC vessels, one site | 2.6 and 5 um | (a) | not usable |
 
 Leave a band of one voxel around every border unknown. That is the size of the error against human borders.
@@ -178,7 +182,7 @@ Leave a band of one voxel around every border unknown. That is the size of the e
 | SynthSeg robust | 2.0 in FreeSurfer 8.0.0-1 | Apache-2.0; trained on label maps, no images; terms of each label map not checked | ex vivo whole brain: deep nuclei and ventricles | thin gyral white matter and the cerebellar tree on the same brain; an isolated brainstem gives an empty result |
 | Segmento | v0.1, `d8d20a7` | Apache-2.0; part of the training data is non-commercial (allowed by decision on #56, recorded in the provenance) | from my left half to the right half of the brainstem: agreement 0.90 (red nucleus), 0.81 (olive), 0.77 (nigra) | layers (above); HiP-CT white matter 0.74 because it shrinks every volume to 128 voxels a side; MRI examples for a HiP-CT target swap gray and white |
 | `synth-det3d` | v2 | CC-BY-4.0; synthetic data | mouse nuclei (its own report) | YO, NN and LEC views of slab 127 |
-| VesSynth | `1f02f40` | code MIT, **no license for the weights** | VESSYNTH | labels are not for training until the license is stated |
+| VesSynth | `1f02f40` | code MIT, **no license for the weights** dark vessels in the HiP-CT midbrain (19 um) and block (32 um) and in the brainstem MRI (100 um): the lines follow the vessels I see | the bright vessels of the block, which it is not made for. Labels are not for training until a license is stated |
 
 Segmento scored 0.90 on the five hippocampus cases, but that dataset is in its training data, so the number says nothing here.
 
