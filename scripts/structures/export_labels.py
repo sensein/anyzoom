@@ -45,6 +45,8 @@ def put(name, lab, vox, org, names, **p):
         p["training_use"] = (
             "with limits: cortex and white matter by a program that was scored on two other brains, with a one-voxel band of unknown at borders. Other classes: no, not checked by a person"
         )
+    elif p.get("checked_by_a_person"):
+        pass
     elif not p["training_use"].startswith("no"):
         p["training_use"] = "no: not checked by a person, rests on the reading of a model"
     f = write_labels(O + name + ".ome.zarr", lab, vox, org, names, p, levels=3)
@@ -384,61 +386,86 @@ put(
 )
 # round 2 of slabs 24 and 127: border from the MRI, then from the slab itself, on the grid of level 4
 from scipy import ndimage as _nd
+import sys as _s
 
+_s.path[:0] = [W + "redo", W + "review", W + "contrast"]
+from final import margin
+
+CH = {
+    24: "random places: 4 right, 5 off by a little, 0 wrong of 9; doubtful: 3 off by a little of 3",
+    127: "random places: 4 right, 4 off by a little, 0 wrong, 1 undecided of 9; doubtful: 2 off by a little, 1 undecided of 3",
+}
 for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO"), (164, "NN", "NN")):
-    d = np.load(f"{W}redo/new_{n}.npz")
-    L = d["L"]
-    sp = d["sp"]
-    r = json.load(open(f"{W}slabs/out/sub-MITU01_{n}_{st}.json"))
-    f = json.load(open(f"{W}slabs/out/sub-MITU01_{n}_{st}_field.json"))
-    mid = (np.array(f["top_um"]) + np.array(f["bottom_um"])) / 2
-    s5 = np.array(f["spacing_um"])[1:]
-    yy, xx = np.meshgrid(
-        (np.arange(L.shape[0]) + 0.5) * sp[1] / s5[0] - 0.5, (np.arange(L.shape[1]) + 0.5) * sp[2] / s5[1] - 0.5, indexing="ij"
-    )
-    k = np.round(_nd.map_coordinates(mid, [yy, xx], order=1, mode="nearest") / sp[0] - 0.5).astype(int)
-    y, x = np.nonzero(L)
-    V = np.zeros((int(k[y, x].max()) + 3, *L.shape), np.uint8)
-    for o in (-1, 0, 1):
-        V[np.clip(k[y, x] + o, 0, len(V) - 1), y, x] = L[y, x]
-    src = (
-        f"dandi:000108/sub-MITU01/ses-{r['session']}/micr/sub-MITU01_ses-{r['session']}_sample-{n}_stain-{st}_run-1_SPIM.ome.zarr"
-    )
-    put(
-        f"000108-MITU01-{n}_L4_cortex_round2",
-        V,
-        sp,
-        d["origin"],
-        {1: "white_matter", 2: "cortex"},
-        source_image=src,
-        source_license="CC-BY-4.0",
-        source_strips=r["assets"],
-        method=f"border of gray and white matter in the MRI of the same brain, fitted to the slab within and through the plane (squared or signed local correlation), then moved to where {used} changes: "
-        + {
-            127: "graininess of YO",
-            24: "local brightness, by at most 0.9 mm",
-            164: "brightness and graininess, brightness alone for the last 0.35 mm",
-        }[n]
-        + "; a few places set by eye",
-        tool="scripts/structures/border_*.py",
-        derived_from=[
-            "dandi:000026 derivatives/EPIC/sub-KC001 flip-2 image (no labels), CC-BY-4.0",
-            "sensein/allineate#237 links of slab, photo and MRI",
-        ],
-        settings=dict(
-            correction=r["correction"],
-            warnings=r["warnings"],
-            positions=r["positions"],
-            label_sha256=hashlib.sha256(L.tobytes()).hexdigest(),
-        ),
-        input_level=4,
-        confidence=dict(cortex=0.8, white_matter=0.8),
-        known_faults="The thin dark band at the inner edge of cortex in YO is counted as cortex. A bright slit without layers near x 86, y 32 mm and x 51, y 45 mm in slab 127 is labeled as cortex and is probably not"
-        if n == 127
-        else "thin tips of white matter near x 67, y 10 mm and x 50, y 13 mm are uncertain"
-        if n == 24
-        else "the tip of the sulcus near x 27, y 21 mm is up to 0.5 mm too thick, because white matter is as bright as cortex there",
-        unknown_note="Labeled are three planes of level 4 around the surface halfway between the two faces of the slab. Everything above and below is unknown.",
-        training_use="with limits",
-    )
+    for ver in ("tested", "margin", "final") if n != 164 else ("tested",):
+        d = np.load(f"{W}redo/new_{n}.npz" if ver != "final" else f"{W}redo/final_{n}.npz")
+        L = d["L"]
+        sp = d["sp"]
+        L0 = L
+        L = L if ver == "tested" else margin(L, sp[1:] / 1000)
+        r = json.load(open(f"{W}slabs/out/sub-MITU01_{n}_{st}.json"))
+        f = json.load(open(f"{W}slabs/out/sub-MITU01_{n}_{st}_field.json"))
+        mid = (np.array(f["top_um"]) + np.array(f["bottom_um"])) / 2
+        s5 = np.array(f["spacing_um"])[1:]
+        yy, xx = np.meshgrid(
+            (np.arange(L.shape[0]) + 0.5) * sp[1] / s5[0] - 0.5,
+            (np.arange(L.shape[1]) + 0.5) * sp[2] / s5[1] - 0.5,
+            indexing="ij",
+        )
+        k = np.round(_nd.map_coordinates(mid, [yy, xx], order=1, mode="nearest") / sp[0] - 0.5).astype(int)
+        y, x = np.nonzero(L)
+        V = np.zeros((int(k[y, x].max()) + 3, *L.shape), np.uint8)
+        for o in (-1, 0, 1):
+            V[np.clip(k[y, x] + o, 0, len(V) - 1), y, x] = L[y, x]
+        src = f"dandi:000108/sub-MITU01/ses-{r['session']}/micr/sub-MITU01_ses-{r['session']}_sample-{n}_stain-{st}_run-1_SPIM.ome.zarr"
+        put(
+            f"000108-MITU01-{n}_L4_cortex_" + dict(tested="round2", margin="round2_margin", final="final")[ver],
+            V,
+            sp,
+            d["origin"],
+            {1: "white_matter", 2: "cortex"},
+            source_image=src,
+            source_license="CC-BY-4.0",
+            source_strips=r["assets"],
+            method=f"border of gray and white matter in the MRI of the same brain, fitted to the slab within and through the plane (squared or signed local correlation), then moved to where {used} changes: "
+            + {
+                127: "graininess of YO",
+                24: "local brightness, by at most 0.9 mm",
+                164: "brightness and graininess, brightness alone for the last 0.35 mm",
+            }[n]
+            + "; a few places set by eye",
+            tool="scripts/structures/border_*.py",
+            derived_from=[
+                "dandi:000026 derivatives/EPIC/sub-KC001 flip-2 image (no labels), CC-BY-4.0",
+                "sensein/allineate#237 links of slab, photo and MRI",
+            ],
+            settings=dict(
+                correction=r["correction"],
+                warnings=r["warnings"],
+                positions=r["positions"],
+                label_sha256=hashlib.sha256(L.tobytes()).hexdigest(),
+            ),
+            input_level=4,
+            confidence=dict(cortex=0.8, white_matter=0.8),
+            known_faults="The border runs through the thin dark band at the inner edge of cortex in YO. A bright slit without layers near x 51, y 45 mm is labeled as cortex, and a person could not decide on it"
+            if n == 127
+            else "thin tips of white matter near x 67, y 10 mm and x 50, y 13 mm are uncertain"
+            if n == 24
+            else "the tip of the sulcus near x 27, y 21 mm is up to 0.5 mm too thick, because white matter is as bright as cortex there",
+            unknown_note="Labeled are three planes of level 4 around the surface halfway between the two faces of the slab. Everything above and below is unknown.",
+            training_use="with limits"
+            if n == 164
+            else {
+                "tested": "with limits: checked by a person. For training use the version with a margin, _round2_margin",
+                "margin": "with limits: checked by a person; 0.3 mm on both sides of the border are unknown",
+                "final": "with limits: the checked label, corrected at the lines of the person, 0.3 mm on both sides of the border unknown. This version was not tested again",
+            }[ver],
+            checked_by_a_person=None if n == 164 else CH[n],
+            version_note=None
+            if n == 164
+            else {
+                "tested": "as the person saw it, unchanged",
+                "margin": "the tested label with a margin",
+                "final": "made from the tested label and the lines of rounds 1 and 2 (labels/reference)",
+            }[ver],
+        )
 json.dump(rows, open(O + "manifest.json", "w"), indent=1)

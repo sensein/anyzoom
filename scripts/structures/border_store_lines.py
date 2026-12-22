@@ -1,4 +1,4 @@
-"""The answers and lines of the person who judged round 1, in a plain format with where they came from."""
+"""The answers and lines of the person who judged rounds 1 and 2, in a plain format with where they came from."""
 
 import sys, json, csv
 from review_compare import *
@@ -65,3 +65,60 @@ json.dump(
 for k, v in stats.items():
     print(k, v)
 print(n, "lines")
+
+# round 2: the second labels of slabs 24 and 127
+from border_round2 import answers, signed as sg2
+
+A = answers("review2/answers2.txt")
+P2 = json.load(open("review2/places.json"))
+X2 = json.load(open("review2/doubts.json"))
+name = "000108-MITU01_cortex-border_round2"
+with open(O + name + "_answers.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["slab", "place", "x_mm", "y_mm", "chosen", "answer", "comment"])
+    for (s, i), a in A.items():
+        w.writerow([s, i, *(P2[s] + X2[s])[i - 1], "doubtful" if a["doubt"] else "random", a["answer"], a["comment"]])
+with open(O + name + "_lines.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["slab", "place", "line", "point", "x_mm", "y_mm"])
+    [
+        w.writerow([s, i, k + 1, j + 1, *map(float, p)])
+        for (s, i), a in A.items()
+        for k, l in enumerate(a["lines"])
+        for j, p in enumerate(l)
+    ]
+st = {}
+for s in ("24", "127"):
+    lab, sp = second(s)
+    for t, dt in (("random", False), ("doubtful", True)):
+        v = np.concatenate(
+            [sg2(lab, sp, resample(l)) for (q, i), a in A.items() if q == s and a["doubt"] == dt for l in a["lines"]]
+        )
+        v = v[abs(v) < 50]
+        c = {}
+        for (q, i), a in A.items():
+            if q == s and a["doubt"] == dt:
+                c[a["answer"]] = c.get(a["answer"], 0) + 1
+        st[f"slab {s}, {t} places"] = dict(
+            answers=c,
+            length_mm=round(len(v) * 0.1, 1),
+            median_mm=round(float(np.median(abs(v))), 2),
+            p90_mm=round(float(np.percentile(abs(v), 90)), 2),
+            signed_median_mm=round(float(np.median(v)), 2),
+        )
+b = json.load(open(O + "000108-MITU01_cortex-border_round1.json"))
+b.update(
+    what="Second labels of slabs 24 and 127, judged and corrected by a person on zoomed views",
+    how="as in round 1, with the second label visible and switchable",
+    sources={k: v for k, v in b["sources"].items() if k != "164"},
+    lines=sum(len(a["lines"]) for a in A.values()),
+    distance_to_labels=st,
+    labels_tested={
+        "24": "label_sha256 of 000108-MITU01-24_L4_cortex_round2",
+        "127": "label_sha256 of 000108-MITU01-127_L4_cortex_round2",
+    },
+    caveat="The random places were drawn after the labels were frozen, so the answers test the second labels. Lines were drawn mostly where the border was off, with the label in view, so their distance is not the error over the whole border. They were then used to make the final version, which is not tested again.",
+)
+json.dump(b, open(O + name + ".json", "w"), indent=1)
+for k, v in st.items():
+    print(k, v)
