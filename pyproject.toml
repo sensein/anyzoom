@@ -29,6 +29,9 @@ references = ["transformers>=4.45,<6", "safetensors>=0.4", "monai>=1.4", "einops
 # `anyzoom.structures`: views, contrast measurements and label images. Pillow (MIT-CMU) and SciPy (BSD-3-Clause).
 structures = ["pillow>=10", "scipy>=1.11"]
 
+# `anyzoom report`: matplotlib (PSF-based license).
+figures = ["matplotlib>=3.8"]
+
 [project.scripts]
 anyzoom = "anyzoom.cli:main"
 
@@ -47,6 +50,7 @@ packages = ["src/anyzoom"]
 "configs/ontology.yaml" = "anyzoom/ontology.yaml"
 "configs/weights.yaml" = "anyzoom/weights.yaml"
 "configs/faults.yaml" = "anyzoom/faults.yaml"
+"configs/validation.yaml" = "anyzoom/validation.yaml"
 "configs/eval" = "anyzoom/eval"
 
 [tool.ruff]

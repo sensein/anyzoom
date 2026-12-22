@@ -11,7 +11,28 @@ import numpy as np
 
 from ..config import GeometryConfig
 
+# axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
+ORIENTATIONS = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}
 SIDES = (1, 2, 4, 8)  # voxels of a patch along one axis
+
+
+def max_zoom(shape, crop) -> float:
+    """The largest common magnification at which a crop still fits a block (both thin axis first)."""
+    return min(n / c for n, c in zip(shape, crop) if c > 1)
+
+
+def draw_region(shape, crop, zoom, rng: np.random.Generator) -> tuple[list[int], list[int]]:
+    """Origin and size of the source region for one crop. Shapes are thin axis first; `zoom` is (low, high).
+
+    The region has at least as many voxels as the crop on every axis; a block too small for that is an error.
+    """
+    top = min(max_zoom(shape, crop), zoom[1])
+    if top < zoom[0] or any(n < c for n, c in zip(shape, crop)):
+        raise ValueError(f"block {tuple(shape)} is too small for crop {tuple(crop)} at magnification {zoom[0]}")
+    f = math.exp(rng.uniform(math.log(zoom[0]), math.log(top)))
+    region = [1 if c == 1 else min(max(round(c * f), c), n) for c, n in zip(crop, shape)]
+    origin = [int(rng.integers(0, n - r + 1)) for n, r in zip(shape, region)]
+    return origin, region
 
 
 def patch_for(voxel_um, depth: int) -> list[int]:

@@ -31,6 +31,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.distributed as dist
 from torch.utils.data import DataLoader
@@ -45,8 +46,10 @@ from ..model.vit import check_rope, compile_blocks, patchify, recompute_blocks
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
+from ..validation import sha256 as validation_sha256
 from . import checkpoint
 from .card import model_card
+from .validate import FixedCrops
 
 EXIT_REQUEUE = 3
 EXIT_NO_POOL = 4  # the pool stayed below data.min_pool_shards for data.pool_wait_s; no requeue, the GPU would only idle
@@ -112,6 +115,35 @@ def micro_batches(loader: DataLoader):
         if len(parts) == n:
             yield PinnedBatches.join(parts)
             parts = []
+
+
+class LossBy:
+    """Mean training loss for each dataset, level and geometry, from the losses of single samples of this process."""
+
+    KEYS = ("dataset", "level", "geometry")
+
+    def __init__(self):
+        self.names, self.losses, self.counted = [], [], []
+
+    def add(self, batch: dict, each: list) -> None:
+        for g, (loss, ok) in zip(batch.get("groups", [batch]), each):
+            if "of" in g:
+                self.names += g["of"]
+                self.losses.append(loss)
+                self.counted.append(ok)
+
+    def summary(self) -> dict:
+        """key -> name -> [mean loss, number of samples] since the last call."""
+        if not self.names:
+            return {}
+        loss, ok = torch.cat(self.losses).float().cpu().numpy(), torch.cat(self.counted).cpu().numpy()
+        out = {}
+        for key, names in zip(self.KEYS, zip(*self.names)):
+            names = np.array([str(n) for n in names])
+            out[f"loss_by_{key}"] = {str(n): [round(float(loss[at].mean()), 5), int(at.sum())]
+                                     for n in np.unique(names) for at in [(names == n) & ok] if at.any()}
+        self.__init__()
+        return out
 
 
 def inputs(batch: dict, device) -> list[dict]:
@@ -238,7 +270,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                   "restart": os.environ.get("SLURM_RESTART_COUNT", "0"), "resumed_step": step,
                   "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
                   "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
-                  "heldout_sha256": heldout.sha256, "init": started_from}
+                  "heldout_sha256": heldout.sha256, "validation_sha256": validation_sha256(), "init": started_from}
         (rd / "run.json").write_text(json.dumps(record, indent=1))
         with open(rd / "starts.jsonl", "a") as f:
             f.write(json.dumps({**record, "time": time.time()}) + "\n")
@@ -247,6 +279,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     common = {"seed": cfg.train.seed, "rank": rank, "world": world, "start_step": step, "accumulate": accumulate,
               "allowed_licenses": cfg.sources.allowed_licenses, "heldout": heldout}
+    fixed = None
     if pinned:
         if ddp and not is_main:
             dist.barrier()  # rank 0 scans the shards, the others read its index
@@ -254,6 +287,13 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if ddp and is_main:
             dist.barrier()
         log(f"pinned shard list {pinned.name}: blocks {ds.blocks()}")
+        chosen = json.loads(pinned.read_text()).get("validation", [])
+        if cfg.train.val_every and chosen:
+            fixed = FixedCrops(lay.pool, chosen, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses,
+                               heldout, rank, world)
+            log(f"validation: {len(fixed.crops)} of the {len(chosen)} crops in the list, every {cfg.train.val_every} samples")
+        elif cfg.train.val_every:
+            log("WARNING: the shard list names no validation crops, so none are scored; write a new one with `anyzoom pin`")
     else:
         if not pool_ready(lay.pool, cfg.data.min_pool_shards, cfg.data.pool_wait_s, ddp, is_main, log=log):
             log(f"exiting {EXIT_NO_POOL} so the GPU is released (start the fetch daemon, then resubmit)")
@@ -296,8 +336,21 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             for old in checkpoint.checkpoints(rd)[:-1]:
                 checkpoint.remove(old)
 
+    def validate() -> None:
+        if not fixed or not fixed.crops:
+            return
+        rec = {"step": step, "samples": step * global_batch, **fixed.score(
+            model, lambda b: inputs(b, device), lambda: torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp))}
+        if is_main:
+            with open(rd / "validation.jsonl", "a") as f:
+                f.write(json.dumps(rec) + "\n")
+            log(f"validation at step {step}: loss {rec['loss']} in {rec['seconds']} s")
+
+    every = cfg.train.val_every
+    if step == 0:
+        validate()
     last_ckpt = time.monotonic()
-    t_log, n_log, wait_log = time.monotonic(), 0, 0.0
+    t_log, n_log, wait_log, by = time.monotonic(), 0, 0.0, LossBy()
     metrics = open(rd / "metrics.jsonl", "a") if is_main else None
     model.train()
     it = micro_batches(loader)
@@ -324,6 +377,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                     loss, info = net(groups)
                 (loss / accumulate).backward()
             total += loss.detach() / accumulate
+            by.add(batch, info["each"])
             n_log += len(batch["block"])
         gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
@@ -335,8 +389,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             rec = {"step": step, "samples": step * global_batch, "loss": float(total), "lr": opt.param_groups[0]["lr"],
                    "grad_norm": gnorm.item(), "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
                    "geometry": batch["geometry"], "tokens": info["tokens"],
-                   **{k: float(v) for k, v in info.items() if k not in ("tokens", "visible")}, **reuse.summary(),
-                   "time": time.time()}
+                   **{k: float(v) for k, v in info.items() if k not in ("tokens", "visible", "each")}, **reuse.summary(),
+                   **by.summary(), "time": time.time()}
             if device.type == "cuda":
                 rec["max_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
             if metrics:
@@ -345,8 +399,11 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 if not pinned:
                     record_usage(lay.pool, rd.name, step * global_batch)
             log(" ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in rec.items()
-                         if k != "time"))
+                         if k != "time" and not isinstance(v, dict)))
             t_log, n_log, wait_log = time.monotonic(), 0, 0.0
+        if every and (step == n_steps or step * global_batch // every > (step - 1) * global_batch // every):
+            validate()
+            t_log, n_log, wait_log = time.monotonic(), 0, 0.0  # the rate is that of training
         # the stop / checkpoint decision is made on rank 0 and shared, so every rank takes the same step
         if is_main:
             want_stop = (rd / "STOP").exists()
