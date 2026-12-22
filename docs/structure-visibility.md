@@ -12,7 +12,8 @@ between tools, or between a tool and my labels, is called agreement.
 1. **Use voxel sizes of the tissue, not of the microscope, for donor mEhm (`sub-mEhm`, `sub-U01hm15x`), with a value per
    acquisition.** The slabs were cut at 1 mm and measure 2.0 to 3.2 mm in the images, and nuclei are larger on all three axes.
    The [table below](#expansion-of-donor-mehm) gives the values. This affects the pretraining pool, not only labels. Since #72 a
-   data source can state this as `tissue_scale`; no config sets it yet.
+   data source can state this as `tissue_scale`; no config sets it for this dandiset yet. #79 corrects faults in the metadata of
+   this dandiset, not the expansion.
 2. **Loosen the visibility rule, and let it depend on contrast.** The rule of #21 says "none" for tissue, white matter and
    cortex at 1 mm, where all three are plainly visible. It says "outline" for six cortical layers at 120 um in MRI and HiP-CT,
    where I see two groups in MRI and almost nothing in HiP-CT. Numbers are [below](#the-rule-of-issue-21).
@@ -174,7 +175,7 @@ measure 0.7 to 1.15 mm, so the uncertainty of each value is about 25 %.
 - Nuclei grow on all three axes (medians for ADO6R8: 34, 43 and 43 um), so this is not an error of the z spacing alone. The nuclei
   were measured by the reviewer of #74, with equivalent sphere diameters, 11 to 2,120 nuclei per sample.
 - **`sub-U01hm15x` is expanded too.** Its nuclei measure about 25 um (29 and 11 nuclei). The thickness cannot be measured, because
-  the 0.69 mm deep scan cuts the tissue in most places.
+  each scan is 0.69 mm deep and cuts the tissue in most places.
 - An earlier version of this page gave one factor of 3.3 to 3.4 for the donor. That came from four slabs with a cruder method.
 
 ## The rule of issue 21
