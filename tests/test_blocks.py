@@ -64,7 +64,7 @@ def test_ramp_gradient_per_micrometre(name, crop, template):
     for thin in ("z", "y", "x") if name != "cube" else (None,):
         shape = orient_shape(template, "zyx".index(thin or "z"))
         axes = [np.arange(n) * v * g for n, v, g in zip(shape, voxel, grad)]
-        block = axes[0][:, None, None] + axes[1][None, :, None] + axes[2][None, None, :]
+        block = 1 + axes[0][:, None, None] + axes[1][None, :, None] + axes[2][None, None, :]
         order = ORIENTATIONS[thin or "z"]
         for _ in range(20):
             t, vox = crop_block(block, voxel, crop, thin, [1.0, 2.0], rng)
@@ -130,7 +130,7 @@ def _add(w, value, geometry, thin, shape):
 
 
 def test_loader_serves_each_geometry_from_its_own_blocks(tmp_path, monkeypatch):
-    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, modality, cfg, rng: t)
+    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, *_: t)
     w = ShardWriter(tmp_path / "pool" / "w00", max_bytes=10**9, shard_bytes=10**9)
     _add(w, 1, "plane", "y", (64, 16, 64))
     _add(w, 2, "slab", "x", (32, 32, 32))

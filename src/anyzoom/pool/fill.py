@@ -292,6 +292,10 @@ class Sampler:
                 "read_id": "-".join(str(k) for k in key), "tissue_draw": want_tissue,
                 "tissue_fraction": None if fraction is None else round(fraction, 4)}
                 for part, (origin, size, fraction) in enumerate(blocks)]
+            mask = self.masks.get(asset.url, *self.pyramid(asset), s.modality)
+            if mask is not None and mask.stats:
+                for m in plan[2]:
+                    m["log_stats"] = [round(x, 4) for x in mask.stats]
             fraction = blocks[0][2]
             if want_tissue or fraction is None or fraction < 0.5:
                 return plan

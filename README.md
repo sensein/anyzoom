@@ -148,6 +148,15 @@ It applies to every config and cannot be switched off. The filler removes matchi
 trainer skips any pool block that matches, and `run.json` records the file's SHA-256. At present it holds out donor
 SChmi53, slab 156 of MITU01 and the two slabs that touch it (DANDI:000108), and specimens Hb1 and Ha1 (DANDI:001278).
 
+## Intensity augmentation
+
+`src/anyzoom/data/augment.py` changes each crop as an instrument and a viewer would: noise that depends on the voxel size,
+a bias field, strip seams for light-sheet, a display window with gamma, and, for X-ray, CT and MRI, inversion and monotone
+maps. Voxels without data stay 0 and take no part in the window. Noise and bias are limited by the contrast of the crop,
+so that a scan with little contrast stays readable ([examples](docs/figures/augmentation.jpg)). With
+`data.normalization: acquisition` the random window is replaced by the log intensity relative to the tissue of the slab
+or scan, whose median and scale the filler stores with every block.
+
 ## Model
 
 A plain 3-D ViT (Primus-style) with per-axis patch sizes (1x8x8 planes, 4x8x8 slabs, 8x8x8 cubes), rotary position
