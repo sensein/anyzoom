@@ -11,30 +11,8 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from .masked import error, make_mask, mean_loss, targets
 from .vit import Block, PhysicalRoPE, ViTEncoder, patch_layer, patchify, run_blocks, token_centres_um, token_rows
-
-
-def make_mask(batch: int, grid, ratio: float, device, has_data: torch.Tensor | None = None) -> torch.Tensor:
-    """Indices of visible tokens, (B, n_keep), sorted. The same count for every sample.
-
-    Tokens (or tubes) without data are chosen last: they show nothing, and `MAE` leaves them out of the loss.
-    """
-    gz, gy, gx = grid
-    n = gz * gy * gx
-    if 1 < gz < min(gy, gx):  # tubes
-        cols = gy * gx
-        noise = torch.rand(batch, cols, device=device)
-        if has_data is not None:
-            noise = noise + ~has_data.reshape(batch, gz, cols).any(1)
-        c = noise.argsort(1)[:, :max(1, int(round(cols * (1 - ratio))))]
-        z = torch.arange(gz, device=device)[None, :, None] * cols
-        idx = (z + c[:, None, :]).reshape(batch, -1)
-    else:
-        noise = torch.rand(batch, n, device=device)
-        if has_data is not None:
-            noise = noise + ~has_data
-        idx = noise.argsort(1)[:, :max(1, int(round(n * (1 - ratio))))]
-    return idx.sort(1).values
 
 
 class MAE(nn.Module):
@@ -113,22 +91,16 @@ class MAE(nn.Module):
         for x, crops in zip(full, parts):
             errors, hiddens = [], []
             for p, t in zip(crops, self.dec_norm(x).split([p.n for p in crops], 1)):
-                target = p.raw
-                if self.norm_pix_loss:
-                    mean = target.mean(-1, keepdim=True)
-                    var = target.var(-1, keepdim=True, unbiased=False)
-                    target = (target - mean) / (var + 1e-6).sqrt()
-                hidden = torch.ones(p.b, p.n, device=target.device, dtype=torch.bool).scatter_(1, p.keep, False)
+                hidden = torch.ones(p.b, p.n, device=p.raw.device, dtype=torch.bool).scatter_(1, p.keep, False)
                 hiddens.append(hidden if p.has_data is None else hidden & p.has_data)
-                errors.append(((self.pred(t, p.patch).float() - target.float()) ** 2).mean(-1))
+                errors.append(error(self.pred(t, p.patch), targets(p.raw, self.norm_pix_loss)))
                 n_tokens += p.b * p.n
                 n_visible += p.keep.numel()
-            error, hidden = torch.cat(errors, 1), torch.cat(hiddens, 1)
-            losses.append((error * hidden).sum(1) / hidden.sum(1).clamp_min(1))
+            errors, hidden = torch.cat(errors, 1), torch.cat(hiddens, 1)
+            losses.append((errors * hidden).sum(1) / hidden.sum(1).clamp_min(1))
             counted.append(hidden.any(1))
-        losses, counted = torch.cat(losses), torch.cat(counted)
-        b = losses.shape[0]
-        return losses.sum() / counted.sum().clamp_min(1), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1)}
+        b = sum(len(x) for x in losses)
+        return mean_loss(losses, counted), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1)}
 
 
 class _Part:

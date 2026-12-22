@@ -202,8 +202,14 @@ of visible tokens is fixed, and its split between the two crops is drawn from a 
 with the same weights. Only blocks with a stored context have one (`pool.context_share`, half of the reads), so
 `data.context_prob=1` gives a context to about half of the samples.
 
-Not yet implemented from the plan: cross-level iBOT for the scale-up, the ResEnc-L and hier1-style baselines, OpenMind
-initialisation, NIfTI sources (DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
+`model.name: resenc_l` selects the convolutional control, a residual encoder U-Net in nnU-Net's ResEnc-L configuration
+(102 M parameters, `src/anyzoom/model/resenc.py`, written from the published description). It pools an axis only while its
+voxels are not much larger than those of the finest axis, takes voxel size, level and instrument by FiLM, and is
+pretrained with the mask, target and loss of the ViT. Hidden voxels have no influence on its encoder.
+`configs/pilot3_resencl_mae.yaml` trains it. It takes no context crop.
+
+Not yet implemented from the plan: cross-level iBOT for the scale-up, the hier1-style baseline, OpenMind initialisation,
+NIfTI sources (DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
 
 ## Running on ORCD
 

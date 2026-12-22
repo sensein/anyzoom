@@ -222,8 +222,7 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
     """
     import torch
 
-    from .model.mae import MAE
-    from .model.vit import build_encoder
+    from .model.build import build_model
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     where = {"device": torch.cuda.get_device_name() if device.type == "cuda" else "cpu", "torch": torch.__version__, **machine()}
     if device.type == "cuda":
@@ -234,19 +233,22 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
     out = []
     for size, comp in itertools.product(sizes, compiled if compiled is not None else [False, True]):
         best: dict[str, dict] = {}
+        model_cfg = copy.deepcopy(cfg.model)
+        if size.startswith("vit_"):
+            model_cfg.name, model_cfg.size, model_cfg.dim, model_cfg.depth, model_cfg.heads = "vit", size, 0, 0, 0
+        elif size != "config":
+            model_cfg.name, model_cfg.channels, model_cfg.blocks = size, [], []
+        vit = model_cfg.name == "vit"
+        ways = ("groups", "mask") if vit else ("groups",)
         for kind in ("per_shape", "shared") if packed else ("per_shape",):
-            model_cfg = copy.deepcopy(cfg.model)
             model_cfg.patch_embed = kind
-            if size != "config":
-                model_cfg.size, model_cfg.dim, model_cfg.depth, model_cfg.heads = size, 0, 0, 0
             torch.manual_seed(0)
-            model = MAE(build_encoder(model_cfg, patches), patches, model_cfg.decoder_dim, model_cfg.decoder_depth,
-                        model_cfg.mask_ratio, model_cfg.norm_pix_loss, model_cfg.context_concentration).to(device)
+            model = build_model(model_cfg, patches).to(device)
             net = torch.compile(model, dynamic=True) if comp else model
             opt = torch.optim.AdamW(model.parameters(), lr=1e-4, fused=device.type == "cuda")
-            for case in cfg.data.geometries if kind == "per_shape" else ("groups", "mask"):
-                name = f"packed, {case}" if isinstance(case, str) else case.name
-                if isinstance(case, str):
+            for case in cfg.data.geometries if kind == "per_shape" else ways:
+                name = case.name if not isinstance(case, str) else f"packed, {case}" if vit else "packed"
+                if isinstance(case, str) and vit:
                     model.encoder.attention = case
                 tried = []
                 batch = start_batch

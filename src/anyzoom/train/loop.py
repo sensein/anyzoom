@@ -39,8 +39,8 @@ from ..config import Config, load_config, resolve_path
 from ..data.augment import render
 from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
-from ..model.mae import MAE
-from ..model.vit import build_encoder, check_rope, patchify
+from ..model.build import build_model
+from ..model.vit import check_rope, patchify
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
@@ -202,11 +202,11 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     torch.manual_seed(cfg.train.seed)
     patches = [g.patch for g in cfg.data.geometries]
-    encoder = build_encoder(cfg.model, patches)
-    for problem in check_rope(encoder.rope, cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um):
-        log(f"WARNING: rotary position range: {problem}")
-    model = MAE(encoder, patches, cfg.model.decoder_dim, cfg.model.decoder_depth, cfg.model.mask_ratio,
-                cfg.model.norm_pix_loss, cfg.model.context_concentration).to(device)
+    model = build_model(cfg.model, patches).to(device)
+    encoder = model.encoder
+    if cfg.model.name == "vit":
+        for problem in check_rope(encoder.rope, cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um):
+            log(f"WARNING: rotary position range: {problem}")
     n_params = sum(p.numel() for p in encoder.parameters())
     base_lr = cfg.train.lr * global_batch / 256
     decay = [p for n, p in model.named_parameters() if p.ndim >= 2 and not n.startswith("encoder.cond.modality")]
@@ -224,7 +224,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if "reuse" in state:
             reuse.load_state_dict(state["reuse"])
         log(f"resumed from step {step}")
-    # each step uses one patch shape, so the other shapes' embedding and prediction layers get no gradient
+    # a step does not use every parameter, for example the embedding and prediction layers of other patch shapes
     net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
                                                     find_unused_parameters=True) if ddp else model
     if cfg.train.compile:
