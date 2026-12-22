@@ -423,6 +423,7 @@ Benchmarks print one JSON object per case, with host, job id, CPU count and comm
 ```bash
 "$PY" -m anyzoom.cli bench fill -c configs/pilot.yaml                 # per dataset: cost per asset, blocks/s, time per stage
 "$PY" -m anyzoom.cli bench loader -c configs/pilot.yaml               # crops/s for 1 to 32 workers; needs a filled pool
+"$PY" -m anyzoom.cli bench loader -c configs/pilot.yaml --pinned --seconds 60 data.shard_list=<list>   # with reads from storage
 "$PY" -m anyzoom.cli bench model -c configs/pilot.yaml                # samples/s and memory for vit_s, vit_b, vit_l
 ```
 

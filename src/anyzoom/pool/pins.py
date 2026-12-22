@@ -202,5 +202,10 @@ def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usab
 
 
 def read_at(path: str, offset: int, size: int) -> bytes:
+    """Part of a file. The system is told not to keep it in memory: a block is not read again for a whole pass over the list,
+    and these copies fill the memory of a job up to its limit."""
     with open(path, "rb") as f:
-        return os.pread(f.fileno(), size, offset)
+        data = os.pread(f.fileno(), size, offset)
+        if hasattr(os, "posix_fadvise"):  # not on macOS
+            os.posix_fadvise(f.fileno(), offset, size, os.POSIX_FADV_DONTNEED)
+        return data

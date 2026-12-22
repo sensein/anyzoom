@@ -468,8 +468,16 @@ def _build(cls, data: dict[str, Any], where: str):
             kwargs[key] = [_build(DatasetConfig, v, f"{where}{key}[{i}].") for i, v in enumerate(value or [])]
         elif key == "geometries":
             kwargs[key] = [_build(GeometryConfig, v, f"{where}{key}[{i}].") for i, v in enumerate(value or [])]
+        elif isinstance(value, str) and ftype in ("float", "int"):
+            try:  # YAML reads 3e-4 as text, because it wants a point in the number
+                number = float(value)
+                kwargs[key] = number if ftype == "float" else int(number)
+                if kwargs[key] != number:
+                    raise ValueError
+            except (ValueError, OverflowError):
+                raise ValueError(f"{where}{key} has to be {'a number' if ftype == 'float' else 'a whole number'}, "
+                                 f"not {value!r}") from None
         else:
-            del ftype
             kwargs[key] = value
     return cls(**kwargs)
 
