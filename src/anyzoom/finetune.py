@@ -40,6 +40,7 @@ from .model.decoder import LinearProbe, QueryDecoder, label_loss, log_probabilit
 from .model.reference import describe
 from .ontology import BACKGROUND, UNKNOWN, Ontology, density
 from .pool.fill import orient_shape
+from .pool.pins import file_sha256
 
 FRACTIONS = (0.01, 0.05, 0.1, 0.25, 1.0)
 LEARNING_RATES = (1e-3, 3e-4, 1e-4)
@@ -465,6 +466,7 @@ def run_one(volumes: list[Volume], arm: str, encoder: Callable[[int], tuple[nn.M
     shown = dict(zip(views.ontology.names, views.ontology.shown(voxel, plan.crop)))
     return {"set": s.id, "arm": arm, "mode": mode, "fraction": fraction, "true_fraction": true, "seed": seed,
             "reference": describe(cfg.model.name), "init": getattr(first, "started_from", None),
+            "encoder_sha256": getattr(first, "file_sha256", ""),
             "test_donor": split[0], "train_donors": split[1],
             "validation": split[2] or f"{len(held)} of {len(held) + round(len(train) / true)} units of {split[1][0]}",
             "unit": plan.unit, "train_units": len(train), "provenance": s.provenance, "report_as": s.report_as,
@@ -487,7 +489,13 @@ def encoder_from(path: str | None, cfg: Config) -> Callable[[int], tuple[nn.Modu
     """The encoder of a finished run (`encoder.pt`); with no path, the encoder of `cfg` as `fresh` makes it."""
     if path is None:
         return lambda seed: (fresh(cfg, seed), cfg)
-    return lambda seed: load_encoder(path, trainable=True)
+    sha = file_sha256(path)
+
+    def load(seed: int) -> tuple[nn.Module, Config]:
+        encoder, trained = load_encoder(path, trainable=True)
+        encoder.file_sha256 = sha
+        return encoder, trained
+    return load
 
 
 def random_weights(cfg: Config) -> Callable[[int], tuple[nn.Module, Config]]:

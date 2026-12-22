@@ -311,6 +311,28 @@ def cmd_train(args) -> int:
     return train_main(args.config, args.overrides, print_run_dir=args.run_dir, print_config=args.print_config)
 
 
+def cmd_licenses(args) -> int:
+    from pathlib import Path
+
+    from .release import check
+    result = check([Path(p) for p in args.dirs])
+    text = json.dumps(result, indent=1) + "\n"
+    if args.out:
+        Path(args.out).write_text(text)
+    print(text, end="")
+    return 1 if result["problems"] else 0
+
+
+def cmd_card(args) -> int:
+    from pathlib import Path
+
+    from .release import card
+    results = [json.loads(p.read_text()) for d in args.results for p in sorted(Path(d).glob("*.json"))]
+    Path(args.out).write_text(card(Path(args.run), results))
+    print(f"wrote {args.out}")
+    return 0
+
+
 def cmd_report(args) -> int:
     from pathlib import Path
 
@@ -465,6 +487,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--ratio", type=float, default=0.75, help="mask ratio of the reconstructions")
     s.add_argument("--examples", type=int, default=2, help="crops shown for each dataset and geometry")
     s.set_defaults(fn=cmd_report)
+    s = sub.add_parser("licenses", help="the licenses of all data, labels and weights that went into runs; exit code 1 if one is "
+                       "not free of non-commercial, no-derivatives and share-alike terms, or not stated")
+    s.add_argument("dirs", nargs="+", help="run directories, or directories of anyzoom finetune")
+    s.add_argument("--out", help="JSON file to write, to be committed with a release")
+    s.set_defaults(fn=cmd_licenses)
+    s = sub.add_parser("card", help="the model card of a finished run, from its records")
+    s.add_argument("run", help="directory of the run")
+    s.add_argument("--results", nargs="*", default=[], help="directories of anyzoom finetune with its encoder")
+    s.add_argument("--out", required=True, help="Markdown file to write")
+    s.set_defaults(fn=cmd_card)
     bench = sub.add_parser("bench").add_subparsers(dest="what", required=True)
     s = add("fill", cmd_bench_fill, bench, help="blocks/s and time per stage for each dataset")
     s.add_argument("--dataset", action="append", default=[], help="only this dataset; repeat for several")
