@@ -146,6 +146,13 @@ class LossBy:
         return out
 
 
+def teacher_record(file: Path) -> dict:
+    """What a run keeps of its teacher: its file and what that was made of, because the student inherits it."""
+    known = json.loads((file.parent / "run.json").read_text()) if (file.parent / "run.json").is_file() else {}
+    return {"run": file.parent.name, "file": file.name, "sha256": file_sha256(file),
+            **{k: known[k] for k in ("commit", "config_hash", "data", "init", "teacher") if k in known}}
+
+
 def inputs(batch: dict, device) -> list[dict]:
     """The model's input for a batch: its groups of equal shape on `device`, rendered (data/augment.py)."""
     def one(g: dict) -> dict:
@@ -221,7 +228,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     torch.manual_seed(cfg.train.seed)
     patches = [g.patch for g in cfg.data.geometries]
-    model = build_model(cfg.model, patches, cfg.distill).to(device)
+    model = build_model(cfg.model, patches, cfg.distill, cfg.student).to(device)
     encoder = model.encoder
     if cfg.model.name == "vit":
         for problem in check_rope(encoder.rope, cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um):
@@ -254,7 +261,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     if cfg.train.recompute:
         recompute_blocks(model)
     if cfg.train.compile:
-        if cfg.model.name in ("vit", "primus_m") and (
+        if cfg.student.teacher:
+            compile_blocks(model)
+            compile_blocks(model.teacher)
+        elif cfg.model.name in ("vit", "primus_m") and (
                 cfg.data.batching == "packed" or cfg.data.context_prob or cfg.distill.on):
             compile_blocks(model)  # several token counts per batch
         else:
@@ -271,6 +281,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                   "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
                   "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
                   "heldout_sha256": heldout.sha256, "validation_sha256": validation_sha256(), "init": started_from}
+        if cfg.student.teacher:
+            record["teacher"] = teacher_record(Path(expand_env(cfg.student.teacher)))
         (rd / "run.json").write_text(json.dumps(record, indent=1))
         with open(rd / "starts.jsonl", "a") as f:
             f.write(json.dumps({**record, "time": time.time()}) + "\n")

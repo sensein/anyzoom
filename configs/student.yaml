@@ -1,0 +1,13 @@
+# A small encoder that learns the features of a finished large one (src/anyzoom/model/student.py), for the browser (issue 32). Goes
+# after the configs of the data, for example configs/pilot.yaml configs/student.yaml student.teacher=<run>/encoder.pt.
+# The operations of a ViT are those that `anyzoom export` supports (docs/webgpu-timing.md).
+model:
+  size: vit_s
+student:
+  depths: 4
+train:
+  samples: 200_000_000      # plan, issue 32
+  global_batch: 1024
+  max_batch_per_gpu: 512
+run:
+  name: student_vits

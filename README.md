@@ -249,6 +249,11 @@ are matched by position in micrometers, with a tolerance of two coarse voxels. T
 `prototype_use` and `feature_rank` to detect collapse. With both weights at zero the model is the MAE. The teacher is saved as
 `teacher.pt`.
 
+`configs/student.yaml` trains a small encoder to have the features of a finished large one (`src/anyzoom/model/student.py`), for
+use in a browser: `student.teacher=<run>/encoder.pt`. Both see the same whole crops, and the loss is 1 minus the cosine of their
+features at four depths. The student has to have the modalities and markers of the teacher, and may be a ViT, the hierarchical
+encoder, or a CNN. The run records what the teacher was trained on, because the license check and the model card need it.
+
 `model.name: primus_m` selects a transformer with the block structure of Primus-M (`src/anyzoom/model/primus.py`, 157 M
 parameters with conditioning). It can start from the OpenMind weights, which were trained on head and neck MRI:
 
