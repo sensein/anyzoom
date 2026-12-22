@@ -7,7 +7,7 @@ yet; the tables follow here.
 ```bash
 anyzoom incontext -c configs/pilot.yaml --set subcortical_nuclei --encoder mae=<run>/encoder.pt --example-level -1 0 1 \
     --plan level=1 --out <dir>
-anyzoom incontext --out <dir> --report > report.md
+anyzoom incontext-report <dir> > report.md
 ```
 
 ## Protocol

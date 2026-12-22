@@ -11,6 +11,7 @@ torch = pytest.importorskip("torch")
 
 from anyzoom import finetune as ft
 from anyzoom import incontext as ic
+from anyzoom.cli import main
 from anyzoom.config import load_config
 from anyzoom.convert import write_ome_zarr
 from anyzoom.evalsets import Case, Volume, load_sets
@@ -92,7 +93,7 @@ def test_scores_as_the_output_of_a_decoder():
     assert torch.allclose(got, torch.tensor([[1.0, -1.0, -1.0]]), atol=1e-4)
 
 
-def test_two_textures_are_found_from_hand_made_features(volumes):
+def test_two_textures_are_found_from_hand_made_features(volumes, tmp_path, capsys):
     units, _ = ft.units_of(volumes, PLAN)
     scope, parts = ic.splits(volumes, units)
     assert scope == "across-donors" and len(parts) == 3
@@ -108,6 +109,10 @@ def test_two_textures_are_found_from_hand_made_features(volumes):
     text = ic.report(rows)
     for words in ("different donors", "| a | +0.000 (+0.000 to +0.000) |", "| a | +1 |", "do not enter gate A", "| cortex |"):
         assert words in text, words
+    for i, r in enumerate(rows):
+        (tmp_path / f"{i}.json").write_text(json.dumps(r))
+    (tmp_path / "settings.json").write_text("{}")
+    assert main(["incontext-report", str(tmp_path)]) == 0 and "## Mean Dice" in capsys.readouterr().out
 
 
 def test_one_donor_is_split_by_acquisition(volumes):
