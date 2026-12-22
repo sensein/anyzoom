@@ -85,7 +85,7 @@ def _encode(enc, groups):
         raw, grid = patchify(g["image"], g["patch"])
         tokens.append(enc.embed(raw, g["patch"]))
         pos.append(token_centres_um(grid, g["patch"], g["spacing_um"]))
-        mods.append(enc.condition(g["spacing_um"], g["level"], g["modality"]))
+        mods += enc.conditions([g])
     return enc.forward_tokens(tokens, pos, mods)
 
 
@@ -261,3 +261,27 @@ def test_run_blocks_of_one_group_needs_no_packing():
     x, pos, mod = torch.randn(2, 5, 48), torch.rand(2, 5, 3), torch.randn(2, 6 * 48)
     a = run_blocks(enc.blocks, enc.rope, [x], [pos], [mod], "mask")[0]
     assert torch.equal(a, run_blocks(enc.blocks, enc.rope, [x], [pos], [mod], "groups")[0])
+
+
+def test_more_shapes_add_few_operations():
+    """A GPU starts every operation on its own, so a pass per token count would cost more time to start than to compute."""
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    class Count(TorchDispatchMode):
+        n = 0
+
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            self.n += not func.is_view
+            return func(*args, **(kwargs or {}))
+
+    enc = _encoder("groups")
+    rng = torch.Generator().manual_seed(0)
+
+    def operations(counts):
+        x, pos, mods = ([torch.rand(2, *s, generator=rng) for s in shapes] for shapes in (
+            [(n, 48) for n in counts], [(n, 3) for n in counts], [(6 * 48,)] * len(counts)))
+        with Count() as c:
+            run_blocks(enc.blocks, enc.rope, x, pos, mods)
+        return c.n
+
+    assert operations(range(4, 14)) < 3 * operations([4, 5])

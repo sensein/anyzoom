@@ -68,6 +68,10 @@ class Params:
     def __call__(self, name: str, i: int = 0) -> torch.Tensor:
         return self.p[:, _AT[name] + i].reshape([-1, *self.ones])
 
+    def all(self, name: str) -> torch.Tensor:
+        """Every value of a parameter, (B, number)."""
+        return self.p[:, _AT[name]: _AT[name] + _LAYOUT[name]]
+
     def any(self, name: str) -> bool:
         return bool((self.host[:, _AT[name]: _AT[name] + _LAYOUT[name]] != 0).any())
 
@@ -77,7 +81,11 @@ def _instrument(x: torch.Tensor, valid: torch.Tensor, g: Params, eps: torch.Tens
     # up to four times stronger in voxels darker than the tissue median, and at most `most` log units
     shot = torch.exp(-0.5 * (torch.log1p(x) - g("median"))).clamp(0.5, 4.0)
     gain = torch.minimum(g("sigma") * shot, g("most")) * eps
-    if g.any("wave_a"):
+    if g.any("wave_a") and x.ndim == 4:  # cos(a + b + c) is the real part of a product of one factor per axis
+        z, y, x_ = (torch.exp(1j * g.all(f"wave_{ax}")[..., None] * p.reshape(1, 1, -1)) for ax, p in zip("zyx", u))
+        first = g.all("wave_a") * torch.exp(1j * g.all("wave_phase"))
+        gain = gain + torch.einsum("bwz,bwy,bwx->bzyx", first[..., None] * z, y, x_).real
+    elif g.any("wave_a"):
         for i in range(WAVES):
             phase = g("wave_z", i) * u[0] + g("wave_y", i) * u[1] + g("wave_x", i) * u[2] + g("wave_phase", i)
             gain = gain + g("wave_a", i) * torch.cos(phase)
