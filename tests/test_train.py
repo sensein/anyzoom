@@ -86,8 +86,7 @@ def test_acquisition_normalization_trains(tmp_path):
     assert (b / "encoder.pt").exists()
 
 
-def test_blocks_outside_the_license_rule_are_skipped(tmp_path, monkeypatch):
-    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, *_: t)
+def test_blocks_outside_the_license_rule_are_skipped(tmp_path):
     from anyzoom.config import DataConfig, GeometryConfig
     from anyzoom.data.dataset import PoolBatches
 

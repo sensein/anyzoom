@@ -13,6 +13,7 @@ torch = pytest.importorskip("torch")
 from torch.utils.data import DataLoader
 
 from anyzoom.config import DataConfig, GeometryConfig, load_config
+from anyzoom.data.augment import render
 from anyzoom.data.dataset import PinnedBatches, step_geometries
 from anyzoom.pool.pins import write_pin
 from anyzoom.pool.shards import PoolPinnedError, ShardWriter, block_codec, list_shards
@@ -50,6 +51,11 @@ def pool(tmp_path):
     return tmp_path
 
 
+def _seen(batch):
+    """What the model gets from a batch."""
+    return render(batch["image"][:, 0], batch["augment"])
+
+
 def _batches(root, world=1, accumulate=1, workers=0, start=0, steps=12):
     data = DataConfig(geometries=GEOMS, crops_per_block=3, shard_list=str(root / "pool" / "pins" / "a.json"))
     out = {}
@@ -60,7 +66,7 @@ def _batches(root, world=1, accumulate=1, workers=0, start=0, steps=12):
         for i, b in enumerate(loop.micro_batches(loader)):
             step, a = start + i // accumulate, i % accumulate
             out[(step, rank * accumulate + a)] = b
-    return {s: (out[(s, 0)]["geometry"], torch.cat([out[(s, j)]["image"] for j in range(world * accumulate)]),
+    return {s: (out[(s, 0)]["geometry"], torch.cat([_seen(out[(s, j)]) for j in range(world * accumulate)]),
                 torch.cat([out[(s, j)]["block"] for j in range(world * accumulate)])) for s in range(start, steps)}
 
 

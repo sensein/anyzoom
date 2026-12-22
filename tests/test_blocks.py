@@ -129,8 +129,7 @@ def _add(w, value, geometry, thin, shape):
     w.add(np.full(shape, value, np.uint16), meta)
 
 
-def test_loader_serves_each_geometry_from_its_own_blocks(tmp_path, monkeypatch):
-    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, *_: t)
+def test_loader_serves_each_geometry_from_its_own_blocks(tmp_path):
     w = ShardWriter(tmp_path / "pool" / "w00", max_bytes=10**9, shard_bytes=10**9)
     _add(w, 1, "plane", "y", (64, 16, 64))
     _add(w, 2, "slab", "x", (32, 32, 32))
