@@ -11,7 +11,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from .vit import Block, PhysicalRoPE, ViTEncoder, patch_layer, patchify, run_blocks, token_centres_um
+from .vit import Block, PhysicalRoPE, ViTEncoder, patch_layer, patchify, run_blocks, token_centres_um, token_rows
 
 
 def make_mask(batch: int, grid, ratio: float, device, has_data: torch.Tensor | None = None) -> torch.Tensor:
@@ -39,11 +39,13 @@ def make_mask(batch: int, grid, ratio: float, device, has_data: torch.Tensor | N
 
 class MAE(nn.Module):
     def __init__(self, encoder: ViTEncoder, patches: list, decoder_dim: int = 384, decoder_depth: int = 4,
-                 mask_ratio: float = 0.75, norm_pix_loss: bool = True):
+                 mask_ratio: float = 0.75, norm_pix_loss: bool = True, context_concentration: float = 1.0):
         super().__init__()
         self.encoder = encoder
         self.mask_ratio = mask_ratio
         self.norm_pix_loss = norm_pix_loss
+        self.context_concentration = context_concentration
+        self.context_mark = nn.Parameter(torch.zeros(decoder_dim))  # added to the tokens of a context crop
         dheads = max(1, decoder_dim // 64)
         self.enc_to_dec = nn.Linear(encoder.dim, decoder_dim)
         self.mask_token = nn.Parameter(torch.zeros(decoder_dim))
@@ -54,52 +56,90 @@ class MAE(nn.Module):
         self.dec_norm = nn.LayerNorm(decoder_dim, eps=1e-6)
         self.pred = patch_layer(encoder.patch_embed, decoder_dim, patches, reverse=True)
 
+    def shares(self, n: int, n_context: int, ratio: float) -> tuple[float, float]:
+        """Mask ratios of a crop and its context: together they show the usual number of tokens, split by a Dirichlet draw.
+
+        The mean split is in proportion to the crops. One draw serves a group, because all its samples must show equally
+        many tokens.
+        """
+        a = 2 * self.context_concentration * n / (n + n_context)
+        b = 2 * self.context_concentration - a
+        share = float(torch.distributions.Beta(torch.tensor(a), torch.tensor(b)).sample())
+        shown = (1 - ratio) * (n + n_context)
+        # at least one token in 20 stays hidden, and what does not fit in one crop is shown in the other
+        first = min(max(share * shown, shown - 0.95 * n_context), 0.95 * n)
+        return 1 - first / n, 1 - (shown - first) / n_context
+
     def forward(self, groups: list[dict], mask_ratio: float | None = None) -> tuple[torch.Tensor, dict]:
         """Each group holds samples of one crop and patch shape: `image` (b, 1, D, H, W) in [0, 1], `spacing_um` (b, 3),
-        `level`, `modality`, `patch`, and optionally `has_data` (b, n), which tokens hold any data.
+        `level`, `modality`, `patch`, and optionally `has_data` (b, n), which tokens hold any data, and `context`, a coarser
+        crop with the same centre (see `ViTEncoder.forward`).
 
-        The loss is the mean over a sample's hidden tokens with data, then over the samples, so that a large crop counts
-        as much as a small one.
+        The loss is the mean over a sample's hidden tokens with data, those of its context included, then over the samples,
+        so that a large crop counts as much as a small one.
         """
         ratio = self.mask_ratio if mask_ratio is None else mask_ratio
         enc = self.encoder
-        raws, poss, keeps, vis, vis_pos, conds = [], [], [], [], [], []
+        parts, vis, vis_pos, conds, rows = [], [], [], [], []
         for g in groups:
-            raw, grid = patchify(g["image"], g["patch"])
-            pos = token_centres_um(grid, g["patch"], g["spacing_um"])
-            keep = make_mask(raw.shape[0], grid, ratio, raw.device, g.get("has_data"))
-            shown = torch.gather(raw, 1, keep[..., None].expand(-1, -1, raw.shape[-1]))
-            vis.append(enc.embed(shown, g["patch"]))
-            vis_pos.append(torch.gather(pos, 1, keep[..., None].expand(-1, -1, 3)))
-            raws.append(raw)
-            poss.append(pos)
-            keeps.append(keep)
-            conds.append(enc.condition(g["spacing_um"], g["level"], g["modality"]))
-        latent = enc.forward_tokens(vis, vis_pos, conds if enc.conditioning else None)
+            c = g.get("context")
+            crops = [_Part(g)] + ([_Part(c, c["offset_um"])] if c else [])
+            ratios = self.shares(crops[0].n, crops[1].n, ratio) if c else (ratio,)
+            shown, places = [], []
+            for p, r in zip(crops, ratios):
+                p.keep = make_mask(p.b, p.grid, r, p.raw.device, p.has_data)
+                t = enc.embed(torch.gather(p.raw, 1, p.keep[..., None].expand(-1, -1, p.raw.shape[-1])), p.patch)
+                shown.append(t if p is crops[0] else t + enc.context_mark)
+                places.append(torch.gather(p.pos, 1, p.keep[..., None].expand(-1, -1, 3)))
+            parts.append(crops)
+            vis.append(torch.cat(shown, 1))
+            vis_pos.append(torch.cat(places, 1))
+            conds.append(enc.condition(g["spacing_um"], g["level"], g["modality"], c))
+            rows.append(token_rows(crops[0].b, *(p.keep.shape[1] for p in crops), crops[0].raw.device) if c else None)
+        latent = enc.forward_tokens(vis, vis_pos, conds if enc.conditioning else None, rows)
 
         full = []
-        for lat, keep, raw in zip(latent, keeps, raws):
+        for lat, crops in zip(latent, parts):
             dec = self.enc_to_dec(lat)
-            f = self.mask_token.to(dec.dtype).expand(*raw.shape[:2], -1).clone()
-            full.append(f.scatter_(1, keep[..., None].expand(-1, -1, f.shape[-1]), dec))
+            seq = []
+            for p, d in zip(crops, dec.split([p.keep.shape[1] for p in crops], 1)):
+                f = self.mask_token.to(dec.dtype).expand(p.b, p.n, -1).clone()
+                f = f.scatter_(1, p.keep[..., None].expand(-1, -1, f.shape[-1]), d)
+                seq.append(f if p is crops[0] else f + self.context_mark)
+            full.append(torch.cat(seq, 1))
+        poss = [torch.cat([p.pos for p in crops], 1) for crops in parts]
         full = run_blocks(self.dec_blocks, self.dec_rope, full, poss, None, enc.attention, enc.pack_tokens)
 
         losses, counted, n_tokens, n_visible = [], [], 0, 0
-        for g, x, keep, raw in zip(groups, full, keeps, raws):
-            pred = self.pred(self.dec_norm(x), g["patch"])
-            target = raw
-            if self.norm_pix_loss:
-                mean = target.mean(-1, keepdim=True)
-                var = target.var(-1, keepdim=True, unbiased=False)
-                target = (target - mean) / (var + 1e-6).sqrt()
-            hidden = torch.ones(raw.shape[:2], device=raw.device, dtype=torch.bool).scatter_(1, keep, False)
-            if g.get("has_data") is not None:
-                hidden = hidden & g["has_data"]
-            per_token = ((pred.float() - target.float()) ** 2).mean(-1)
-            losses.append((per_token * hidden).sum(1) / hidden.sum(1).clamp_min(1))
+        for x, crops in zip(full, parts):
+            errors, hiddens = [], []
+            for p, t in zip(crops, self.dec_norm(x).split([p.n for p in crops], 1)):
+                target = p.raw
+                if self.norm_pix_loss:
+                    mean = target.mean(-1, keepdim=True)
+                    var = target.var(-1, keepdim=True, unbiased=False)
+                    target = (target - mean) / (var + 1e-6).sqrt()
+                hidden = torch.ones(p.b, p.n, device=target.device, dtype=torch.bool).scatter_(1, p.keep, False)
+                hiddens.append(hidden if p.has_data is None else hidden & p.has_data)
+                errors.append(((self.pred(t, p.patch).float() - target.float()) ** 2).mean(-1))
+                n_tokens += p.b * p.n
+                n_visible += p.keep.numel()
+            error, hidden = torch.cat(errors, 1), torch.cat(hiddens, 1)
+            losses.append((error * hidden).sum(1) / hidden.sum(1).clamp_min(1))
             counted.append(hidden.any(1))
-            n_tokens += raw.shape[0] * raw.shape[1]
-            n_visible += keep.numel()
         losses, counted = torch.cat(losses), torch.cat(counted)
         b = losses.shape[0]
         return losses.sum() / counted.sum().clamp_min(1), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1)}
+
+
+class _Part:
+    """The crops of a group, or their contexts, as patches with positions."""
+
+    def __init__(self, g: dict, offset_um: torch.Tensor | None = None):
+        self.patch, self.has_data = g["patch"], g.get("has_data")
+        self.raw, self.grid = patchify(g["image"], self.patch)
+        self.b, self.n = self.raw.shape[:2]
+        self.pos = token_centres_um(self.grid, self.patch, g["spacing_um"])
+        if offset_um is not None:
+            self.pos = self.pos + offset_um[:, None]
+        self.keep: torch.Tensor

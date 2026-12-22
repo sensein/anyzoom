@@ -135,13 +135,17 @@ def micro_batches(loader: DataLoader):
 
 def inputs(batch: dict, device) -> list[dict]:
     """The model's input for a batch: its groups of equal shape on `device`, rendered (data/augment.py)."""
-    out = []
-    for g in batch.get("groups", [batch]):
+    def one(g: dict) -> dict:
         raw = g["image"][:, 0].to(device, non_blocking=True)
         patch = g["patch"].tolist()
-        out.append({"image": render(raw, g["augment"])[:, None], "has_data": patchify((raw > 0)[:, None], patch)[0].any(-1),
-                    "patch": patch, **{k: g[k].to(device, non_blocking=True) for k in ("spacing_um", "level", "modality")}})
-    return out
+        out = {"image": render(raw, g["augment"])[:, None], "has_data": patchify((raw > 0)[:, None], patch)[0].any(-1),
+               "patch": patch}
+        for k in ("spacing_um", "level", "modality", "offset_um"):
+            if k in g:
+                out[k] = g[k].to(device, non_blocking=True)
+        return {**out, "context": one(g["context"])} if "context" in g else out
+
+    return [one(g) for g in batch.get("groups", [batch])]
 
 
 def main(config: str | list, overrides: list[str], print_run_dir: bool = False, print_config: bool = False) -> int:
@@ -202,7 +206,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     for problem in check_rope(encoder.rope, cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um):
         log(f"WARNING: rotary position range: {problem}")
     model = MAE(encoder, patches, cfg.model.decoder_dim, cfg.model.decoder_depth, cfg.model.mask_ratio,
-                cfg.model.norm_pix_loss).to(device)
+                cfg.model.norm_pix_loss, cfg.model.context_concentration).to(device)
     n_params = sum(p.numel() for p in encoder.parameters())
     base_lr = cfg.train.lr * global_batch / 256
     decay = [p for n, p in model.named_parameters() if p.ndim >= 2 and not n.startswith("encoder.cond.modality")]

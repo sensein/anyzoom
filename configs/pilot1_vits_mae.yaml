@@ -1,6 +1,7 @@
 # Pilot 1: ViT-S, MAE, 30 M samples (plan: GPU-hours by stage). Ablations as overrides:
 #   model.conditioning=false            conditioning off
 #   'data.geometries=[{name: slab, weight: 1, crop: [16,128,128], patch: [4,8,8]}]'   3-D only
+#   data.context_prob=1                  a coarser crop with the same centre, for every sample whose block has one
 model:
   size: vit_s
   mask_ratio: 0.75

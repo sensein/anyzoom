@@ -146,7 +146,7 @@ def bench_loader(cfg: Config, workers: list[int], seconds: float = 10.0, batch_s
     held: dict[str, list] = {g.name: [] for g in cases}
     t, n_read = time.perf_counter(), 0
     for path in shards:
-        for x, meta in read_shard(path):
+        for x, meta in read_shard(path, context=cfg.data.context_prob > 0):
             n_read += 1
             mine = held.get(meta.get("geometry"))
             if mine is not None and len(mine) < blocks and crops.usable(x.shape, meta):
@@ -241,7 +241,7 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
                 model_cfg.size, model_cfg.dim, model_cfg.depth, model_cfg.heads = size, 0, 0, 0
             torch.manual_seed(0)
             model = MAE(build_encoder(model_cfg, patches), patches, model_cfg.decoder_dim, model_cfg.decoder_depth,
-                        model_cfg.mask_ratio, model_cfg.norm_pix_loss).to(device)
+                        model_cfg.mask_ratio, model_cfg.norm_pix_loss, model_cfg.context_concentration).to(device)
             net = torch.compile(model, dynamic=True) if comp else model
             opt = torch.optim.AdamW(model.parameters(), lr=1e-4, fused=device.type == "cuda")
             for case in cfg.data.geometries if kind == "per_shape" else ("groups", "mask"):
@@ -285,6 +285,7 @@ def _synthetic(cfg: Config, g, batch: int, device) -> dict:
     from .data.shapes import draw_shape, spread
     data = copy.deepcopy(cfg.data)
     data.batching = "fixed" if g else "packed"
+    data.context_prob = 0.0
     crops = _Crops(data, cfg.model.modalities, 0, None, None)
     rng = np.random.default_rng(0)
     samples = []
@@ -294,7 +295,7 @@ def _synthetic(cfg: Config, g, batch: int, device) -> dict:
         crop, patch = (h.crop, h.patch) if g else draw_shape(h, data.template(h), voxel, data.max_tokens, rng)
         x = 100 + 1000 * torch.rand(*crop)
         samples.append((x, draw(x, "lightsheet", data.augment, rng), np.array(voxel), i % 4, i % len(crops.modalities),
-                        i, patch))
+                        i, patch, None))
     b = crops.collate(samples, g)
 
     def move(d: dict) -> dict:  # the augmentation parameters stay on the CPU, as in training

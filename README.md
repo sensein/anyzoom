@@ -194,9 +194,16 @@ tube masking for slabs and per-patch normalised targets. `model.conditioning=fal
 asks for. Encoder sizes with conditioning: `vit_s` 23 M, `vit_b` 90 M, `vit_l` 312 M parameters; one modulation layer
 is shared by all blocks (adaLN-single), so conditioning adds 3 to 6 %.
 
-Not yet implemented from the plan: the L+2 context crop,
-cross-level iBOT for the scale-up, the ResEnc-L and hier1-style baselines, OpenMind initialisation, NIfTI sources
-(DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
+With `data.context_prob` above 0, a sample can hold a second crop with the same centre and voxels four times as large
+(pyramid level L+2). Both crops form one sequence: positions are micrometres from the first voxel of the finer crop, a
+learned vector marks the coarser one, and every token is modulated by the voxel size and level of its own crop. The number
+of visible tokens is fixed, and its split between the two crops is drawn from a Dirichlet distribution
+(`model.context_concentration`). The loss covers the masked patches of both. The encoder also runs without a second crop,
+with the same weights. Only blocks with a stored context have one (`pool.context_share`, half of the reads), so
+`data.context_prob=1` gives a context to about half of the samples.
+
+Not yet implemented from the plan: cross-level iBOT for the scale-up, the ResEnc-L and hier1-style baselines, OpenMind
+initialisation, NIfTI sources (DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
 
 ## Running on ORCD
 
