@@ -184,6 +184,39 @@ def bench_loader(cfg: Config, workers: list[int], seconds: float = 10.0, batch_s
     return out
 
 
+def bench_pinned(cfg: Config, workers: list[int], seconds: float = 60.0, seed: int | None = None) -> list[dict]:
+    """Crops per second of the loader that training uses, over the list in `data.shard_list`, with reads from storage.
+
+    Every case starts at a random place of a run, so that its blocks are not in memory yet. `first_s` is the time to the first
+    batch.
+    """
+    import torch
+    from torch.utils.data import DataLoader
+
+    from .data.dataset import PinnedBatches
+    from .train.loop import micro_batches
+    rng, out = np.random.default_rng(seed), []
+    for nw in workers:
+        ds = PinnedBatches(Layout.from_config(cfg).pool, cfg.data, cfg.model.modalities, cfg.train.global_batch, 10**6,
+                           start_step=int(rng.integers(5 * 10**5)), allowed_licenses=cfg.sources.allowed_licenses)
+        t = time.perf_counter()
+        it = micro_batches(DataLoader(ds, batch_size=None, num_workers=nw, prefetch_factor=4 if nw else None,
+                                      pin_memory=torch.cuda.is_available(), worker_init_fn=_one_thread if nw else None))
+        next(it)
+        first = time.perf_counter() - t
+        for _ in range(8):  # those made while the first blocks were read
+            next(it)
+        t, n = time.perf_counter(), 0
+        while time.perf_counter() - t < seconds:
+            n += len(next(it)["block"])
+        rate = n / (time.perf_counter() - t)
+        del it
+        out.append(_emit({"bench": "loader", "geometry": "pinned list", "workers": nw, "batch_size": cfg.train.global_batch,
+                          "crops_per_s": round(rate, 1), "first_s": round(first, 1),
+                          "crops_per_block": cfg.data.crops_per_block, **machine()}))
+    return out
+
+
 def _mix(geometries, rates: dict[str, float]) -> float:
     """Samples per second when the geometries come in the shares of their weights."""
     return sum(g.weight for g in geometries) / sum(g.weight / rates[g.name] for g in geometries)

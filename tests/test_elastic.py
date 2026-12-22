@@ -5,6 +5,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ torch = pytest.importorskip("torch")
 from torch.utils.data import DataLoader
 
 from anyzoom.config import DataConfig, GeometryConfig, load_config
+from anyzoom.data import dataset
 from anyzoom.data.augment import render
 from anyzoom.data.dataset import PinnedBatches, step_geometries
 from anyzoom.pool.pins import write_pin
@@ -77,6 +79,48 @@ def test_sample_i_depends_on_the_seed_and_i_only(pool, layout):
     assert got.keys() == set(range(layout.get("start", 0), 12))
     for step, (g, x, ids) in got.items():
         assert g == want[step][0] and torch.equal(x, want[step][1]) and torch.equal(ids, want[step][2])
+
+
+@pytest.mark.parametrize("ahead", [0, 1, 50])
+def test_reading_ahead_changes_no_sample(pool, monkeypatch, ahead):
+    """Neither the number of parts that are read ahead nor the order in which reads end matters, and no read is repeated."""
+    want, read, reads = _batches(pool), dataset.read_at, []
+
+    def late(path, offset, size):
+        reads.append((path, offset))
+        time.sleep(0.01 * (len(reads) % 3))
+        return read(path, offset, size)
+    monkeypatch.setattr(dataset, "read_at", late)
+    monkeypatch.setattr(PinnedBatches, "AHEAD", ahead)
+    got = _batches(pool)
+    for step, (g, x, ids) in want.items():
+        assert g == got[step][0] and torch.equal(x, got[step][1]) and torch.equal(ids, got[step][2])
+    changes, last = 0, {}
+    for g, _, ids in want.values():
+        changes += int((ids != last[g]).sum()) if g in last else len(ids)
+        last[g] = ids
+    assert len(reads) == changes
+
+
+def test_slow_storage_costs_little(pool, monkeypatch):
+    read = dataset.read_at
+    monkeypatch.setattr(dataset, "read_at", lambda *a: (time.sleep(0.02), read(*a))[1])
+
+    def seconds(ahead):
+        monkeypatch.setattr(PinnedBatches, "AHEAD", ahead)
+        monkeypatch.setattr(PinnedBatches, "READERS", 8 if ahead else 1)
+        t = time.perf_counter()
+        _batches(pool, steps=60)
+        return time.perf_counter() - t
+    assert seconds(24) < 0.6 * seconds(0)
+
+
+def test_a_failed_read_ends_the_loader(pool, monkeypatch):
+    def fail(*_):
+        raise OSError("storage is away")
+    monkeypatch.setattr(dataset, "read_at", fail)
+    with pytest.raises(OSError, match="storage is away"):
+        _batches(pool)
 
 
 def test_blocks_are_used_evenly_and_change_gradually(pool):

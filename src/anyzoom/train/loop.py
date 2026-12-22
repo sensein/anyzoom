@@ -298,7 +298,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         ds = PinnedBatches(lay.pool, cfg.data, cfg.model.modalities, global_batch, n_steps, **common)
         if ddp and is_main:
             dist.barrier()
-        log(f"pinned shard list {pinned.name}: blocks {ds.blocks()}")
+        n = ds.blocks()
+        log(f"pinned shard list {pinned.name}: blocks {n}, {n_steps * global_batch / sum(n.values()):.0f} crops from each")
         if is_main:  # what the weights are made of, for the license check and the model card
             data = ds.sources()
             (rd / "data.json").write_text(json.dumps(data, indent=1))

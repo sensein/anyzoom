@@ -24,6 +24,7 @@ import math
 import random
 import re
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -421,7 +422,11 @@ class PinnedBatches(_Crops, IterableDataset):
     Position p uses one block for `crops_per_block` such steps, then takes the next one. The change comes at another
     step for each p, so a batch holds `global_batch` different blocks and few of them change from one step to the next.
     The blocks follow a new permutation in every pass over the list.
+
+    Which blocks are needed is known in advance, so every worker reads those of the next `AHEAD` parts on `READERS` threads.
+    Storage that answers slowly then costs little, and the samples are the same as without.
     """
+    AHEAD, READERS = 24, 8
 
     def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], global_batch: int, steps: int,
                  seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, accumulate: int = 1,
@@ -473,34 +478,57 @@ class PinnedBatches(_Crops, IterableDataset):
         info = get_worker_info()
         wid, nw = (info.id, info.num_workers) if info else (0, 1)
         self._order: dict[tuple[int, int], np.ndarray] = {}
-        held: dict[tuple[int, int], tuple[int, np.ndarray, dict]] = {}  # (geometry, position) -> block in use
         taken = [int((self.schedule[: self.start_step] == gi).sum()) for gi in range(len(self.data.geometries))]
         part = range(wid * self.batch_size // nw, (wid + 1) * self.batch_size // nw)
+        ahead: collections.deque = collections.deque()
+        pool = ThreadPoolExecutor(self.READERS)
+        try:
+            for one in self._plan(taken, part, pool):
+                ahead.append(one)
+                if len(ahead) > self.AHEAD:
+                    yield self._part(*ahead.popleft())
+            while ahead:
+                yield self._part(*ahead.popleft())
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    def _part(self, name: str, step: int, items: list[tuple]) -> dict | None:
+        """The samples of this worker for one forward pass."""
+        samples = []
+        for gi, p, block in items:
+            rng = np.random.default_rng([self.seed, 3, step * self.global_batch + p])
+            samples.append(self.sample(*block.result(), self.data.geometries[gi], rng))
+        return self.collate(samples, self.geom[name]) if samples else None
+
+    def _read(self, name: str, b: int) -> tuple[np.ndarray, dict]:
+        path, offset, size, meta = self.index[name][b]
+        block = decode_block(read_at(path, offset, size), meta)
+        c = meta.get("context") if self.data.context_prob else None
+        if c:
+            meta = {**meta, "context": {**c, "voxels": decode_block(read_at(path, *c["at"]), c)}}
+        return block, meta
+
+    def _plan(self, taken: list[int], part: range, pool: ThreadPoolExecutor):
+        """For every forward pass from `start_step` on, its geometry, its step, and (geometry, position, block to come) of each
+        sample. A block is read when the plan first names it, and stays in memory as long as a pass that uses it is ahead."""
+        held: dict[tuple[int, int], tuple[int, Future]] = {}  # (geometry, position) -> its block
         for step in range(self.start_step, self.steps):
             gi = int(self.schedule[step])
             k = taken[gi]
             taken[gi] += 1
             for a in range(self.accumulate):
                 first = (self.rank * self.accumulate + a) * self.batch_size
-                samples = []
+                items = []
                 for p in (first + q for q in part):
                     if self.packed:  # every step uses every geometry
                         gi, k = self.order[p], step
                         b = self.block_for(gi, k, self.rank_in[p], self.order.count(gi))
                     else:
                         b = self.block_for(gi, k, p, self.global_batch)
-                    g = self.data.geometries[gi]
                     if held.get((gi, p), (-1,))[0] != b:
-                        path, offset, size, meta = self.index[g.name][b]
-                        block = decode_block(read_at(path, offset, size), meta)
-                        c = meta.get("context") if self.data.context_prob else None
-                        if c:
-                            meta = {**meta, "context": {**c, "voxels": decode_block(read_at(path, *c["at"]), c)}}
-                        held[(gi, p)] = b, block, meta
-                    _, block, meta = held[(gi, p)]
-                    rng = np.random.default_rng([self.seed, 3, step * self.global_batch + p])
-                    samples.append(self.sample(block, meta, g, rng))
-                yield self.collate(samples, self.data.geometries[gi]) if samples else None
+                        held[(gi, p)] = b, pool.submit(self._read, self.data.geometries[gi].name, b)
+                    items.append((gi, p, held[(gi, p)][1]))
+                yield self.data.geometries[gi].name, step, items
 
     @staticmethod
     def join(parts: list[dict | None]) -> dict:

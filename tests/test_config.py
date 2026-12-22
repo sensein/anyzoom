@@ -38,6 +38,17 @@ def test_unknown_key_is_an_error():
         load_config(overrides=["model.nonsense=1"])
 
 
+def test_numbers_without_a_point_are_numbers(tmp_path):
+    (tmp_path / "a.yaml").write_text("train: {lr: 3e-4}\n")
+    a = load_config(tmp_path / "a.yaml", ["train.samples=3e6", "train.warmup_samples=50_000"])
+    b = load_config(None, ["train.lr=0.0003", "train.samples=3000000", "train.warmup_samples=50000"])
+    assert (a.train.lr, a.train.samples, a.train.warmup_samples) == (3e-4, 3_000_000, 50_000)
+    assert type(a.train.samples) is int and a.hash() == b.hash()
+    for wrong in ("train.lr=fast", "train.samples=1e-3", "train.samples=inf"):
+        with pytest.raises(ValueError, match=wrong.partition("=")[0]):
+            load_config(None, [wrong])
+
+
 def test_merge_two_files(tmp_path):
     (tmp_path / "a.yaml").write_text("model: {size: vit_b}\ntrain: {samples: 5}\n")
     (tmp_path / "b.yaml").write_text("train: {samples: 7}\n")

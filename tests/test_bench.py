@@ -77,6 +77,13 @@ def test_bench_loader_and_model(served, capsys):
     assert {(r["geometry"], r["augmented"], r["workers"]) for r in recs} == {
         (g, a, w) for g in ("plane", "slab") for a in (True, False) for w in (0, 2)}
     assert all(0 < r["with_reads"] <= r["crops_per_s"] for r in recs)
+    assert cli.main(["pin", "--name", "a", *c]) == 0
+    capsys.readouterr()
+    pin = next(served.parent.rglob("pins/a.json"))
+    assert cli.main(["bench", "loader", "--pinned", "--workers", "0", "2", "--seconds", "0.2", *c, f"data.shard_list={pin}"]) == 0
+    recs = _records(capsys)
+    assert [(r["geometry"], r["workers"]) for r in recs] == [("pinned list", 0), ("pinned list", 2)]
+    assert all(r["crops_per_s"] > 0 and r["first_s"] > 0 for r in recs)
     assert cli.main(["bench", "model", "--size", "config", "--compile", "off", "--seconds", "0.1", "--start-batch", "2",
                      "--max-batch", "4", *c]) == 0
     recs = _records(capsys)

@@ -458,8 +458,11 @@ def cmd_bench_fill(args) -> int:
 
 
 def cmd_bench_loader(args) -> int:
-    from .bench import bench_loader
-    bench_loader(_cfg(args), args.workers, seconds=args.seconds, batch_size=args.batch, geometries=args.geometry)
+    from .bench import bench_loader, bench_pinned
+    if args.pinned:
+        bench_pinned(_cfg(args), args.workers, seconds=args.seconds)
+    else:
+        bench_loader(_cfg(args), args.workers, seconds=args.seconds, batch_size=args.batch, geometries=args.geometry)
     return 0
 
 
@@ -628,6 +631,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--geometry", action="append", default=[])
     s.add_argument("--seconds", type=float, default=10.0)
     s.add_argument("--batch", type=int, default=64)
+    s.add_argument("--pinned", action="store_true",
+                   help="the loader of a run over data.shard_list, with reads from storage; use --seconds 60 or more")
     s = add("model", cmd_bench_model, bench, help="samples/s and peak memory on synthetic batches")
     s.add_argument("--size", action="append", default=[],
                    help="vit_s, vit_b, vit_l, resenc_l, hier, or config for the model in the config")
