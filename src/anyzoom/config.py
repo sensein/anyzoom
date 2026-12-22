@@ -22,6 +22,9 @@ import yaml
 
 from .units import parse_bytes
 
+FREE_CHECK_ABOVE = 2 * 10**12  # bytes kept without a look at the free space
+MOST_BYTES = 5 * 10**12  # the project's share of the group scratch
+
 
 @dataclass
 class StorageConfig:
@@ -33,13 +36,15 @@ class StorageConfig:
     pool_bytes: str = "1.5TB"  # decoded, sampled blocks that trainers read
     runs_reserve_bytes: str = "200GB"  # checkpoints and logs; not evicted, only checked
     pack_bytes: str = "512MiB"  # size at which a cache pack or pool shard is sealed
+    # More than 2 TB may be kept only while the file system has at least this much free (storage.check_free).
+    min_free_bytes: str = "20TB"
     # A full pool replaces its oldest blocks only as fast as trainers use them: this many crops per block, over all runs
     # that do not read a pinned list. 0: replace without limit.
     min_crops_per_block: int = 64
 
     def sizes(self) -> dict[str, int]:
         return {k: parse_bytes(getattr(self, k)) for k in
-                ("max_bytes", "cache_bytes", "pool_bytes", "runs_reserve_bytes", "pack_bytes")}
+                ("max_bytes", "cache_bytes", "pool_bytes", "runs_reserve_bytes", "pack_bytes", "min_free_bytes")}
 
     def validate(self) -> None:
         s = self.sizes()
@@ -48,6 +53,8 @@ class StorageConfig:
             raise ValueError(
                 f"storage: cache_bytes + pool_bytes + runs_reserve_bytes = {parts} bytes exceeds max_bytes = "
                 f"{s['max_bytes']} bytes; lower one of them")
+        if s["max_bytes"] > MOST_BYTES:
+            raise ValueError(f"storage: max_bytes is at most {MOST_BYTES} bytes for this project")
         if s["pack_bytes"] * 4 > min(s["cache_bytes"], s["pool_bytes"]):
             raise ValueError("storage: pack_bytes must be at most a quarter of cache_bytes and pool_bytes")
 
