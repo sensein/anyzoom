@@ -42,7 +42,7 @@ class Pyramid:
 
 
 class IncompletePyramidError(ValueError):
-    """The metadata lists levels that the store does not hold, as after an interrupted upload."""
+    """The metadata lists levels that the store does not hold, as after an interrupted upload, or no voxel size."""
 
 
 def _transforms(ts: list | None) -> tuple[np.ndarray | None, np.ndarray | None]:
@@ -109,6 +109,8 @@ def read_pyramid(group: zarr.Group, url: str = "") -> Pyramid:
         except KeyError as exc:
             raise IncompletePyramidError(f"{url}: level {ds['path']} is listed but missing") from exc
         scale, trans = _transforms(ds.get("coordinateTransformations"))
+        if scale is None and top_scale is None:
+            raise IncompletePyramidError(f"{url}: level {ds['path']} states no voxel size")
         n = len(names)
         scale = np.ones(n) if scale is None else scale
         trans = np.zeros(n) if trans is None else trans
