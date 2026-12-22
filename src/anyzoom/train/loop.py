@@ -41,10 +41,11 @@ from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_po
 from ..heldout import HeldOut
 from ..init import initialize
 from ..model.build import build_model
-from ..model.vit import check_rope, compile_blocks, patchify
+from ..model.vit import check_rope, compile_blocks, patchify, recompute_blocks
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
+from . import checkpoint
 from .card import model_card
 
 EXIT_REQUEUE = 3
@@ -89,28 +90,6 @@ def _git_commit() -> dict:
         return {"commit": commit, "dirty": dirty}
     except Exception:
         return {"commit": "", "dirty": None}
-
-
-def _atomic_save(obj, path: Path) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as f:
-        torch.save(obj, f)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
-
-def _checkpoints(rd: Path) -> list[Path]:
-    return sorted((rd / "checkpoints").glob("ckpt-*.pt"))
-
-
-def _load_latest(rd: Path, log) -> dict | None:
-    for path in reversed(_checkpoints(rd)):
-        try:
-            return torch.load(path, map_location="cpu", weights_only=False)
-        except Exception as exc:
-            log(f"checkpoint {path.name} unreadable ({exc!r}); trying the previous one")
-    return None
 
 
 def lr_at(samples: int, cfg: Config, base_lr: float) -> float:
@@ -231,10 +210,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                             fused=device.type == "cuda")
     step = 0
     reuse = ReuseCounter()  # of this process; workers of other processes read other shards
-    state = _load_latest(rd, log)
+    state = checkpoint.load_latest(rd, model, opt, log)
     if state is not None:
-        model.load_state_dict(state["model"])
-        opt.load_state_dict(state["opt"])
         step = state["step"]
         if "reuse" in state:
             reuse.load_state_dict(state["reuse"])
@@ -242,6 +219,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     # a step does not use every parameter, for example the embedding and prediction layers of other patch shapes
     net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
                                                     find_unused_parameters=True) if ddp else model
+    if cfg.train.recompute:
+        recompute_blocks(model)
     if cfg.train.compile:
         if cfg.model.name in ("vit", "primus_m") and (
                 cfg.data.batching == "packed" or cfg.data.context_prob or cfg.distill.on):
@@ -290,29 +269,32 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     reserve = cfg.storage.sizes()["runs_reserve_bytes"]
 
     def save(final: bool = False) -> None:
+        sharded = cfg.train.ckpt_format == "sharded"
+        if not is_main and not sharded:
+            return
+        t0 = time.monotonic()
+        checkpoint.save(rd, step, model, opt, {"step": step, "identity": identity, "reuse": reuse.state_dict(),
+                                               "samples": step * global_batch, "pool": pool_digest(lay.pool),
+                                               "config": cfg.to_dict()}, sharded)
         if not is_main:
             return
-        path = rd / "checkpoints" / f"ckpt-{step:08d}.pt"
-        _atomic_save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step, "identity": identity,
-                      "reuse": reuse.state_dict(),
-                      "samples": step * global_batch, "pool": pool_digest(lay.pool),
-                      "config": cfg.to_dict()}, path)
-        for old in _checkpoints(rd)[: -cfg.train.keep_ckpts]:
-            old.unlink(missing_ok=True)
+        log(f"checkpoint at step {step} in {time.monotonic() - t0:.1f} s")
+        for old in checkpoint.checkpoints(rd)[: -cfg.train.keep_ckpts]:
+            checkpoint.remove(old)
         if final:
             card = model_card(cfg, record, step * global_batch)
-            _atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
-                         rd / "encoder.pt")
+            checkpoint.atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
+                                   rd / "encoder.pt")
             if cfg.distill.on:  # the moving average, usually the better of the two for later use
-                _atomic_save({"encoder": model.teacher.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
-                             rd / "teacher.pt")
+                checkpoint.atomic_save({"encoder": model.teacher.state_dict(), "config": cfg.to_dict(), "step": step,
+                                        "card": card}, rd / "teacher.pt")
             (rd / "MODEL_CARD.md").write_text(card)
         used = reserve_bytes(lay)
         if used > reserve:
             log(f"WARNING: runs, logs and masks use {used / 1e9:.1f} GB, over the reserve of {reserve / 1e9:.0f} GB; "
                 f"keeping only the newest checkpoint")
-            for old in _checkpoints(rd)[:-1]:
-                old.unlink(missing_ok=True)
+            for old in checkpoint.checkpoints(rd)[:-1]:
+                checkpoint.remove(old)
 
     last_ckpt = time.monotonic()
     t_log, n_log, wait_log = time.monotonic(), 0, 0.0

@@ -340,8 +340,16 @@ class TrainConfig:
     log_every: int = 50
     ckpt_every_s: float = 600.0
     keep_ckpts: int = 2
+    # single: one file from rank 0. sharded: a directory that all processes write. Each can be read by any number of processes.
+    ckpt_format: str = "single"
+    # Keep no activations of the transformer blocks and compute them again in the backward pass: less memory, more time.
+    recompute: bool = False
     seed: int = 0
     compile: bool = False
+
+    def validate(self) -> None:
+        if self.ckpt_format not in ("single", "sharded"):
+            raise ValueError(f"train.ckpt_format must be single or sharded, not {self.ckpt_format!r}")
 
     @property
     def steps(self) -> int:
@@ -383,7 +391,8 @@ class Config:
                  "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
-                 "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile", "max_batch_per_gpu"},
+                 "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "ckpt_format", "recompute", "compile",
+                           "max_batch_per_gpu"},
                  "pool": {"readers", "compression", "compression_level"},
                  "data": {"min_pool_shards", "shard_list", "pool_wait_s"}}
 
@@ -481,6 +490,7 @@ def load_config(path: str | os.PathLike | list | None = None, overrides: list[st
     cfg.data.validate()
     cfg.model.validate()
     cfg.distill.validate()
+    cfg.train.validate()
     if cfg.model.name != "vit":
         if cfg.data.context_prob:
             raise ValueError(f"model.name={cfg.model.name} has no input for a context crop; set data.context_prob=0")
