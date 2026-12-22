@@ -201,6 +201,34 @@ def cmd_finetune(args) -> int:
     return 0
 
 
+def cmd_segment(args) -> int:
+    from pathlib import Path
+
+    import torch
+
+    from . import segment as sg
+    from .fetchd import make_fetcher
+    from .finetune import restore
+    from .train.loop import git_commit
+    cfg = _cfg(args)
+    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    model, trained, plan, ontology, run = restore(Path(args.decoder), args.encoder, device)
+    source = sg.open_source(args.source, make_fetcher(cfg))
+    levels = source.pyramid.levels
+    if args.level is None:
+        print(f"trained with voxels of {[round(v, 3) for v in run['voxel_um']]} um (thin axis first); the levels are")
+        for lv in levels:
+            print(f"  {lv.index}: {[round(v, 3) for v in lv.voxel_um]} um, {list(source.pyramid.spatial_shape(lv.index))} voxels")
+        return 0
+    box = [[int(x) for x in part.split(",")] for part in args.box] if args.box else None
+    job = sg.Labeler(model, trained, plan, ontology, run["modality"], source, args.level, device, args.thin, args.overlap,
+                     args.batch, box, sg.scored(run, levels[args.level].voxel_um))
+    record = sg.record_of(Path(args.decoder), Path(args.encoder), run, args.source, git_commit())
+    done = sg.segment(job, Path(args.out), record, args.task, args.of)
+    print("complete" if done else "the blocks of the other tasks are not done yet")
+    return 0
+
+
 def cmd_finetune_report(args) -> int:
     from pathlib import Path
 
@@ -482,6 +510,19 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--of", type=int, default=1)
     s.add_argument("--list", action="store_true", help="print the cells of this part and stop")
     s.add_argument("--keep-weights", action="store_true", help="about 0.4 GB per run for a ViT-B")
+    s.add_argument("--device", default="")
+    s = add("segment", cmd_segment, help="label a whole volume with a decoder of anyzoom finetune, as an OME-Zarr label image")
+    s.add_argument("--encoder", required=True, help="encoder.pt that the decoder was trained on")
+    s.add_argument("--decoder", required=True, help="NAME.pt of anyzoom finetune --keep-weights, with NAME.json beside it")
+    s.add_argument("--source", required=True, help="dandi:<dandiset>/<path>, or the address or directory of an OME-Zarr image")
+    s.add_argument("--out", required=True, help="directory of the result, e.g. labels.ome.zarr")
+    s.add_argument("--level", type=int, help="pyramid level to label; without it the levels are listed")
+    s.add_argument("--box", nargs=2, metavar=("START", "END"), help="only this part of the level, as z,y,x z,y,x in its voxels")
+    s.add_argument("--thin", choices=["z", "y", "x"], default="z", help="the thin axis of crops that are not cubes")
+    s.add_argument("--overlap", type=float, default=0.25, help="share of a crop that overlaps the next one")
+    s.add_argument("--batch", type=int, default=8)
+    s.add_argument("--task", type=int, default=0, help="label only the blocks of this part of --of parts (a Slurm array)")
+    s.add_argument("--of", type=int, default=1)
     s.add_argument("--device", default="")
     s = sub.add_parser("finetune-report", help="tables of all results in a directory of anyzoom finetune")
     s.add_argument("dir")
