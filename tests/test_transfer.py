@@ -104,3 +104,29 @@ def test_only_the_named_entries_are_selected():
     assert all(d.modality in cfg.model.modalities for d in cfg.sources.datasets)
     assert (fill.dataset_probs([fill.SourceSet(d.name, d.modality, 1.0, [Asset("", str(n), "", "zarr", "", n)], "", d)
                                 for d, n in zip(cfg.sources.datasets, (100, 1))], cfg.pool.dataset_power, 0.1) == 0.5).all()
+
+
+def test_training_blocks_are_scored_against_the_validation(tmp_path, capsys):
+    from anyzoom.train import loop
+    from anyzoom.validation import set_aside
+    write_pin(_pool(tmp_path, n=240), "a", data=DataConfig(geometries=GEOMS), crops=60, **QUIET)
+    (tmp_path / "c.yaml").write_text(CONFIG.format(root=tmp_path))
+    assert loop.main(str(tmp_path / "c.yaml"), []) == 0
+    rd = loop.run_dir(load_config(str(tmp_path / "c.yaml")))
+    seen, losses = [], transfer._losses
+
+    def noted(cfg, model, device, root, crops, *a):
+        seen.append(crops)
+        return losses(cfg, model, device, root, crops, *a)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(transfer, "_losses", noted)
+        for _ in range(2):
+            assert cli.main(["overfit", str(rd), "--crops", "50", "--device", "cpu"]) == 0
+    assert "| Training |" in capsys.readouterr().out
+    training, known, again, _ = seen
+    assert len(training) == 50 and not any(set_aside(c["meta"]) for c in training) and all(set_aside(c["meta"]) for c in known)
+    assert training == again
+    a, b = (json.loads(x) for x in (rd / "overfit.jsonl").read_text().splitlines())
+    assert a == b and a["samples"] == 64
+    r = a["ratios"]["0.75"]["lightsheet"]
+    assert r["difference"] == pytest.approx(r["training"] - r["validation"]) and r["crops_training"] > 0

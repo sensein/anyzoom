@@ -4,6 +4,9 @@
 and chooses fixed crops from them once. `anyzoom transfer` scores the newest checkpoint of a finished run on these crops and on
 the validation crops of its shard list. Training never reads that directory, and the loaders refuse held-out tissue in any case.
 The result is reported and never used to choose a setting.
+
+`anyzoom overfit` makes the same comparison between blocks that the run trains on and the validation crops, both shown without
+augmentation. A loss that is lower on the training blocks, by more and more, means that the run learns these blocks by heart.
 """
 
 from __future__ import annotations
@@ -69,8 +72,9 @@ def cell(meta: dict) -> tuple[str, str, int]:
     return meta["modality"], meta["geometry"], round(math.log2(float(np.prod(meta["voxel_um"])) ** (1 / 3)))
 
 
-def compare(held: list[tuple[tuple, float]], known: list[tuple[tuple, float]], least: int = 5) -> dict:
-    """Mean losses over the cells that hold at least `least` crops of both, every cell with the same weight, by modality."""
+def compare(held: list[tuple[tuple, float]], known: list[tuple[tuple, float]], least: int = 5, name: str = "heldout") -> dict:
+    """Mean losses over the cells that hold at least `least` crops of both, every cell with the same weight, by modality.
+    `name` is what the first set is called."""
     a, b = defaultdict(list), defaultdict(list)
     for out, rows in ((a, held), (b, known)):
         for c, loss in rows:
@@ -81,57 +85,86 @@ def compare(held: list[tuple[tuple, float]], known: list[tuple[tuple, float]], l
         cells = [c for c in shared if c[0] == modality]
         h, k = (float(np.mean([np.mean(x[c]) for c in cells])) if cells else None for x in (a, b))
         result[modality] = {
-            "heldout": h, "validation": k, "difference": h - k if cells else None,
-            "crops_heldout": sum(len(a[c]) for c in cells), "crops_validation": sum(len(b[c]) for c in cells),
+            name: h, "validation": k, "difference": h - k if cells else None,
+            f"crops_{name}": sum(len(a[c]) for c in cells), "crops_validation": sum(len(b[c]) for c in cells),
             "crops_without_counterpart": sum(len(v) for c, v in a.items() if c[0] == modality and c not in cells),
-            "cells": [{"geometry": c[1], "voxel_um": 2.0 ** c[2], "heldout": float(np.mean(a[c])),
+            "cells": [{"geometry": c[1], "voxel_um": 2.0 ** c[2], name: float(np.mean(a[c])),
                        "validation": float(np.mean(b[c])), "crops": [len(a[c]), len(b[c])]} for c in cells]}
     return result
 
 
-def score(rd: Path, device: str = "cpu", crops: Path | None = None) -> dict:
-    """The comparison for the newest checkpoint of the run in `rd`, at the mask ratios of the validation."""
-    from .config import resolve_path
+def _load(rd: Path, device: str) -> tuple[Config, torch.nn.Module, int]:
+    """The config, the model, and the step of the newest checkpoint of a run over a pinned list."""
     from .model.build import build_model
-    from .pool.pins import file_sha256
     from .train import checkpoint
-    from .train.loop import inputs
     cfg = config_from_dict(json.loads((rd / "config.yaml").read_text()))
     if cfg.student.teacher:
         raise ValueError(f"{rd.name}: a student fills in no patches")
     saved = checkpoint.checkpoints(rd)
     if not saved or not cfg.data.shard_list:
         raise ValueError(f"{rd.name}: needs a checkpoint and a pinned shard list")
-    listed = crops or folder(cfg) / "blocks" / "pins" / f"{NAME}.json"
     model = build_model(cfg.model, [g.patch for g in cfg.data.geometries], cfg.distill)
     step = checkpoint.load_model(saved[-1], model)
-    model.to(device)
-    both, used = [], []
-    # the held-out list is set aside for the first set only, which goes to the scores and nowhere else
-    for root, path, heldout in ((listed.parents[1], listed, HeldOut([])),
-                                (Layout.from_config(cfg).pool, resolve_path(cfg.data.shard_list), None)):
-        chosen = json.loads(Path(path).read_text()).get("validation", [])
-        fixed = FixedCrops(root, chosen, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses, heldout)
-        if not fixed.crops:
-            raise ValueError(f"{path}: no crop fits this run")
-        loss, ok = fixed.losses(model, lambda b: inputs(b, device), lambda: torch.autocast(
-            torch.device(device).type, dtype=torch.bfloat16, enabled=device != "cpu" and cfg.train.amp == "bf16"))
-        both.append([[(cell(c["meta"]), float(x)) for c, x, o in zip(fixed.crops, loss[r], ok[r]) if o]
-                     for r in range(len(RATIOS))])
-        used.append(fixed.crops)
+    return cfg, model.to(device), step
+
+
+def _losses(cfg: Config, model, device: str, root: Path, crops: list[dict], heldout: HeldOut | None = None):
+    """For each mask ratio the (cell, loss) of every crop, and the crops that fit the run."""
+    from .train.loop import inputs
+    fixed = FixedCrops(root, crops, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses, heldout)
+    if not fixed.crops:
+        raise ValueError(f"{root}: no crop fits this run")
+    loss, ok = fixed.losses(model, lambda b: inputs(b, device), lambda: torch.autocast(
+        torch.device(device).type, dtype=torch.bfloat16, enabled=device != "cpu" and cfg.train.amp == "bf16"))
+    return [[(cell(c["meta"]), float(x)) for c, x, o in zip(fixed.crops, loss[r], ok[r]) if o]
+            for r in range(len(RATIOS))], fixed.crops
+
+
+def _validation(cfg: Config, model, device: str):
+    from .config import resolve_path
+    return _losses(cfg, model, device, Layout.from_config(cfg).pool,
+                   json.loads(resolve_path(cfg.data.shard_list).read_text()).get("validation", []))[0]
+
+
+def score(rd: Path, device: str = "cpu", crops: Path | None = None) -> dict:
+    """Held-out tissue against the validation crops for the newest checkpoint of `rd`, at the mask ratios of the validation."""
+    from .config import resolve_path
+    from .pool.pins import file_sha256
+    cfg, model, step = _load(rd, device)
+    listed = crops or folder(cfg) / "blocks" / "pins" / f"{NAME}.json"
+    # the held-out list is set aside for this set only, which goes to the scores and nowhere else
+    found, used = _losses(cfg, model, device, listed.parents[1], json.loads(listed.read_text())["validation"], HeldOut([]))
     held = HeldOut.load()
-    entries = Counter(held.find_name(c["meta"]["asset"]).id for c in used[0])
+    entries = Counter(held.find_name(c["meta"]["asset"]).id for c in used)
     return {"run": rd.name, "step": step, "entries": dict(entries), "crops_sha256": file_sha256(listed),
             "shard_list_sha256": file_sha256(resolve_path(cfg.data.shard_list)),
-            "ratios": {str(r): compare(a, b) for r, a, b in zip(RATIOS, *both)}}
+            "ratios": {str(r): compare(a, b) for r, a, b in zip(RATIOS, found, _validation(cfg, model, device))}}
 
 
-def table(results: list[dict], ratio: float = 0.75) -> str:
+def score_training(rd: Path, device: str = "cpu", count: int = 2000) -> dict:
+    """Blocks that the run trains on against the validation crops, for the newest checkpoint of `rd`. The crops are chosen like
+    those of the validation, so they are the same for every checkpoint and every run on a list."""
+    from .config import resolve_path
+    from .data.dataset import _Crops
+    from .pool.pins import file_sha256, read_index
+    from .validation import choose
+    cfg, model, step = _load(rd, device)
+    pool, listed = Layout.from_config(cfg).pool, resolve_path(cfg.data.shard_list)
+    usable = _Crops(cfg.data, cfg.model.modalities, 0, cfg.sources.allowed_licenses, None).usable
+    index = [list(b) for blocks in read_index(pool, listed, usable).values() for b in blocks]
+    chosen, _ = choose(index, {}, cfg.data, count, where=lambda _: _ANYWHERE)
+    found, _ = _losses(cfg, model, device, pool, chosen)
+    return {"run": rd.name, "step": step, "samples": step * cfg.train.global_batch, "shard_list_sha256": file_sha256(listed),
+            "ratios": {str(r): compare(a, b, name="training") for r, a, b in zip(RATIOS, found, _validation(cfg, model, device))}}
+
+
+def table(results: list[dict], ratio: float = 0.75, name: str = "heldout") -> str:
     def n(x) -> str:
         return "" if x is None else f"{x:.4f}"
-    rows = ["| Run | Modality | Held-out | Validation | Difference | Crops |", "|---|---|---|---|---|---|"]
+    first = "Held-out" if name == "heldout" else name.capitalize()
+    rows = [f"| Run | Modality | {first} | Validation | Difference | Crops |", "|---|---|---|---|---|---|"]
     for r in results:
         for m, v in r["ratios"][str(ratio)].items():
-            rows.append(f"| {r['run']} | {m} | {n(v['heldout'])} | {n(v['validation'])} | {n(v['difference'])} | "
-                        f"{v['crops_heldout']} and {v['crops_validation']} |")
+            rows.append(f"| {r['run']} | {m} | {n(v[name])} | {n(v['validation'])} | {n(v['difference'])} | "
+                        f"{v[f'crops_{name}']} and {v['crops_validation']} |")
     return "\n".join(rows)
