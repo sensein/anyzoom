@@ -7,6 +7,15 @@ What was tried, with failures: [structure-ledger.md](structure-ledger.md).
 program fit the borders. Confidences are my own. "Accuracy" is used only where people had drawn the reference. Agreement
 between tools, or between a tool and my labels, is called agreement.
 
+**My eye is too lenient, so nothing here is "usable" on my reading alone.** On 22 December a person judged part of the border of
+cortex and white matter in two light-sheet slabs. I had read the same random places before. We gave the same answer at 7 of 14,
+and at the other 7 I was the more lenient one. Four verdicts are used now:
+
+- **usable:** people drew the reference on the same specimens.
+- **with limits:** people drew a reference, but there are faults, or it is on other specimens.
+- **unchecked:** rests on my eye. Do not train on it before a person has checked it.
+- **not usable.**
+
 ## What to change in the project
 
 1. **Use voxel sizes of the tissue, not of the microscope, for donor mEhm (`sub-mEhm`, `sub-U01hm15x`), with a value per
@@ -21,9 +30,11 @@ between tools, or between a tool and my labels, is called agreement.
    surroundings 1.3 to 1.9 times over a wide window, measured on data that was not used to choose it.
 4. **Do not derive white matter from intensity in light-sheet data.** In YO it is as bright as cortex in one slab, and in the
    expanded MBP slab the myelin stain is dark where it does not reach. An earlier rule ("white matter is dimmer") fails here.
-5. **Start label training with cortex and white matter.** In MRI the program that made the shipped labels was scored against
+5. **Start label training with cortex and white matter in MRI only.** The program that made those labels was scored against
    human borders in two other brains, and it is off by at most one voxel of 0.5 to 0.6 mm (median). In HiP-CT nobody has scored
-   it. Cells, vessels and named layers in DANDI:000108 are not ready.
+   it. In light-sheet the borders are wrong in many places. Cells, vessels and named layers in DANDI:000108 are not ready.
+   A stain can show white matter bright in one session and dark in the next, [in the same slab](#the-sign-of-the-contrast), so
+   the pool needs both.
 6. **Vessel labels wait for one license.** VesSynth is the only tool here with good vessel labels, in HiP-CT and
    in MRI. The question is already open as issue 8 of its repository.
 
@@ -156,28 +167,18 @@ optimistic. They show that a class is separable once found, not that it was foun
 
 ![Slabs 24 and 164 in three stains, and the labels](figures/structures-slabs.jpg)
 
+*Bottom row: first labels. **Slabs 24 and 127 are not usable, a person found most checked border places off or wrong. Slab 164 was not
+checked by a person: do not use it yet.***
+
 Slabs 24, 72 and 164 of MITU01 were chosen by their place along the brain before any was opened. Slab 127 was repeated. All were
 corrected with allineate `46095360` and read on the surface halfway between their faces, at 73 to 82 um (level 5).
 
-- **The same stain can have the opposite contrast in another slab.** The table gives the chance that a voxel of white matter is
-  brighter than a voxel of cortex, within 2 mm of the border at level 5 (0.5 is no contrast). A rule or a window
-  learned on one slab swaps gray and white matter in another. A model that sees single stains needs slabs of both kinds.
-
-| Slab | NN | YO | LEC |
-| --- | --- | --- | --- |
-| 24 | 0.82 | 0.75 | 0.83 |
-| 127 | refused | 0.24 | 0.40 |
-| 164 | 0.15 | 0.22 | 0.44 |
-
-- The contrast hardly changes from 82 to 656 um and is mostly still there at 1.3 mm. The labels come from the same images, so
-  the table shows the sign and size of the contrast. It does not show that the labels are right.
 - NN in slab 164 is the clearest view of the cortex in light-sheet: cortex bright, white matter dark, a bright band in the middle,
   and a sharp inner border. LEC shows the border in slab 24 and barely in slabs 127 and 164.
-- **Labels of cortex and white matter: slabs 24, 127 and 164, with limits.** I drew 44 to 62 strokes per slab, a random forest learned
-  from them within the same slab, and I corrected strokes once. Places that I saw to be wrong are unknown. Strokes that the forest had
-  not seen were predicted right for 82 to 91 % (white matter) and 85 to 95 % (cortex) of their voxels. No person has checked the labels.
-- With the same strokes, YO alone puts the border of slab 164 at a median of 0.23 mm from the one of NN (90 % within 0.8 mm).
-  In slab 24 it is 0.59 mm (90 % within 1.7 mm), where YO lacks three strips and lies up to 0.6 mm off.
+- **Labels of cortex and white matter: not usable in slabs 24 and 127, not checked in slab 164.** I drew 44 to 62 strokes per
+  slab, a random forest learned from them within the same slab, and I corrected strokes once. The numbers I had for them were all
+  my own: strokes left out were predicted right for 82 to 95 % of their voxels, and a second stain with the same strokes put the
+  border 0.2 to 0.6 mm away (median). They did not show the errors that a person found.
 - **Slab 72 is not usable.** Most of its cut faces are not cortex, the contrast is weak in NN, and the border is ragged. Its
   deep nuclei are clearly visible in NN and YO and were not labeled.
 
@@ -212,6 +213,52 @@ stored images.
 | 164 YO | 1.47 | 0.69 | 0.98 |
 | 164 LEC | 1.13 | 0.76 | 0.95 |
 
+### Check by a person
+
+A person judged the border on zoomed crops of 7 mm. The random places were drawn along the border before anyone had seen them. The
+doubtful ones were chosen by me.
+
+| Slab | Random places judged | Right | Off by a little | Wrong | Can't tell or no answer | Doubtful places: wrong |
+| --- | --- | --- | --- | --- | --- | --- |
+| 24 | 7 of 9 | 2 | 3 | 2 | 2 | 3 of 3 |
+| 127 | 7 of 9 | 2 | 1 | 4 | 2 | 1 of 1 |
+| 164 | not judged yet | | | | | |
+
+The lines that the person drew lie a median of 0.3 to 0.7 mm from my border. What went wrong, seen at the zoom of the check:
+
+- **Bands of the cortex were taken for white matter** (127-1, 127-2, 127-10): the forest goes by brightness and depth, and in YO inner cortex
+  can look like white matter.
+- **My own strokes crossed into cortex** (127-4, 127-5). I drew them on the whole slab, where this cannot be seen.
+- **Thin tips of white matter are cut off** (24-1, 24-7, 127-9) by features smoothed at 80 um and more.
+- **A tear in white matter was taken for the surface of the brain** (24-5), so the tissue beside it became cortex.
+- **Smooth borders are shifted** by 0.3 to 0.7 mm (24-6, 24-8).
+
+### The sign of the contrast
+
+Is white matter brighter or darker than cortex? All YO and NN acquisitions of MITU01 were measured (issue #92). White matter and cortex
+come from the MRI of the same brain through the alignment of allineate#237, at least 1 mm from the border, so they do not depend
+on the brightness of the slab. The number is the chance that white matter is brighter: above 0.6 is bright, below 0.4 dark.
+
+| Slabs | Imaged | NN: bright, mixed, dark | YO: bright, mixed, dark |
+| --- | --- | --- | --- |
+| 10 to 26 | Oct 2021 to Mar 2022 | 13, 2, 0 | 12, 2, 1 |
+| 28 to 44 | Aug to Nov 2021 | 0, 0, 13 | 10, 2, 1 |
+| 53 to 86 | Aug 2021 to Jan 2022 | 9, 3, 0 | 7, 4, 2 |
+| 90 to 107 | Sep to Nov 2021 | 7, 5, 1 | 3, 10, 0 |
+| 109 to 128 | Jul to Sep 2021 | 0, 0, 16 | 13, 4, 0 |
+| 147 to 154 | Jun to Jul 2021 | 0, 0, 6 | 5, 1, 0 |
+| 158 to 172 | Jun to Jul 2021 | 0, 0, 14 | 3, 4, 7 |
+| All | | 29, 10, 50 of 89 | 53, 27, 11 of 91 |
+
+- **The same slab shows both kinds.** Sample 20 of `sub-MITU01h3` was imaged three times in NN with the same voxel size: 0.50 on
+  30 November 2021, 0.08 on 2 December and 0.14 on 15 December. So neither the tissue nor the voxel size sets the sign.
+- **In NN it changes in blocks of neighboring slabs,** abruptly (25 is 0.76, 28 is 0.17). Slabs that were processed together would explain
+  it. The files name no batches, and place and date run together, so this is an inference.
+- **YO does not go with NN** (r = 0.12).
+- **The coarse image shows haze more than cells.** At 5 um, bright cells sit in the cortex of sample 20 in all three sessions. What changed is
+  the light between them: white matter had 1.03, 0.66 and 0.77 times that of cortex (12 places in one slab).
+- An earlier table on this page used my own borders. For slab 127 in YO it gave 0.24, and the MRI gives 0.50.
+
 ### Cells
 
 Cellpose-SAM (`cpsam_v2`) against the blob detector. CellSeg3D has human labels; YO and NN have none, so there I can only compare
@@ -231,7 +278,7 @@ before scoring. What follows on YO and NN is for the voxels as they are, the bes
   the model was trained on. Enlarging the image splits them (`cubic, enlarged`) or loses them (`plane by plane, enlarged`).
 - **YO in slab 164 at 2.6 um: this works.** Cellpose-SAM finds 2,693 nuclei (44,000 per mm3) and the blobs 2,684. 91 % of the one
   lie within 10 um of the other, and 92 % the other way; about 17 % would do so by chance. In the plane I looked at, nearly every bright nucleus has one
-  outline. Outlines are generous: 18 um against 14 um measured by the reviewer. With limits: for places and counts, not for outlines.
+  outline. Outlines are generous: 18 um against 14 um measured by the reviewer. Not checked by a person; at best for places and counts, not for outlines.
 - **YO in slab 127 at 2.6 um, where `synth-det3d` found 59 cells: not usable.** Cellpose-SAM finds 2,195 objects, but
   only 43 % lie near a blob, they cover a third of the tissue, and many hold several cells.
 - **NN:** in slab 72 at 2.6 um it follows the bright cells (1,131, 96 % near a blob, but only 60 % of the blobs). In slabs 24, 127
@@ -297,16 +344,17 @@ label images in the coordinates of their source, except where the table says oth
 
 | Label set | Voxel | Arm | Verdict |
 | --- | --- | --- | --- |
-| Whole ex vivo brain: cortex, white matter | 500 um | (a) | **usable, with the faults listed below.** Refitted after review; every 10th plane checked in three directions |
-| Whole ex vivo brain: caudate, putamen, pallidum, thalamus, ventricles, hippocampus with amygdala | 500 um | SynthSeg (b), unchanged | with limits: one specimen, checked by eye. The ventral striatum is split by a straight line, and part of the pallidum and of the upper caudate is missed |
-| HiP-CT hemisphere: cortex, white matter | 252 um | (a) | with limits: seen, never scored. Deep nuclei, ventricles, cerebellum and brainstem unknown |
-| HiP-CT slab: cortex, white matter | 189 um | (a) | with limits: cut faces unknown |
-| Brainstem: 17 labels of 9 structures | 200 um | (a) | with limits: one specimen; colliculus and lemniscus not usable |
-| HiP-CT midbrain: red nucleus, crus, mammillary body, oculomotor nerve | 76 um | (a) | with limits: cut by the field of view |
-| Slabs 24, 127 and 164 of MITU01: cortex, white matter, three planes around the middle of the slab | 73 to 82 um | (a) | with limits: strokes and one check by a model, no human truth. Slab 72 not usable |
-| Slab 164, YO: nuclei in a block of 1 mm | 2.6 um | Cellpose-SAM (b) | with limits: places and counts. Marked as made by a tool with non-commercial training data |
+| Whole ex vivo brain: cortex, white matter | 500 um | (a) | **with limits.** The program was scored on two other brains. This brain was seen by a model on every 10th plane and has the faults listed below |
+| Whole ex vivo brain: caudate, putamen, pallidum, thalamus, ventricles, hippocampus with amygdala | 500 um | SynthSeg (b), unchanged | unchecked: one specimen, seen by a model. The ventral striatum is split by a straight line, and part of the pallidum and of the upper caudate is missed |
+| HiP-CT hemisphere: cortex, white matter | 252 um | (a) | unchecked: seen by a model, never scored. Deep nuclei, ventricles, cerebellum and brainstem unknown |
+| HiP-CT slab: cortex, white matter | 189 um | (a) | unchecked: cut faces unknown |
+| Brainstem: 17 labels of 9 structures | 200 um | (a) | unchecked: one specimen; colliculus and lemniscus not usable |
+| HiP-CT midbrain: red nucleus, crus, mammillary body, oculomotor nerve | 76 um | (a) | unchecked: cut by the field of view |
+| Slabs 24 and 127 of MITU01: cortex, white matter, three planes around the middle of the slab | 73 to 82 um | (a) | **not usable:** [a person found](#check-by-a-person) 10 of 14 random border places off or wrong |
+| Slab 164 of MITU01: the same | 82 um | (a) | **not checked by a person, do not use yet** |
+| Slab 164, YO: nuclei in a block of 1 mm | 2.6 um | Cellpose-SAM (b) | unchecked: places and counts seen by a model. Marked as made by a tool with non-commercial training data |
 | YO band and rim, on the curved mid-surface and not in source coordinates | 41 um | (a) | not usable until the layer is named |
-| Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | good by eye, **not for training**: weights without a license |
+| Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | seen by a model, **not for training**: weights without a license |
 | YO cells, LEC vessels, one site | 2.6 and 5 um | (a) | not usable |
 
 Faults of cortex and white matter in the whole brain (plane numbers are 500 um voxels of the volume in RAS order):
@@ -347,7 +395,7 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 | Name the bands of the cortex in YO on the mid-surface of slab 127, and say where white matter starts | 4 | 20 |
 | Confirm the expansion per sample of mEhm and U01hm15x with the group that made the data | none | 10 |
 | Mark cells in YO at 2.6 um, in slabs 127 and 164 | 4 of 0.3 mm | 40 |
-| Check the border of cortex and white matter in slabs 24, 127 and 164 | 3 | 20 |
+| Check the border of cortex and white matter in slab 164 | 12 crops | 7 |
 | Check the brainstem labels, above all the ends of nigra, lemniscus and peduncle | 9 | 30 |
 | Check the HiP-CT cortex labels at fused sulci and in the insula | 6 | 20 |
 
@@ -357,5 +405,5 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 - My readings, my outlines and my judgment of overlays are not independent of each other.
 - Substantia nigra, optic tract, claustrum and hippocampus were seen in HiP-CT or light-sheet views and not labeled.
 - The expansion values rest on a nominal cut of 1 mm. For U01hm15x only the size of nuclei is known.
-- The illumination correction leaves slow brightness differences. The labels of slabs 24, 127 and 164 use the merged version
+- The illumination correction leaves slow brightness differences. The first labels of slabs 24, 127 and 164 use the merged version
   (allineate#235). The results on bands and vessels of slab 127 still use the version before the repair.

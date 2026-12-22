@@ -34,6 +34,19 @@ def put(name, lab, vox, org, names, **p):
         else p
     )
     p["anyzoom_commit"] = commit
+    U = {
+        "000108-MITU01-24_L5_cortex": "no: not usable. A person found 5 of 7 random border places off or wrong",
+        "000108-MITU01-127_L5_cortex": "no: not usable. A person found 5 of 7 random border places off or wrong",
+        "000108-MITU01-164_L5_cortex": "no: not checked by a person, do not use yet",
+    }
+    if name in U:
+        p["training_use"] = U[name]
+    elif name.startswith("ds002179"):
+        p["training_use"] = (
+            "with limits: cortex and white matter by a program that was scored on two other brains, with a one-voxel band of unknown at borders. Other classes: no, not checked by a person"
+        )
+    elif not p["training_use"].startswith("no"):
+        p["training_use"] = "no: not checked by a person, rests on the reading of a model"
     f = write_labels(O + name + ".ome.zarr", lab, vox, org, names, p, levels=3)
     rows.append(
         dict(

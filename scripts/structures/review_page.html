@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cortex border check</title>
+<style>
+:root{--bg:#1b1d20;--panel:#26292d;--text:#e8e9ea;--dim:#a9aeb4;--edge:#444a51;--line:#ff6a4d;--mine:#4fd1ff;--on:#f2c14e}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+header{display:flex;gap:10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+h1{font-size:17px;margin:0 8px 0 0}h2{font-size:20px;margin:0}
+button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--edge);border-radius:6px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--dim)}button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--mine);outline-offset:1px}
+button.on{background:var(--on);color:#1b1d20;border-color:var(--on)}
+#dots{display:flex;gap:3px;flex-wrap:wrap;margin-left:auto}#dots button{padding:0;width:22px;height:22px;font-size:11px;border-radius:4px}#dots .done{background:#3c5a46}#dots .now{outline:2px solid var(--on)}#dots .gap{width:8px}
+main{flex:1;min-height:0;padding:12px 14px}
+#judge{display:flex;gap:18px;height:100%}
+#stage{position:relative;height:100%;aspect-ratio:1;max-width:62vw;flex:none;align-self:flex-start}canvas{display:block;width:100%;height:100%;border-radius:4px;touch-action:none}
+#side>*{flex:none}
+#side{flex:1;min-width:300px;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-right:4px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.dim{color:var(--dim);font-size:14px}.doubt{background:#5a4420;border-radius:6px;padding:6px 10px;font-size:14px}
+#answers button{flex:1 1 40%;padding:10px;text-align:left}kbd{font:12px ui-monospace,monospace;border:1px solid var(--edge);border-radius:4px;padding:0 5px;margin-right:6px}.on kbd{border-color:#1b1d20}
+textarea{width:100%;background:var(--panel);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:8px;font:inherit}
+input[type=range]{flex:1;min-width:120px}label.row{font-size:14px}
+#small{width:100%;max-width:330px;height:auto}
+#map,#start,#end{height:100%;overflow:auto}#start,#end{max-width:760px}#start li{margin:5px 0}#mapbox{position:relative;max-width:calc((100vh - 170px)*var(--r));}#mapbox canvas{height:auto}
+.pin{position:absolute;transform:translate(-50%,-50%);padding:0;min-width:26px;height:26px;border-radius:13px;font-size:13px;background:#fff;color:#111;border:2px solid #111}.pin.d{background:var(--on)}.pin.done{background:#8fd6a6}
+</style></head><body>
+<header><h1>Cortex border check</h1><button data-go="start">Help</button><button data-go="map">Maps <kbd>M</kbd></button><button data-go="judge">Judge</button><button data-go="end">Copy my answers</button><span id="count" class="dim"></span><nav id="dots" aria-label="Places"></nav></header>
+<main>
+<section id="start">
+<h2>Is the line on the border between cortex and white matter?</h2>
+<p>A model drew this line in three light-sheet slabs of donor MITU01 (24, 127 and 164). Nobody has checked it yet. There are 36 places, 12 in each slab, which should take about 20 minutes.</p>
+<ol><li>Look at the line <b>inside the dashed circle</b>. The rest of the picture is there to help you find your way.</li>
+<li>Turn the line off and on with <kbd>L</kbd>, and change the stain with <kbd>S</kbd>. <kbd>C</kbd> colors the side that the model calls cortex.</li>
+<li>Answer with <kbd>1</kbd>right <kbd>2</kbd>off by a little <kbd>3</kbd>wrong <kbd>4</kbd>can't tell. Then press <kbd>→</kbd> for the next place.</li>
+<li>At the end, press "Copy my answers" and paste the text into the chat.</li></ol>
+<p><b>Right</b> means within about 0.2 mm, which is half the length of the short bar in the picture. <b>Off by a little</b> means that the line follows the border, but beside it. <b>Wrong</b> means that it follows something else.</p>
+<p>If you like, draw the correct line: press <kbd>D</kbd> and drag on the picture. This is optional.</p>
+<p><b>How the places were chosen.</b> The first 9 in each slab are random points along the line, at least 7 mm apart, chosen before anyone had looked at these pictures. The last 3 are places where the model doubts its own label. They are marked.</p>
+<p class="dim">The images are corrected for uneven light and show the surface halfway through the slab, at about 40 µm per pixel. The label was made at about 80 µm, so the line has small steps. A dotted gray line marks where the label stops, because the model did not know. Slab 24 is shown in LEC and NN, which can be up to about 0.3 mm apart; its YO image does not line up and is left out. Slab 127 has no NN, because the light correction refused it. Your answers stay in this browser.</p>
+<p><button data-go="judge" class="on">Start</button></p>
+</section>
+<section id="map" hidden><div class="row" id="maptabs" style="margin-bottom:8px"></div><div id="mapbox"><canvas id="mapc"></canvas></div><p class="dim">White: random. Yellow: doubtful. Green: answered. Click a number to open it.</p></section>
+<section id="judge" hidden><div id="stage"><canvas id="c" aria-label="Picture of the place"></canvas></div>
+<div id="side"><div class="row"><h2 id="title"></h2><button id="prev" aria-label="Previous place">←</button><button id="next" aria-label="Next place">→</button></div>
+<div id="doubt" class="doubt" hidden>The model doubts this one. It was not chosen at random.</div>
+<div id="answers" class="row"></div>
+<textarea id="note" rows="2" placeholder="Comment (optional)" aria-label="Comment"></textarea>
+<div class="row" id="stains"></div>
+<div class="row"><button id="bline"><kbd>L</kbd>Line</button><button id="bfill"><kbd>C</kbd>Color cortex</button><button id="bdraw"><kbd>D</kbd>Draw the right line</button><button id="undo">Undo</button></div>
+<label class="row">Darkest <input type="range" id="lo" min="0" max="250"></label><label class="row">Brightest <input type="range" id="hi" min="5" max="255"></label><div class="row"><button id="reset">Reset brightness</button></div>
+<canvas id="small" aria-label="Where this place is in the slab"></canvas></div></section>
+<section id="end" hidden><h2>Copy my answers</h2><p id="left"></p><p class="row"><button id="copy" class="on">Copy</button><span id="copied" role="status"></span></p><textarea id="out" rows="18" readonly aria-label="Your answers as text"></textarea><p><button id="wipe">Delete all my answers</button></p></section>
+</main>
+<script>
+const DATA=/*DATA*/null, A=['right','off a little','wrong',"can't tell"], T=['Right','Off by a little','Wrong',"Can't tell"], KEY='cortex-border-review-1', $=s=>document.querySelector(s), C=DATA.crops, F=DATA.field;
+let ans={}, at=0, view='start', showLine=true, fill=false, draw=false, stain={}, win={}, cur=null, mapAt=0, pics={}, armed=false;
+try{const s=JSON.parse(localStorage.getItem(KEY)||'{}');ans=s.ans||{};at=s.at||0}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({ans,at}))}catch(e){}}, a=id=>ans[id]||(ans[id]={}), slab=id=>DATA.slabs.find(s=>s.id===id), done=c=>ans[c.id]&&ans[c.id].v!=null;
+const pic=src=>pics[src]||(pics[src]=new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=src}));
+const gray={};async function pixels(src){if(gray[src])return gray[src];const i=await pic(src),k=document.createElement('canvas');k.width=i.width;k.height=i.height;const g=k.getContext('2d');g.drawImage(i,0,0);const d=g.getImageData(0,0,k.width,k.height).data,v=new Uint8Array(k.width*k.height);for(let q=0;q<v.length;q++)v[q]=d[4*q];return gray[src]={v,w:k.width,h:k.height}}
+function path(g,ls,k,ox=0,oy=0){g.beginPath();for(const l of ls){l.forEach((p,i)=>g[i?'lineTo':'moveTo']((p[0]-ox)*k,(p[1]-oy)*k))}g.stroke()}
+let turn=0;
+async function paint(){if(view!=='judge')return;const me=++turn,c=C[at],names=slab(c.slab).stains,st=stain[c.slab]||names[0],im=c.images[st],p=await pixels(im.src);if(me!==turn)return;const w=win[c.id+st]||[im.lo,im.hi],cv=$('#c'),n=Math.round(cv.clientWidth*(devicePixelRatio||1));cv.width=cv.height=n;const g=cv.getContext('2d'),k=document.createElement('canvas');k.width=p.w;k.height=p.h;const h=k.getContext('2d'),d=h.createImageData(p.w,p.h);for(let q=0;q<p.v.length;q++){d.data[4*q]=d.data[4*q+1]=d.data[4*q+2]=255*(p.v[q]-w[0])/Math.max(1,w[1]-w[0]);d.data[4*q+3]=255}h.putImageData(d,0,0);g.imageSmoothingQuality='high';g.drawImage(k,0,0,n,n);
+const s=n/F,u=n/700;g.lineJoin='round';if(fill){const m=await pic(c.lab);if(me!==turn)return;g.imageSmoothingEnabled=false;g.globalAlpha=.3;g.drawImage(m,0,0,n,n);g.globalAlpha=1}
+if(showLine){g.setLineDash([2*u,5*u]);g.lineWidth=1.6*u;g.strokeStyle='#c8ccd0';path(g,c.end,s);g.setLineDash([]);g.lineWidth=2.2*u;g.strokeStyle='#ff6a4d';path(g,c.line,s)}
+g.lineWidth=2.6*u;g.strokeStyle='#4fd1ff';path(g,[...((ans[c.id]||{}).d||[]),...(cur?[cur]:[])],s,c.x-F/2,c.y-F/2);
+g.setLineDash([8*u,8*u]);g.lineWidth=1.4*u;g.strokeStyle='rgba(255,255,255,.75)';g.beginPath();g.arc(n/2,n/2,1.5*s,0,7);g.stroke();g.setLineDash([]);
+g.fillStyle='rgba(0,0,0,.6)';g.fillRect(n-s-24*u,n-56*u,s+16*u,48*u);g.fillStyle='#fff';g.fillRect(n-s-16*u,n-18*u,s,4*u);g.fillRect(n-.4*s-16*u,n-28*u,.4*s,4*u);g.font=`${13*u}px system-ui`;g.fillText('1 mm; short: 0.4 mm',n-s-18*u,n-38*u,s+8*u);g.fillStyle='rgba(0,0,0,.6)';g.fillRect(8*u,8*u,64*u,26*u);g.fillStyle='#fff';g.font=`${16*u}px system-ui`;g.fillText(st,16*u,27*u);
+$('#lo').value=w[0];$('#hi').value=w[1]}
+async function mini(cv,s,wpx,mark){const i=await pic(s.img),k=wpx/s.w;cv.width=wpx;cv.height=s.h*k;const g=cv.getContext('2d');g.drawImage(i,0,0,cv.width,cv.height);g.lineWidth=wpx/1100;g.strokeStyle='#ff6a4d';if(!mark||showLine)path(g,s.line,k);if(mark){g.lineWidth=2;g.strokeStyle='#f2c14e';g.strokeRect((mark.x-F/2)*k,(mark.y-F/2)*k,F*k,F*k)}else{const m=10*k;g.fillStyle='#fff';g.fillRect(cv.width-m-20,cv.height-22,m,5);g.font='16px system-ui';g.fillText('10 mm',cv.width-m-20,cv.height-28)}}
+function render(){for(const v of ['start','map','judge','end'])$('#'+v).hidden=v!==view;const n=C.filter(done).length;$('#count').textContent=`${n} of ${C.length} answered`;
+[...$('#dots').children].filter(b=>b.dataset.i).forEach(b=>{const i=+b.dataset.i;b.className=(done(C[i])?'done ':'')+(i===at&&view==='judge'?'now':'')});
+if(view==='judge'){const c=C[at],r=ans[c.id]||{},names=slab(c.slab).stains;$('#title').textContent=`Slab ${c.slab}, place ${c.id.split('-')[1]} of 12`;$('#doubt').hidden=!c.doubt;$('#answers').innerHTML='';T.forEach((t,i)=>{const b=document.createElement('button');b.innerHTML=`<kbd>${i+1}</kbd>${t}`;b.className=r.v===i?'on':'';b.setAttribute('aria-pressed',r.v===i);b.onclick=()=>answer(i);$('#answers').append(b)});$('#note').value=r.c||'';$('#stains').innerHTML='<span class="dim"><kbd>S</kbd>Stain</span>';names.forEach(s=>{const b=document.createElement('button');b.textContent=s;b.className=(stain[c.slab]||names[0])===s?'on':'';b.onclick=()=>{stain[c.slab]=s;render()};$('#stains').append(b)});$('#bline').className=showLine?'on':'';$('#bdraw').className=draw?'on':'';$('#bfill').className=fill?'on':'';$('#c').style.cursor=draw?'crosshair':'default';$('#undo').disabled=!(r.d&&r.d.length);$('#prev').disabled=at===0;paint();mini($('#small'),slab(c.slab),660,c)}
+if(view==='map'){const s=DATA.slabs[mapAt];$('#maptabs').innerHTML='';DATA.slabs.forEach((q,i)=>{const b=document.createElement('button');b.textContent='Slab '+q.id+' ('+q.stains[0]+')';b.className=i===mapAt?'on':'';b.onclick=()=>{mapAt=i;render()};$('#maptabs').append(b)});$('#mapbox').style.setProperty('--r',s.w/s.h);mini($('#mapc'),s,1500);$('#mapbox').querySelectorAll('.pin').forEach(p=>p.remove());C.forEach((c,i)=>{if(c.slab!==s.id)return;const b=document.createElement('button');b.className='pin'+(c.doubt?' d':'')+(done(c)?' done':'');b.textContent=c.id.split('-')[1];b.style.left=100*c.x/s.w+'%';b.style.top=100*c.y/s.h+'%';b.onclick=()=>go(i);$('#mapbox').append(b)})}
+if(view==='end'){$('#out').value=text();const m=C.length-n;$('#left').textContent=m?`${m} ${m===1?'place has':'places have'} no answer yet. You can copy anyway.`:'All places have an answer.';$('#copied').textContent='';$('#wipe').textContent='Delete all my answers';armed=false}}
+function show(v){view=v;cur=null;if(v==='map')mapAt=DATA.slabs.findIndex(s=>s.id===C[at].slab);render()}
+function go(i){if(i>=C.length)return show('end');at=Math.max(0,i);draw=false;cur=null;view='judge';save();render()}
+function answer(i){const r=a(C[at].id);r.v=r.v===i?null:i;save();render()}
+function thin(l,e){if(l.length<3)return l;const[p,q]=[l[0],l[l.length-1]],L=Math.hypot(q[0]-p[0],q[1]-p[1]);let m=0,k=0;for(let i=1;i<l.length-1;i++){const d=L?Math.abs((q[0]-p[0])*(p[1]-l[i][1])-(p[0]-l[i][0])*(q[1]-p[1]))/L:Math.hypot(l[i][0]-p[0],l[i][1]-p[1]);if(d>m){m=d;k=i}}return m>e?[...thin(l.slice(0,k+1),e).slice(0,-1),...thin(l.slice(k),e)]:[p,q]}
+function text(){const o=['Cortex border check, version 1, labels of anyzoom#91. * = doubtful place. Lines are x,y in mm of the slab.'];for(const c of C){const r=ans[c.id]||{};if(r.v==null&&!r.c&&!(r.d&&r.d.length))continue;o.push(`${c.id}${c.doubt?'*':''} ${r.v==null?'no answer':A[r.v]}`+(r.c?` | ${r.c.replace(/\s+/g,' ').trim()}`:'')+(r.d&&r.d.length?' | line '+r.d.map(l=>l.map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join(' ')).join(' ; '):''))}const m=C.filter(c=>!done(c)).map(c=>c.id);o.push(m.length?'No answer: '+m.join(' '):'All answered.');return o.join('\n')}
+const pt=e=>{const b=$('#c').getBoundingClientRect(),c=C[at];return[c.x-F/2+(e.clientX-b.left)/b.width*F,c.y-F/2+(e.clientY-b.top)/b.height*F]};
+$('#c').onpointerdown=e=>{if(!draw)return;$('#c').setPointerCapture(e.pointerId);cur=[pt(e)]};$('#c').onpointermove=e=>{if(cur){cur.push(pt(e));paint()}};$('#c').onpointerup=$('#c').onpointercancel=()=>{if(!cur)return;if(cur.length>2){const r=a(C[at].id);(r.d=r.d||[]).push(thin(cur,.03));save()}cur=null;render()};
+$('#undo').onclick=()=>{const r=a(C[at].id);if(r.d)r.d.pop();save();render()};
+$('#bline').onclick=()=>{showLine=!showLine;render()};$('#bfill').onclick=()=>{fill=!fill;render()};$('#bdraw').onclick=()=>{draw=!draw;render()};$('#prev').onclick=()=>go(at-1);$('#next').onclick=()=>go(at+1);
+$('#note').oninput=e=>{a(C[at].id).c=e.target.value;save()};
+for(const k of ['lo','hi'])$('#'+k).oninput=()=>{const c=C[at],n=slab(c.slab).stains,id=c.id+(stain[c.slab]||n[0]);let l=+$('#lo').value,h=+$('#hi').value;if(h<l+5){if(k==='lo')l=h-5;else h=l+5}win[id]=[l,h];paint()};
+$('#reset').onclick=()=>{const c=C[at];delete win[c.id+(stain[c.slab]||slab(c.slab).stains[0])];paint()};
+$('#copy').onclick=async()=>{const o=$('#out');let ok=false;try{await navigator.clipboard.writeText(o.value);ok=true}catch(e){o.focus();o.select();try{ok=document.execCommand('copy')}catch(x){}}$('#copied').textContent=ok?'Copied. Paste it into the chat.':'Could not copy. Select the text below and copy it.'};
+$('#wipe').onclick=()=>{if(!armed){armed=true;$('#wipe').textContent='Press again to delete them all';return}ans={};at=0;save();render()};
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>show(b.dataset.go));
+C.forEach((c,i)=>{if(i&&C[i-1].slab!==c.slab){const s=document.createElement('span');s.className='gap';$('#dots').append(s)}const b=document.createElement('button');b.dataset.i=i;b.textContent=c.id.split('-')[1];b.title='Slab '+c.slab;b.setAttribute('aria-label',`Slab ${c.slab}, place ${c.id.split('-')[1]}`);b.onclick=()=>{b.blur();go(i)};$('#dots').append(b)});
+document.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.target.tagName==='TEXTAREA'){if(e.key==='Escape')e.target.blur();return}const k=e.key.toLowerCase(),range=e.target.type==='range';if(k==='m')return show(view==='map'?'judge':'map');if(view!=='judge')return;if(range&&k.startsWith('arrow'))return;if(k==='arrowright')go(at+1);else if(k==='arrowleft')go(at-1);else if('1234'.includes(k))answer(+k-1);else if(k==='l')$('#bline').click();else if(k==='c')$('#bfill').click();else if(k==='d')$('#bdraw').click();else if(k==='s'){const c=C[at],n=slab(c.slab).stains;stain[c.slab]=n[(n.indexOf(stain[c.slab]||n[0])+1)%n.length];render()}else return;e.preventDefault()});
+addEventListener('resize',()=>{if(view==='judge')paint()});render();
+</script></body></html>
