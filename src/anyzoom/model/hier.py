@@ -128,19 +128,34 @@ class HierEncoder(nn.Module):
         """Of each stage; the first stage already works on merged voxels."""
         return stage_strides(g["image"].shape[2:], g["patch"], len(self.channels) + 1)[1:]
 
+    def tables(self, crop, strides, spacing: torch.Tensor, level: torch.Tensor, modality: torch.Tensor) -> list[torch.Tensor]:
+        """All that depends on the voxel size and not on the image: for each stage the global token, and the cosines and sines
+        of the positions of its tokens and of the keys."""
+        token = self.token.expand(len(spacing), -1)
+        if self.cond is not None:
+            token = token + self.cond(spacing, level, self.cond.drop(modality))
+        whole = [math.prod(s[ax] for s in strides) for ax in range(3)]
+        key_um = token_centres_um([n // w for n, w in zip(crop, whole)], whole, spacing)
+        out, done = [], [1, 1, 1]
+        for rope, read, stride in zip(self.ropes, self.read, strides):
+            done = [a * b for a, b in zip(done, stride)]
+            own_um = token_centres_um([n // d for n, d in zip(crop, done)], done, spacing)
+            out += [read(token)[:, None], *rope.angles(own_um), *rope.angles(key_um)]
+        return out
+
     def forward(self, g: dict, visible: torch.Tensor | None = None) -> list[torch.Tensor]:
         """The output of every stage, finest first, for a group of samples (`MAE.forward`)."""
-        x, spacing = g["image"], g["spacing_um"]
+        x, strides = g["image"], self.strides(g)
         if self.rank_input:
             x = rank(x, visible)
         if visible is not None:
             x = x * visible
-        token = self.token.expand(len(x), -1)
-        if self.cond is not None:
-            token = token + self.cond(spacing, g["level"], self.cond.drop(g["modality"]))
-        strides = self.strides(g)
+        return self.compute(x, strides, self.tables(x.shape[2:], strides, g["spacing_um"], g["level"], g["modality"]), visible)
+
+    def compute(self, x: torch.Tensor, strides, tables: list[torch.Tensor],
+                visible: torch.Tensor | None = None) -> list[torch.Tensor]:
+        """`forward` for an image that is ranked and masked already, with the result of `tables`."""
         whole = [math.prod(s[ax] for s in strides) for ax in range(3)]
-        key_um = token_centres_um([n // w for n, w in zip(x.shape[2:], whole)], whole, spacing)
         out, done = [], [1, 1, 1]
         for i, stride in enumerate(strides):
             x = conv_zyx(x, self.merge[i], self.merge_z[i], stride)
@@ -149,11 +164,9 @@ class HierEncoder(nn.Module):
             if i == 0 and visible is not None:  # patches are larger than these tokens, so each is hidden or visible as a whole
                 shown = to_tokens(visible[:, :, ::stride[0], ::stride[1], ::stride[2]])
                 t = t * shown + self.hidden * (1 - shown)
-            own = self.read[i](token)[:, None]
-            ang = self.ropes[i].angles(token_centres_um(grid, done, spacing))
-            key_ang = self.ropes[i].angles(key_um)
+            token, cos, sin, key_cos, key_sin = tables[5 * i:5 * i + 5]
             for block in self.stages[i]:
-                t = block(t, grid, own, [w // d for w, d in zip(whole, done)], ang, key_ang)
+                t = block(t, grid, token, [w // d for w, d in zip(whole, done)], (cos, sin), (key_cos, key_sin))
             x = to_map(self.norms[i](t), grid)
             out.append(x)
         return out

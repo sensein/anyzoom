@@ -274,6 +274,17 @@ A full pool replaces its oldest blocks only as fast as trainers use them: `stora
 For half of the reads (`pool.context_share`) the filler also stores the surroundings of the blocks from a level with voxels
 four times as large, for samples with a context crop. `anyzoom pool` gives their size as `context_bytes`.
 
+`anyzoom export` writes the encoder of a finished run, or one with random weights, as ONNX graphs in 32 and 16 bits for a
+browser, and checks them against PyTorch (`src/anyzoom/export.py`). `scripts/webgpu_timing/run.mjs` times them with ONNX
+Runtime Web in headless Chromium and reports the time per tile and per view:
+
+```bash
+uv sync --extra train --extra export
+uv run anyzoom export -c configs/pilot.yaml -c configs/pilot1_vits_mae.yaml --out /tmp/vit_s   # or --encoder runs/.../encoder.pt
+npm install --prefix /tmp/web onnxruntime-web@1.31.1 playwright && npx --prefix /tmp/web playwright install chromium
+node scripts/webgpu_timing/run.mjs /tmp/vit_s --deps /tmp/web --out timing.json     # --node: WASM without a browser
+```
+
 Benchmarks print one JSON object per case, with host, job id, CPU count and commit:
 
 ```bash

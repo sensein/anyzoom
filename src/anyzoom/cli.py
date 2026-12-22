@@ -173,6 +173,32 @@ def cmd_bench_loader(args) -> int:
     return 0
 
 
+def cmd_export(args) -> int:
+    import json
+    from pathlib import Path
+
+    import torch
+
+    from .export import check, export, pool_crops
+    from .model import build_encoder, load_encoder
+    cfg = _cfg(args)
+    if args.encoder:
+        encoder, trained = load_encoder(args.encoder)
+        cfg.model, cfg.data = trained.model, trained.data
+    else:
+        torch.manual_seed(cfg.train.seed)
+        encoder = build_encoder(cfg.model, [g.patch for g in cfg.data.geometries])
+        print("no --encoder given: random weights, for timing and parity only")
+    out = Path(args.out)
+    manifest = export(encoder, cfg, out, args.precision or ["fp32", "fp16"], args.tokens)
+    if args.pool_crops:
+        rows = check(encoder, manifest, out, pool_crops(cfg, args.pool_crops))
+        print("\n".join(json.dumps(r) for r in rows))
+        if any(r["difference"] >= 1e-3 for r in rows if "fp32" in r["file"]):
+            return 1
+    return 0
+
+
 def cmd_bench_model(args) -> int:
     from .bench import bench_model
     bench_model(_cfg(args), args.size or ["vit_s", "vit_b", "vit_l"], seconds=args.seconds, max_batch=args.max_batch,
@@ -240,6 +266,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--start-batch", type=int, default=16)
     s.add_argument("--max-batch", type=int, default=4096)
     s.add_argument("--compile", choices=["both", "on", "off"], default="both")
+    s = add("export", cmd_export, help="write an encoder as ONNX graphs for a browser and check them; needs the extra `export`")
+    s.add_argument("--encoder", help="encoder.pt of a finished run; without it, random weights for the model in the config")
+    s.add_argument("--out", required=True, help="directory for the graphs, a manifest and test cases")
+    s.add_argument("--precision", action="append", choices=["fp32", "fp16"], default=[])
+    s.add_argument("--tokens", type=int, default=1024, help="tokens of the test case of a ViT")
+    s.add_argument("--pool-crops", type=int, default=0, help="also check this many crops per geometry from the block pool")
     args = p.parse_args(argv)
     return args.fn(args)
 
