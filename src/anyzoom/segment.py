@@ -20,6 +20,7 @@ import json
 import math
 import os
 import shutil
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,7 @@ from .sources.ngff import Pyramid, read_pyramid
 from .sources.slab import Slab, group_strips
 
 BLOCK = 256  # voxels per axis of a block, at least
+STALE_S = 1800  # a job that writes the coarser levels and has given no sign for so long was stopped
 
 
 @dataclass
@@ -283,15 +285,19 @@ def segment(job: Labeler, out: Path, record: dict, task: int = 0, of: int = 1, l
             last.result()
     if not all((marks / _mark(b)).exists() for b in job.blocks()):
         return False
+    busy = marks / "finishing"
     try:
-        (marks / "finishing").mkdir()  # by one job only
+        busy.mkdir()  # by one job only
     except FileExistsError:
-        return False
+        if time.time() - busy.stat().st_mtime < STALE_S:
+            log("another job writes the coarser levels")
+            return False
+        busy.touch()  # that job was stopped
     try:
-        _finish(job, group, record)
+        _finish(job, group, record, busy.touch)
         part.rename(out)
     except BaseException:
-        (marks / "finishing").rmdir()
+        busy.rmdir()
         raise
     shutil.rmtree(marks)
     log(f"wrote {out}")
@@ -323,8 +329,8 @@ def _create(job: Labeler, part: Path) -> None:
         shutil.rmtree(draft)
 
 
-def _finish(job: Labeler, group: zarr.Group, record: dict) -> None:
-    """Coarser levels, one block at a time, and the metadata."""
+def _finish(job: Labeler, group: zarr.Group, record: dict, alive=lambda: None) -> None:
+    """Coarser levels, one block at a time, and the metadata. Calls `alive` after each block."""
     voxel, sets, below = job.voxel, [_dataset("0", job.voxel, job.origin)], group["0"]
     for i, steps in enumerate(pyramid_steps(job.shape, job.voxel), 1):
         shape = [math.ceil(n / s) for n, s in zip(below.shape, steps)]
@@ -337,6 +343,7 @@ def _finish(job: Labeler, group: zarr.Group, record: dict) -> None:
             if x.any():
                 x = halved(x, steps, labels=True)
                 level[tuple(slice(o, o + n) for o, n in zip(b, x.shape))] = x
+            alive()
         voxel = voxel * steps
         sets.append(_dataset(str(i), voxel, job.origin))
         below = level

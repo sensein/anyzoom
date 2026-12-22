@@ -1,6 +1,7 @@
 """Labels of a whole volume from overlapping crops (issue 33)."""
 
 import json
+import os
 from dataclasses import asdict
 
 import numpy as np
@@ -102,6 +103,10 @@ def test_tasks_share_a_volume_and_a_stopped_job_goes_on(source, tmp_path):
     assert not sg.segment(again, parts, {}, 1, 2, log=lambda *_: None) and again.model.crops == 0  # nothing left to do
     with pytest.raises(ValueError, match="another job"):
         sg.segment(_job(src), parts, {"source": "other"}, log=lambda *_: None)
+    stopped = tmp_path / ".parts.done" / "finishing"
+    stopped.mkdir()
+    assert not sg.segment(_job(src), parts, {}, 0, 2, log=lambda *_: None)
+    os.utime(stopped, (0, 0))
     assert sg.segment(_job(src), parts, {}, 0, 2, log=lambda *_: None)
     a, b = (zarr.open_group(str(p), mode="r") for p in (whole, parts))
     assert np.array_equal(a["0"][:], b["0"][:]) and np.array_equal(a["density/cell/0"][:], b["density/cell/0"][:])
