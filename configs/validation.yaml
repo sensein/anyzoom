@@ -13,7 +13,7 @@ validation:
   - {id: 000108-MITU01-115, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-115_*", "*sub-MITU01_*_sample-115R*"]}
   - {id: 000108-MITU01-150, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-150_*", "*sub-MITU01_*_sample-150R*"]}
   - {id: 000108-MITU01h3-16, dandiset: "000108", patterns: ["*sub-MITU01h3_*_sample-16_*", "*sub-MITU01h3_*_sample-16R*"]}
-  # the same piece of tissue before and after further expansion
+  # the same piece of tissue, imaged twice
   - {id: 000108-mEhm-112O6R3, dandiset: "000108", patterns: ["*sub-mEhm_*_sample-112O6R3_*"]}
   - {id: 000108-U01hm15x-mEhm11206x15R3, dandiset: "000108", patterns: ["*sub-U01hm15x_*_sample-mEhm11206x15R3_*"]}
 

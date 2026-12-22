@@ -13,6 +13,7 @@ import json
 import os
 import tarfile
 import time
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from ..cache.fsutil import atomic_write_bytes, atomic_write_json, read_json
@@ -31,12 +32,13 @@ def pinned_names(pool_root: str | os.PathLike) -> set[str]:
 
 
 def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: bool = False, workers: int = 0,
-              log=print, data=None, crops: int = 2000) -> Path:
+              log=print, data=None, crops: int = 2000, exclude: list[str] | None = None) -> Path:
     """Pin the newest `shards` sealed shards of the pool (0: all). A list is never changed once written.
 
     With `check`, every block is read, and those without the data that their tissue mask promises (`faults.py`) are named in
     the list and left out of training. With `data`, the section of the config, the list also names `crops` validation crops
-    (`validation.py`).
+    (`validation.py`). Blocks of assets that match a pattern in `exclude` are named as left out, for data that are to stay in the
+    pool but not in this list.
     """
     root = Path(pool_root)
     out = pins_dir(root) / f"{name}.json"
@@ -52,13 +54,13 @@ def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: b
     if not found:
         raise ValueError(f"no sealed shards in {root}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    held = out.with_name(f"{name}.checking.json") if check or data else out  # keeps the shards in the pool meanwhile
+    held = out.with_name(f"{name}.checking.json") if check or data or exclude else out  # keeps the shards in the pool meanwhile
     atomic_write_json(held, {"version": 1, "created": time.time(), "shards": found})
     gone = [s["path"] for s in found if not (root / s["path"]).exists()]
     if gone:  # evicted between reading the manifest and writing the list
         held.unlink()
         raise RuntimeError(f"{len(gone)} shards were evicted meanwhile; run the command again")
-    if check or data:
+    if check or data or exclude:
         from ..validation import choose
         from .faults import find_blank
         pin = {"version": 1, "created": time.time(), "shards": found}
@@ -66,12 +68,29 @@ def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: b
             index = _scan(root, held)
             if check:
                 pin["left_out"], pin["check"] = find_blank(root, index, workers, log)
+            if exclude:
+                pin["excluded"] = _exclude(index, exclude, pin.setdefault("left_out", {}))
             if data:
                 pin["validation"], pin["validation_summary"] = choose(index, pin.get("left_out", {}), data, crops)
             atomic_write_json(out, pin)
         finally:
             held.unlink()
     return out
+
+
+def _exclude(index: list[list], patterns: list[str], left_out: dict[str, list[int]]) -> dict[str, int]:
+    """Add the blocks of matching assets to `left_out`. Returns the number of matching blocks per pattern; none is an error."""
+    count = dict.fromkeys(patterns, 0)
+    named = {(p, o) for p, v in left_out.items() for o in v}
+    for path, offset, _, meta in index:
+        hits = [p for p in patterns if fnmatchcase(meta.get("asset", ""), p)]
+        for p in hits:
+            count[p] += 1
+        if hits and (path, offset) not in named:
+            left_out.setdefault(path, []).append(offset)
+    if missing := [p for p, n in count.items() if not n]:
+        raise ValueError(f"no block matches {missing}; assets are named like {index[0][3].get('asset')!r}")
+    return count
 
 
 def check_pool(pool_root: str | os.PathLike, shards: int = 0, workers: int = 0, log=print, data=None,
