@@ -34,7 +34,7 @@ from ..heldout import HeldOut
 from ..pool.pins import read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
 from .augment import N_PARAMS, draw
-from .shapes import crop_shapes, draw_shape, spread
+from .shapes import crop_shapes, draw_shape, patch_for, spread
 
 # axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
 ORIENTATIONS = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}
@@ -115,8 +115,9 @@ def _resample(t: torch.Tensor, crop) -> torch.Tensor:
 
 
 def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis: str | None, zoom,
-               rng: np.random.Generator) -> tuple[torch.Tensor, np.ndarray]:
-    """Crop and resample one z, y, x block. Returns the crop and its voxel size in um, both thin axis first."""
+               rng: np.random.Generator) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
+    """Crop and resample one z, y, x block. Returns the crop, its voxel size in um and the position of its first corner in
+    um from the first corner of the block, all thin axis first."""
     order = ORIENTATIONS[thin_axis or "z"]
     x = np.transpose(block, order)
     vox = np.asarray(voxel, dtype=np.float64)[list(order)]
@@ -129,16 +130,31 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
         t = _resample(t, crop)
         if not full:  # do not mix no-data (0) into its neighbours
             t = torch.where(share > 0.5, t / share.clamp_min(0.5), torch.zeros_like(t))
-    return t, vox * np.array(region) / np.array(crop)
+    return t, vox * np.array(region) / np.array(crop), vox * np.array(origin)
 
 
-def pad_to(block: np.ndarray, shape, rng: np.random.Generator) -> np.ndarray:
-    """The block with voxels without data (0) around it where it is smaller than `shape`, at a random place."""
+def crop_context(context: dict, crop: list[int], thin_axis: str | None, centre_um) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
+    """A crop of the context around a point (z, y, x in um), with voxels without data (0) beyond its edge. Returns the crop,
+    its voxel size and the position of its first corner in um, thin axis first. The centre is off by at most half a voxel."""
+    order = list(ORIENTATIONS[thin_axis or "z"])
+    x = np.transpose(context["voxels"], order)
+    vox, origin = np.asarray(context["voxel_um"], float)[order], np.asarray(context["origin_um"], float)[order]
+    at = np.round((np.asarray(centre_um, float)[order] - origin) / vox - (np.array(crop) - 1) / 2).astype(int)
+    out = np.zeros(crop, np.float32)
+    a, b = np.maximum(at, 0), np.minimum(at + crop, x.shape)
+    if (b > a).all():
+        out[tuple(slice(i - o, j - o) for i, j, o in zip(a, b, at))] = x[tuple(slice(i, j) for i, j in zip(a, b))]
+    return torch.from_numpy(out), vox, origin + (at - 0.5) * vox
+
+
+def pad_to(block: np.ndarray, shape, rng: np.random.Generator) -> tuple[np.ndarray, list[int]]:
+    """The block with voxels without data (0) around it where it is smaller than `shape`, at a random place, and the number
+    of voxels added before it on each axis."""
     short = [max(m - n, 0) for n, m in zip(block.shape, shape)]
     if not any(short):
-        return block
+        return block, [0, 0, 0]
     before = [int(rng.integers(0, s + 1)) for s in short]
-    return np.pad(block, [(a, s - a) for a, s in zip(before, short)])
+    return np.pad(block, [(a, s - a) for a, s in zip(before, short)]), before
 
 
 def step_geometries(weights, seed: int, start: int, n: int) -> np.ndarray:
@@ -194,31 +210,63 @@ class _Crops:
         if self.packed:
             order = ORIENTATIONS[meta["thin_axis"] or "z"]
             crop, patch = draw_shape(g, [block.shape[i] for i in order], _voxel(meta), self.data.max_tokens, rng)
-            block = pad_to(block, [crop[order.index(i)] for i in range(3)], rng)
-        t, vox = crop_block(block, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng)
+            block, before = pad_to(block, [crop[order.index(i)] for i in range(3)], rng)
+        else:
+            before = [0, 0, 0]
+        t, vox, corner = crop_block(block, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng)
         modality = meta.get("modality", "unknown")
-        params = np.zeros(N_PARAMS, np.float32)
-        if self.augmented:
-            level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
-            params = draw(t, modality, self.data.augment, rng, level, meta.get("log_stats"), self.data.normalization)
-        return t, params, vox, meta["level"], self._mod(modality), block_id(meta), patch
+        context = meta.get("context") if self.data.context_prob and rng.random() < self.data.context_prob else None
+        seed = int(rng.integers(2**63))
+        level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
+        out = t, self._params(t, modality, level, meta, seed), vox, meta["level"], self._mod(modality), block_id(meta), patch
+        if not context:
+            return *out, None
+        order = list(ORIENTATIONS[meta["thin_axis"] or "z"])
+        # corner of the crop, in the frame in which the store gives the centres of voxels
+        corner = (np.array(meta["origin_um"]) - (np.array(before) + 0.5) * meta["voxel_um"])[order] + corner
+        centre = np.empty(3)
+        centre[order] = corner + vox * crop / 2
+        c, c_vox, c_corner = crop_context(context, g.crop, meta["thin_axis"], centre)
+        c_patch = patch_for(c_vox, g.crop[0]) if self.packed else g.patch
+        # the same seed, so that both crops are shown alike: the same window, polarity and defects
+        around = c, self._params(c, modality, context["level"], meta, seed), c_vox, context["level"], c_corner - corner, c_patch
+        return *out, around
+
+    def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed: int) -> np.ndarray:
+        if not self.augmented:
+            return np.zeros(N_PARAMS, np.float32)
+        return draw(t, modality, self.data.augment, np.random.default_rng(seed), level, meta.get("log_stats"),
+                    self.data.normalization)
 
     def collate(self, samples: list[tuple], g=None) -> dict:
-        """A batch of equal shapes; or, packed, `groups` of such batches, one per crop and patch shape."""
-        if not self.packed:
+        """A batch of equal shapes; or, for packed batches and with contexts, `groups` of such batches, one per shape of
+        crop, patch and context."""
+        if not self.packed and not self.data.context_prob:
             return self._stack(samples, g.name)
         same: dict[tuple, list[tuple]] = {}
         for s in samples:
-            same.setdefault((*s[0].shape, *s[-1]), []).append(s)
-        groups = [self._stack(same[k], "mixed") for k in sorted(same)]
-        return {"groups": groups, "geometry": "mixed", "block": torch.cat([b["block"] for b in groups])}
+            same.setdefault((*s[0].shape, *s[6], *((*s[7][0].shape, *s[7][5]) if s[7] else ())), []).append(s)
+        name = "mixed" if self.packed else g.name
+        groups = [self._stack(same[k], name) for k in sorted(same)]
+        return {"groups": groups, "geometry": name, "block": torch.cat([b["block"] for b in groups])}
 
     @staticmethod
     def _stack(samples: list[tuple], name: str) -> dict:
         """`image` holds raw intensities in half precision (11 significant bits), because the copy to the trainer's process
         takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them."""
-        imgs, params, spacing, level, modality, ids, patches = zip(*samples)
+        imgs, params, spacing, level, modality, ids, patches, around = zip(*samples)
+        context = {}
+        if around[0]:
+            c, c_params, c_spacing, c_level, offset, c_patch = zip(*around)
+            context["context"] = {
+                "image": torch.stack([x.clamp_max(65504).half() for x in c])[:, None],
+                "augment": torch.from_numpy(np.stack(c_params)),
+                "spacing_um": torch.tensor(np.stack(c_spacing), dtype=torch.float32),
+                "level": torch.tensor(c_level, dtype=torch.float32),
+                "offset_um": torch.tensor(np.stack(offset), dtype=torch.float32),  # its corner from that of the crop
+                "patch": torch.tensor(c_patch[0], dtype=torch.long)}
         return {
+            **context,
             "image": torch.stack([x.clamp_max(65504).half() for x in imgs])[:, None],
             "augment": torch.from_numpy(np.stack(params)),
             "spacing_um": torch.tensor(np.stack(spacing), dtype=torch.float32),
@@ -273,7 +321,7 @@ class PoolBatches(_Crops, IterableDataset):
                     last_list = time.monotonic()
                 # this worker's own shards first, then any shard: a small share may not hold every geometry
                 for path in prng.sample(shards, len(shards)) + prng.sample(all_shards, len(all_shards)):
-                    for block, meta in read_shard(path):
+                    for block, meta in read_shard(path, context=self.data.context_prob > 0):
                         g = meta.get("geometry")
                         # a pool whose shares differ from this run's must not fill memory with the other geometries
                         if g in buffers and len(buffers[g]) < 4 * self.target[g] and self.usable(block.shape, meta):
@@ -376,7 +424,11 @@ class PinnedBatches(_Crops, IterableDataset):
                     g = self.data.geometries[gi]
                     if held.get((gi, p), (-1,))[0] != b:
                         path, offset, size, meta = self.index[g.name][b]
-                        held[(gi, p)] = b, decode_block(read_at(path, offset, size), meta), meta
+                        block = decode_block(read_at(path, offset, size), meta)
+                        c = meta.get("context") if self.data.context_prob else None
+                        if c:
+                            meta = {**meta, "context": {**c, "voxels": decode_block(read_at(path, *c["at"]), c)}}
+                        held[(gi, p)] = b, block, meta
                     _, block, meta = held[(gi, p)]
                     rng = np.random.default_rng([self.seed, 3, step * self.global_batch + p])
                     samples.append(self.sample(block, meta, g, rng))
@@ -388,8 +440,12 @@ class PinnedBatches(_Crops, IterableDataset):
         if "groups" in parts[0]:
             same: dict[tuple, list[dict]] = {}
             for g in (g for p in parts for g in p["groups"]):
-                same.setdefault((*g["image"].shape[2:], *g["patch"].tolist()), []).append(g)
+                key = [n for x in (g, g.get("context")) if x for n in (*x["image"].shape[2:], *x["patch"].tolist())]
+                same.setdefault(tuple(key), []).append(g)
             groups = [PinnedBatches.join(same[k]) for k in sorted(same)]
-            return {"groups": groups, "geometry": "mixed", "block": torch.cat([g["block"] for g in groups])}
-        per_sample = ("image", "augment", "spacing_um", "level", "modality", "block")
-        return {k: torch.cat([p[k] for p in parts]) if k in per_sample else v for k, v in parts[0].items()}
+            return {"groups": groups, "geometry": parts[0]["geometry"], "block": torch.cat([g["block"] for g in groups])}
+        per_sample = ("image", "augment", "spacing_um", "level", "modality", "block", "offset_um")
+        out = {k: torch.cat([p[k] for p in parts]) if k in per_sample else v for k, v in parts[0].items()}
+        if "context" in out:
+            out["context"] = PinnedBatches.join([p["context"] for p in parts])
+        return out

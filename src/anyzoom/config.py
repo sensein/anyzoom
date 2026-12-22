@@ -144,6 +144,9 @@ class DataConfig:
     # its own crop size between `low` and `high`, and the patch follows from its voxel size (data/shapes.py).
     batching: str = "fixed"
     max_tokens: int = 1024  # per sample, with packed batches
+    # Probability that a sample from a block with a stored context (pool.context_share) also gets a context crop: same
+    # centre, size `crop`, voxels about four times as large.
+    context_prob: float = 0.0
     # Source voxels per crop voxel, log-uniform and the same on every axis. At least 1: a crop is never upsampled.
     zoom: list[float] = field(default_factory=lambda: [1.0, 2.0])
     # window: a random display window per crop. acquisition: log intensity relative to the tissue of its slab or scan.
@@ -191,6 +194,8 @@ class DataConfig:
     def validate(self) -> None:
         if not 1.0 <= self.zoom[0] <= self.zoom[1]:
             raise ValueError(f"data.zoom must satisfy 1 <= low <= high, got {self.zoom}; below 1 a crop is upsampled")
+        if not 0 <= self.context_prob <= 1:
+            raise ValueError(f"data.context_prob must be between 0 and 1, not {self.context_prob}")
         if self.batching not in ("fixed", "packed"):
             raise ValueError(f"data.batching must be fixed or packed, not {self.batching!r}")
         if self.normalization not in ("window", "acquisition"):
@@ -233,6 +238,9 @@ class ModelConfig:
     # tokens with a block-diagonal attention mask. The result is the same, the speed is not (anyzoom bench model).
     attention: str = "groups"
     pack_tokens: int = 1024
+    # With a context crop, the share of the visible tokens per level is drawn from a Dirichlet distribution with this
+    # concentration: 1 is uniform, large values split the tokens in proportion to the crops.
+    context_concentration: float = 1.0
     decoder_dim: int = 384
     decoder_depth: int = 4
     mask_ratio: float = 0.75

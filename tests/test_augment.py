@@ -133,7 +133,7 @@ def test_acquisition_uses_the_statistics_of_the_scan():
 def test_resampling_does_not_mix_in_no_data():
     block = np.full((8, 64, 64), 1000, np.uint16)
     block[:, :, :20] = 0
-    t, _ = crop_block(block, np.ones(3), [4, 32, 32], "z", [2.0, 2.0], np.random.default_rng(0))
+    t, *_ = crop_block(block, np.ones(3), [4, 32, 32], "z", [2.0, 2.0], np.random.default_rng(0))
     assert set(np.unique(t.numpy().round(2))) <= {0.0, 1000.0}
 
 
