@@ -88,6 +88,8 @@ optimistic. They show that a class is separable once found, not that it was foun
   region cortex already gives 0.74 to 0.77. With a margin of 1.5 mm around it, which also holds cortex that nobody labeled,
   cortex falls from 0.97 to 0.89 and 0.91 (fine blocks), and from 0.93 and 0.97 to 0.83 and 0.89 (`brain_fit.py`). The border
   error does not depend on this choice.
+- **At 600 um the cortex of I55 comes out slightly thin.** The review found that 11 % of the cortex drawn by people is called white
+  matter there.
 - I55 and I63 had been opened for the fine blocks before `brain_fit.py` existed. It was fixed on the unlabeled brain and frozen
   before it was scored. On that brain it also uses the deep nuclei of SynthSeg as a mask, which the scored runs did not.
 - `layers_fit.py` (fine blocks) and `brain_fit.py` (whole brain) are different programs. The program for HiP-CT
@@ -154,7 +156,8 @@ optimistic. They show that a class is separable once found, not that it was foun
 
 Thickness of all 11 YO slabs of `sub-mEhm` at level 5, one strip at a time, along the normal of the slab. The side files give a cut
 of 1000 um for every slab, so thickness in mm is the linear expansion if the cut was exact. MITU01 slabs of the same nominal cut
-measure 0.7 to 1.15 mm, so the uncertainty of each value is about 25 %.
+measure 0.55 to 0.90 mm with the same program (medians of 11 acquisitions). They are thinner than the nominal cut, so the factors
+of mEhm may be higher than the table says: about 2.7 to 4.3 if the cut was 0.75 mm, near the middle of that range.
 
 | Sample | Median thickness (um) | 10th to 90th percentile | Nuclei, against 14 um in MITU01 |
 | --- | --- | --- | --- |
@@ -172,6 +175,9 @@ measure 0.7 to 1.15 mm, so the uncertainty of each value is about 25 %.
 
 - Rounds 2 and 3 are expanded about 2.0 to 2.6 times and rounds 4 to 8 about 2.8 to 3.2 times. The number after R looks like the
   staining round, so the tissue seems to swell further between rounds. That is my reading of the names.
+- The strongest evidence does not depend on the cut: the reviewer of #74 measured that the ADO6 block grows along x from 21.6 mm
+  in R2 to 29.5 mm in R8, which is 1.37 times.
+- The ratios of the nuclei are lower bounds of the expansion.
 - Nuclei grow on all three axes (medians for ADO6R8: 34, 43 and 43 um), so this is not an error of the z spacing alone. The nuclei
   were measured by the reviewer of #74, with equivalent sphere diameters, 11 to 2,120 nuclei per sample.
 - **`sub-U01hm15x` is expanded too.** Its nuclei measure about 25 um (29 and 11 nuclei). The thickness cannot be measured, because
@@ -203,7 +209,7 @@ label images in the coordinates of their source, except where the table says oth
 
 | Label set | Voxel | Arm | Verdict |
 | --- | --- | --- | --- |
-| Whole ex vivo brain: cortex, white matter | 500 um | (a) | **usable.** Refitted after review; every 10th plane checked in three directions |
+| Whole ex vivo brain: cortex, white matter | 500 um | (a) | **usable, with the faults listed below.** Refitted after review; every 10th plane checked in three directions |
 | Whole ex vivo brain: caudate, putamen, pallidum, thalamus, ventricles, hippocampus with amygdala | 500 um | SynthSeg (b), unchanged | with limits: one specimen, checked by eye. The ventral striatum is split by a straight line, and part of the pallidum and of the upper caudate is missed |
 | HiP-CT hemisphere: cortex, white matter | 252 um | (a) | with limits: seen, never scored. Deep nuclei, ventricles, cerebellum and brainstem unknown |
 | HiP-CT slab: cortex, white matter | 189 um | (a) | with limits: cut faces unknown |
@@ -212,6 +218,18 @@ label images in the coordinates of their source, except where the table says oth
 | YO band and rim, on the curved mid-surface and not in source coordinates | 41 um | (a) | not usable until the layer is named |
 | Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | good by eye, **not for training**: weights without a license |
 | YO cells, LEC vessels, one site | 2.6 and 5 um | (a) | not usable |
+
+Faults of cortex and white matter in the whole brain (plane numbers are 500 um voxels of the volume in RAS order):
+
+- **Corrected on 22 December: the back of the corpus callosum was labeled cortex** (coronal 128 to 146, axial 117), with the fornix
+  and the septum, 4.0 mL in all. The review found it. The program used the callosum mask only to keep the callosum out of the rim.
+  Inside that mask, cortex is now white matter where I see white matter, and unknown elsewhere. The region and the
+  intensity limits were set by eye for this brain, so another brain needs its own. This step is not in the
+  scores against human labels above.
+- Corrected on the same day: a dark band under the pallidum was called white matter (0.9 mL). It is now unknown.
+- The last 8 to 10 mm of one occipital pole are unknown, because the image is too dim there. By the affine of the file this is
+  the left pole; the review called it the right one.
+- Gray matter under the septum and in the basal forebrain is counted as cortex.
 
 Leave a band of one voxel around every border unknown. That is the size of the error against human borders in MRI.
 
@@ -226,8 +244,9 @@ Leave a band of one voxel around every border unknown. That is the size of the e
 
 Segmento scored 0.90 on the five hippocampus cases, but that dataset is in its training data, so the number says nothing here.
 
-**Not run because of terms:** nnInteractive (CC BY-NC-SA weights), MedSAM2 (CC BY-SA weights). **Needs a decision:** Cellpose-SAM. Its
-weights are BSD-3, but the authors state that all Cellpose models are trained on CC BY-NC data. **Not run for lack of need or
+**Not run because of terms:** nnInteractive (CC BY-NC-SA weights), MedSAM2 (CC BY-SA weights). **Allowed, not run yet:** Cellpose-SAM,
+under the same terms as Segmento. Its weights are BSD-3, but the authors state that all Cellpose models are trained on CC BY-NC
+data, so its labels must carry that note. **Not run for lack of need or
 time:** SAM 2.1 (Apache-2.0), HippUnfold, the histological atlas tool of FreeSurfer.
 
 ## Where a person's time would help most

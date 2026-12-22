@@ -1,6 +1,6 @@
 # Ledger of issue #56: what was tried
 
-22 December 2026. Rows 36 to 42 follow the review of #74. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
+22 December 2026. Rows 36 to 44 follow the review of #74. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
 Programs are in `scripts/structures/`. They read and write below the directory in `ANYZOOM_LABELS`.
 
 | # | Image | Attempt | Result | Kept |
@@ -43,10 +43,12 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 36 | ds002179 brain | local two-class fit with the outermost cortex held as gray | lateral cortex right; the bright middle of the white matter flips to cortex | no |
 | 37 | same | white matter held where it is more than 9 mm from a surface | wrong: buried cortex in fused sulci is that deep | no |
 | 38 | same | as 36, each class following the one with more voxels nearby | whole regions flip together | no |
-| 39 | same | one gain field for both classes, started from the cortical rim (`classes.gray_and_white`) | seen on every 10th plane in three directions: good. Unknown: specks beside the deep nuclei, slivers in sulci, the dimmest 0.4 % | yes |
+| 39 | same | one gain field for both classes, started from the cortical rim (`classes.gray_and_white`) | seen on every 10th plane in three directions: good, but I missed the callosum (row 43). Unknown: specks beside the deep nuclei, slivers in sulci, the dimmest 0.4 % | yes |
 | 40 | hemispheres of DANDI:000026 at 480 to 600 um | the program of 39, frozen before scoring | human labels: cortex 0.93 (I55) and 0.97 (I63), 0.83 and 0.89 with a 1.5 mm margin; tuning specimens 0.94 and 0.91 | reported |
 | 41 | HiP-CT hemisphere | fluid, thin shells on cut faces, brainstem and the back of the atrium set to unknown | seen in 42 planes: good. A few small deep patches of cortex are still called white matter (planes 398, 416) | yes |
 | 42 | mEhm, U01hm15x | thickness of all slabs from single strips | mEhm 2.0 to 3.2 mm, different per sample; U01hm15x is cut by the scan | replaces the single factor |
+| 43 | ds002179 brain | cortex inside the callosum mask set to white matter where seen, else unknown. Reason: the review found the back of the callosum labeled cortex | 4.0 mL before, 0 after. Seen on coronal 100 to 260, with every 4th plane from 120 to 148, axial 105 to 123 and sagittal 118 to 142: callosum and fornix are white matter, cingulate cortex is intact | yes |
+| 44 | same | dark band under the pallidum, called white matter, set to unknown | seen in the views of row 43; 0.9 mL | yes |
 
 **Resources.** GPU: 0.37 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download. Disk: 30 GB, of which the labels take less than 10 MB.
 GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth).

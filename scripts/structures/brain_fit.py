@@ -71,5 +71,20 @@ if __name__ == "__main__":
     low = slow_mean(v, T, 8000 / 500, 0.0)
     r[np.isin(r, (1, 2)) & (low < 14.5)] = 0
     print("dim share of labeled cerebrum", (np.isin(q, (1, 2)) & (low < 14.5) & (far < 3000)).sum() / np.isin(q, (1, 2)).sum())
+    # the callosum has no cortical rim beside it to anchor the gain, so its back came out as cortex (found in review)
+    g = ndi.gaussian_filter(v.astype(np.float32), 1.0)
+    mid = np.zeros(v.shape, bool)
+    mid[85:135, 95:265, 95:172] = True
+    deepwm = (s == 1) & (ndi.distance_transform_edt(s != 2) * 500 > 2500)
+    r[(r == 2) & mid & (s == 1) & (g < 29.5)] = 1  # seen in the views: callosum
+    r[(r == 2) & ((mid & ~np.isin(s, (1, 2))) | deepwm)] = (
+        0  # fornix, septum, and what SynthSeg calls deep white matter against this fit
+    )
+    hole = mid & (r == 0) & (s == 1) & (g < 29.5) & (g > 17.0)
+    r[hole] = 1
+    pal = np.zeros(v.shape, bool)
+    pal[128:178, 160:218, 70:175] = True
+    r[(r == 1) & pal & (g < 18.5)] = 0  # below and in front of the pallidum: too dark for white matter here, so missed pallidum
+    print("cortex left inside the deep white matter of SynthSeg", int(((r == 2) & deepwm).sum()))
     np.save(W + "exv/fit2.npy", r)
     print(np.bincount(r.ravel()) * 0.125e-3)
