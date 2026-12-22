@@ -107,6 +107,18 @@ def test_a_list_names_crops_that_no_run_trains_on(tmp_path):
     assert len(list_shards(pool)) > 2
 
 
+def test_assets_can_be_left_out_of_one_list(tmp_path):
+    pool = _pool(tmp_path)
+    pin = write_pin(pool, "a", data=DataConfig(geometries=GEOMS), crops=12, exclude=["dandi:000108/sub-MITU01/*sample-21_*", MRI],
+                    check=True, workers=1, **QUIET)
+    listed = json.loads(pin.read_text())
+    assert listed["excluded"] == {"dandi:000108/sub-MITU01/*sample-21_*": 20, MRI: 20}
+    left = {m["asset"] for v in read_index(pool, pin, lambda *a: True).values() for *_, m in v}
+    assert left == {SLAB.format("MITU01", "20")} == {c["meta"]["asset"] for c in listed["validation"]}
+    with pytest.raises(ValueError, match="no block matches"):
+        write_pin(pool, "b", exclude=["sub-MITU01*"], **QUIET)
+
+
 CONFIG = """
 storage: {{root: {root}, max_bytes: 2GB, cache_bytes: 200MB, pool_bytes: 1GB, runs_reserve_bytes: 500MB, pack_bytes: 8MiB}}
 data:
