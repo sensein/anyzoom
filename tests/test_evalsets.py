@@ -113,3 +113,40 @@ def test_instances_keep_their_numbers(tmp_path):
     w = volume(tmp_path / "a", s, np.ones((16, 16, 16), np.uint8), 20.0, labels, 10.0).view(0, (0, 0, 0), (16, 16, 16))
     assert set(np.unique(w.instances)) == {0, 7, 300} and ((w.instances > 0) == (w.labels == 1)).all()
     assert (w.instances == 7).sum() == 64
+
+
+def test_a_tilted_label_file_lands_on_its_image(tmp_path):
+    """A small label block of a tilted scan: its place along the axes of the image comes from both affines."""
+    nib = pytest.importorskip("nibabel")
+    from anyzoom.convert import convert
+    rng = np.random.default_rng(0)
+    c, t = np.cos(np.radians(10)), np.sin(np.radians(10))
+    affine = np.eye(4)
+    affine[:3, :3] = np.array([[1, 0, 0], [0, c, -t], [0, t, c]]) * 0.12
+    affine[:3, 3] = [-20, 30, 5]
+    image = rng.integers(1, 1000, (40, 48, 56)).astype(np.int16)  # x, y, z
+    corner, size = np.array([5, 12, 20]), (16, 20, 24)
+    part = tuple(slice(a, a + n) for a, n in zip(corner, size))
+    labels = (1 + image[part] % 2).astype(np.uint8)
+    moved = affine.copy()
+    moved[:3, 3] += affine[:3, :3] @ corner
+    groups = []
+    for name, x, a in (("i", image, affine), ("l", labels, moved)):
+        im = nib.Nifti1Image(x, a)
+        im.header.set_xyzt_units("mm")
+        nib.save(im, tmp_path / f"{name}.nii.gz")
+        convert(tmp_path / f"{name}.nii.gz", tmp_path / name, labels=name == "l")
+        g = zarr.open_group(str(tmp_path / name), mode="r")
+        groups.append((g, read_pyramid(g)))
+    s = written(tmp_path, zero="unknown")
+    v = Volume(s, s.cases[0], *groups)
+    w = v.view(0, (0, 0, 0), (56, 48, 40))
+    want = np.zeros((40, 48, 56), int)
+    want[part] = labels
+    assert (w.known == (want.T > 0)).all() and (w.labels[w.known] == want.T[w.known]).all()
+    small = v.cached([0], margin_um=240)  # two voxels around the labels
+    shape = small.pyramid.spatial_shape(0)
+    assert shape == (28, 24, 20)
+    u = small.view(0, (0, 0, 0), shape)
+    assert (u.image == image.T[18:46, 10:34, 3:23]).all() and u.known.sum() == np.prod(size)
+    assert (u.labels[u.known] == labels.T.ravel()).all()

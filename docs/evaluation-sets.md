@@ -9,6 +9,7 @@ unknown origin is reported as **agreement**, because the labels can be wrong in 
 | Set | Image | Labels | Specimens | License | Labels made by | Labeled |
 | --- | --- | --- | --- | --- | --- | --- |
 | `subcortical_nuclei` | diffusion MRI, 0.4 mm, b=4000 mean divided by b=0 | ten subcortical nuclei | Ha1, Hb1 | CC-BY-4.0 | people (accuracy) | see below |
+| `cortical_layers` | FLASH MRI, 0.12 to 0.15 mm, a block around Brodmann areas 44 and 45 | white matter, infragranular and supragranular layers | 12: HCPA1, I38, I41, I46, I48, I52, I53, I58 to I62 | CC-BY-4.0 | people, with a program in between (accuracy) | counted for I46: 3.5, 3.5, and 2.9 cm3 |
 | `oct_vessels` | serial-sectioning OCT, 20 um | vessels | I46, one block of 6 mm | CC-BY-4.0 | people (accuracy) | 256,745 voxels (2.05 mm3) |
 | `uct_axons` | micro-CT, 0.36 um | axon segments | Hb1, one trim of 0.7 mm | CC-BY-4.0 | program (agreement) | 1,138 segments, 45 mm in total |
 | `hipct_fibers` | HiP-CT, 0.86 um | white-matter fibers | Hb1, internal capsule | CC-BY-4.0 | not stated (agreement) | not counted; 20 % of the voxels in one place |
@@ -28,9 +29,19 @@ Volumes of the subcortical nuclei in mm3:
 Each pair shows the image and the labels over it. Top: vessels in OCT; nuclei in Ha1. Middle: nuclei in Hb1; axon segments in
 micro-CT, projected over 17 um. Bottom: fibers in HiP-CT. Made with `anyzoom evalset --figure`, at the places in the files.
 
+![Layers over the image, specimen I46](figures/evaluation-cortical-layers.jpg)
+
+White matter, infragranular layers, and supragranular layers in I46. Outside the colored block nothing is labeled.
+
 ## Limits of each set
 
-- **`subcortical_nuclei`** is the only set with people's labels in more than one donor. With two donors a model can be adapted
+- **`cortical_layers`** has the most donors and is the set for label efficiency with intervals. People drew every tenth slice, a
+  program filled the slices between, and people corrected the result. Value 0 means that nobody looked, so false detections
+  outside the block are not counted. Large vessels in the sulci are inside the supragranular label. Six of the 18 labeled
+  specimens are left out: KC001 is donor MITU01 of DANDI:000108, which is in the pretraining pool, and on I55, I57, I63, I64 and
+  EXC022 the label agent calibrates its method (issue 56).
+
+- **`subcortical_nuclei`** covers deep structures that no other set has. With two donors a model can be adapted
   on one and tested on the other, in both directions. An interval over donors is not possible. The published paper lists ten
   nuclei per specimen, but the file of Hb1 has no pedunculopontine nucleus and no habenula.
 - **`oct_vessels`** is one region of one donor, and OCT is not among the pretraining sources. It tests transfer to an unseen
@@ -68,4 +79,5 @@ uv run anyzoom evalset -c configs/pilot.yaml                                    
 uv run --with pillow anyzoom evalset -c configs/pilot.yaml --name oct_vessels --figure vessels.jpg
 ```
 
-`supersynth` downloads images of 3 and 4 GB on first use and converts them, which needs about 10 GB of memory.
+`supersynth` and `cortical_layers` download images of 2.4 to 4.9 GB per specimen on first use and convert them once. That needs
+about 10 GB of memory for the smallest and an estimated 25 GB for the largest.
