@@ -463,7 +463,7 @@ def run_one(volumes: list[Volume], arm: str, encoder: Callable[[int], tuple[nn.M
     result, kept = score(model, views, views.tiles(test, plan.test_views), None, device, plan.batch, keep_views)
     s = volumes[0].set
     voxel = sample["spacing_um"][0].tolist()
-    shown = dict(zip(views.ontology.names, views.ontology.shown(voxel, plan.crop)))
+    shown = dict(zip(views.ontology.names, views.ontology.shown(voxel, plan.crop, s.modality)))
     return {"set": s.id, "arm": arm, "mode": mode, "fraction": fraction, "true_fraction": true, "seed": seed,
             "reference": describe(cfg.model.name), "init": getattr(first, "started_from", None),
             "encoder_sha256": getattr(first, "file_sha256", ""),

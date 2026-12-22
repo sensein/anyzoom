@@ -6,38 +6,52 @@
 # size_um   smallest and largest extent across the structure (diameter or thickness). It decides whether a view shows the
 #           structure as an outline, as a density, or not at all (src/anyzoom/ontology.py). An open end (null) means that a
 #           view inside the structure can still be labeled.
+# shape     ball (default), string or sheet. Long and flat structures can be followed at 1.5 voxels across, balls need 3
+#           (docs/structure-visibility.md, on views of this project).
+# seen_to_um  for an instrument, the largest voxel at which an outline was seen, in place of the rule for the size, where contrast
+#           decides and not size; 0: no outline was seen. From configs/structure_visibility.yaml: a model's readings of a few
+#           images, not an expert's.
 # source    where the size comes from; `derived` says how, when the source does not state the range itself.
 classes:
   - name: tissue
     term: UBERON:0000479
     label: tissue
-    size_um: [1500, null]
-    source: docs/pretraining-plan.md, Table C1
-    derived: visible at voxels of 0.25 to 1 mm, geometric mean 0.5 mm, times three voxels
+    size_um: [6100, null]
+    source: docs/structure-visibility.md
+    derived: outlined at voxels of 2 mm in HiP-CT and MRI of a whole hemisphere and a whole brain, times three voxels
   - name: cortex
     term: UBERON:0000956
     label: cerebral cortex
     parent: tissue
+    shape: sheet
     size_um: [1800, 4500]
     source: https://www.biorxiv.org/content/10.1101/580597v3.full  # Wagstyl et al., PLOS Biology 2020, Figure 3
   - name: white_matter
     term: UBERON:0002316
     label: white matter
     parent: tissue
-    size_um: [1500, null]
-    source: docs/pretraining-plan.md, Table C1
+    size_um: [6100, null]
+    source: docs/structure-visibility.md
     derived: as for tissue
   - &layer
     name: layer_1
     term: UBERON:0005390
     label: cortical layer I
     parent: cortex
+    shape: sheet
     size_um: [300, 750]
     source: https://www.biorxiv.org/content/10.1101/580597v3.full
     derived: a sixth of the thickness of the cortex; single layers differ from this
+    seen_to_um: {mri: 0, xray: 0}      # at 0.12 mm: two groups of layers in MRI, faint bands in HiP-CT; no finer voxels tried
   - {<<: *layer, name: layer_2, term: "UBERON:0005391", label: cortical layer II}
   - {<<: *layer, name: layer_3, term: "UBERON:0005392", label: cortical layer III}
-  - {<<: *layer, name: layer_4, term: "UBERON:0005393", label: cortical layer IV}
+  - <<: *layer
+    name: layer_4
+    term: UBERON:0005393
+    label: cortical layer IV
+    size_um: [200, 380]
+    source: docs/structure-visibility.md
+    derived: 5th to 95th percentile of the width of a band at 168 places in one YO slab, probably layer IV (confidence 0.6)
   - {<<: *layer, name: layer_5, term: "UBERON:0005394", label: cortical layer V}
   - {<<: *layer, name: layer_6, term: "UBERON:0005395", label: cortical layer VI}
   - name: nucleus_soma
@@ -54,7 +68,10 @@ classes:
     label: blood vessel
     parent: tissue
     countable: true
-    size_um: [4.9, 40]
-    # human cortex: lower quartile of the capillary diameter, and penetrating arterioles
+    shape: string
+    size_um: [4.9, 400]
+    # human cortex: lower quartile of the capillary diameter; upper end: the larger lumens in HiP-CT of the midbrain
+    # (docs/structure-visibility.md)
+    seen_to_um: {mri: 200, xray: 76, lightsheet: 10}
     source: https://www.zib.de/userpage//prohaska/2005/docs/Cassot_et_al_Microcirculation2006.pdf
     also: https://pmc.ncbi.nlm.nih.gov/articles/PMC3878164/

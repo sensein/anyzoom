@@ -14,7 +14,7 @@ import yaml
 
 BACKGROUND = -1  # looked at, and none of the classes that the source annotates
 UNKNOWN = -2  # not annotated, undecided or excluded
-MIN_VOXELS = 3  # an outline needs a structure of at least this many voxels across
+MIN_VOXELS = {"ball": 3.0, "string": 1.5, "sheet": 1.5}  # an outline needs a structure of at least this many voxels across
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,8 @@ class Class:
     derived: str = ""
     also: str = ""
     countable: bool = False
+    shape: str = "ball"
+    seen_to_um: dict[str, float] = field(default_factory=dict)  # modality -> largest voxel with an outline, in place of the rule
 
     @property
     def iri(self) -> str:
@@ -38,6 +40,10 @@ class Class:
         """The middle of the size range on a log scale, or its lower end when the range is open."""
         lo, hi = self.size_um
         return lo if hi is None else math.sqrt(lo * hi)
+
+    def outlined_to_um(self, modality: str = "") -> float:
+        """The largest voxel at which the structure still has an outline."""
+        return self.seen_to_um.get(modality, self.typical_um / MIN_VOXELS[self.shape])
 
 
 @dataclass
@@ -55,6 +61,8 @@ class Ontology:
                 raise ValueError(f"class {c.name}: size range {c.size_um}")
             if not c.source or ":" not in c.term:
                 raise ValueError(f"class {c.name} needs a term and a source for its size")
+            if c.shape not in MIN_VOXELS or any(v < 0 for v in c.seen_to_um.values()):
+                raise ValueError(f"class {c.name}: shape {c.shape!r}, seen_to_um {c.seen_to_um}")
             if c.parent and c.parent not in self.index:
                 raise ValueError(f"class {c.name}: unknown parent {c.parent!r}")
             self.ancestors(c.name)
@@ -112,23 +120,24 @@ class Ontology:
             row[inside[:, row == 0].any(1)] = 0
         return out
 
-    def shown(self, spacing_um, crop) -> list[str]:
+    def shown(self, spacing_um, crop, modality: str = "") -> list[str]:
         """What a view can show of each class: `outline`, `density` or `none`.
 
-        A structure is outlined when it is at least three voxels across and fits in the view. Countable structures below
-        that are given as a density. The voxel size that counts is the middle one of the three axes, so that thick sections
-        do not hide what is visible in plane; the view is as large as its smallest side, without the thin axis of a slab.
+        A structure is outlined when it is at least three voxels across, or 1.5 if it is long or flat, and fits in the view.
+        For a `modality` with a reading of its own (`seen_to_um`) that decides in place of the size. Countable structures at
+        coarser voxels are given as a density. The voxel size that counts is the middle one of the three axes, so that thick
+        sections do not hide what is visible in plane; the view is as large as its smallest side, without the thin axis of a slab.
         """
         voxel = sorted(float(s) for s in spacing_um)[1]
         thin = int(np.argmin(crop)) if min(crop) < max(crop) else -1  # the thin axis of planes and slabs
         view = min(float(s) * n for i, (s, n) in enumerate(zip(spacing_um, crop)) if i != thin)
         out = []
         for c in self.classes:
-            size = c.typical_um
-            if size >= MIN_VOXELS * voxel and (c.size_um[1] is None or size <= view):
+            fine = voxel <= c.outlined_to_um(modality)
+            if fine and (c.size_um[1] is None or c.typical_um <= view):
                 out.append("outline")
             else:
-                out.append("density" if c.countable and size < MIN_VOXELS * voxel else "none")
+                out.append("density" if c.countable and not fine else "none")
         return out
 
 

@@ -54,7 +54,7 @@ Reported with intervals and uncorrected p-values, as hints for the design and no
 - The references DINOv2 (frozen) and SwinUNETR (from random weights), on the same crops. They give a scale and are not candidates.
 - Checks without labels: agreement between neighboring levels, stability under changes of the display, and empty views.
 - Reconstruction loss on tissue of the held-out donor SChmi53 (light-sheet) and of Hb1 (HiP-CT), against the loss on the
-  validation crops of the training donors.
+  validation crops of the training donors at equal modality, geometry, and voxel size (`anyzoom transfer`).
 
 The first report has transformers only (runs 3a and 3b are postponed). It can say whether pretraining helps a transformer, and not
 whether a transformer is the better choice.

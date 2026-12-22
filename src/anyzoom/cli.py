@@ -202,6 +202,14 @@ def cmd_finetune(args) -> int:
     return 0
 
 
+def cmd_incontext_report(args) -> int:
+    from pathlib import Path
+
+    from .incontext import report
+    print(report([json.loads(p.read_text()) for p in sorted(Path(args.dir).glob("*.json")) if p.name != "settings.json"]))
+    return 0
+
+
 def cmd_incontext(args) -> int:
     from dataclasses import asdict
     from pathlib import Path
@@ -214,11 +222,6 @@ def cmd_incontext(args) -> int:
     from .fetchd import make_fetcher
     from .storage import Layout
     out = Path(args.out)
-    if args.report:
-        print(ic.report([json.loads(p.read_text()) for p in sorted(out.glob("*.json")) if p.name != "settings.json"]))
-        return 0
-    if not args.set:
-        raise SystemExit("--set is needed, except with --report")
     cfg, plan = _cfg(args), ft.plan_from(args.plan)
     s = load_sets()[args.set]
     s.require()
@@ -355,6 +358,34 @@ def _scale(item: str) -> tuple[str, list[float]]:
     if not pattern or len(f) not in (1, 3) or min(f) <= 0:
         raise SystemExit(f"--tissue-scale {item}: give PATTERN=F or PATTERN=Z,Y,X")
     return pattern, f * 3 if len(f) == 1 else f
+
+
+def cmd_transfer_draw(args) -> int:
+    from .fetchd import make_fetcher
+    from .transfer import ENTRIES, draw
+    cfg = _cfg(args)
+    fetcher = make_fetcher(cfg)
+    try:
+        path = draw(cfg, fetcher, args.entry or ENTRIES, args.blocks, args.crops, args.workers)
+    finally:
+        fetcher.close()
+    pin = json.loads(path.read_text())
+    print(json.dumps({"list": str(path), "check": pin["check"], "validation": pin["validation_summary"]}, indent=1))
+    return 0
+
+
+def cmd_transfer(args) -> int:
+    from pathlib import Path
+
+    import torch
+
+    from .transfer import score, table
+    results = []
+    for run in map(Path, args.runs):
+        results.append(score(run, args.device or ("cuda" if torch.cuda.is_available() else "cpu")))
+        (run / "transfer.json").write_text(json.dumps(results[-1], indent=1) + "\n")
+    print(table(results))
+    return 0
 
 
 def cmd_pin(args) -> int:
@@ -556,6 +587,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--tissue-scale", action="append", default=[], metavar="PATTERN=F",
                    help="the tissue of matching assets was expanded by this factor, or by z,y,x; for blocks stored without it")
     s.add_argument("--crops", type=int, default=2000, help="validation crops to choose (configs/validation.yaml)")
+    s = add("transfer-draw", cmd_transfer_draw, help="read blocks of held-out tissue and choose the crops for `transfer`, once")
+    s.add_argument("--entry", action="append", help="id in configs/heldout.yaml; repeat (default: as in docs/pilot-analysis.md)")
+    s.add_argument("--blocks", type=int, default=1500)
+    s.add_argument("--crops", type=int, default=1000)
+    s.add_argument("--workers", type=int, default=0, help="processes (default: all allotted cores)")
+    s = sub.add_parser("transfer", help="reconstruction loss of finished runs on held-out tissue, against their validation crops")
+    s.add_argument("runs", nargs="+", help="run directories; each gets a transfer.json")
+    s.add_argument("--device", default="", help="cuda or cpu (default: cuda if there is one)")
+    s.set_defaults(fn=cmd_transfer)
     s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")
     s.add_argument("--workers", type=int, default=0, help="processes (default: all allotted cores)")
@@ -625,7 +665,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--keep-weights", action="store_true", help="about 0.4 GB per run for a ViT-B")
     s.add_argument("--device", default="")
     s = add("incontext", cmd_incontext, help="labels from a few example views with a frozen encoder, without training")
-    s.add_argument("--set", help="an evaluation set (anyzoom evalset)")
+    s.add_argument("--set", required=True, help="an evaluation set (anyzoom evalset)")
     s.add_argument("--encoder", action="append", default=[], metavar="NAME=PATH", help="encoder.pt of a finished run")
     s.add_argument("--out", required=True, help="directory of the results; finished cells are skipped")
     s.add_argument("--views", type=int, nargs="+", default=[1, 2, 4, 8], help="numbers of example views")
@@ -635,8 +675,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--plan", nargs="+", default=[], metavar="KEY=VALUE", help="fields of finetune.Plan, e.g. level=1")
     s.add_argument("--export", metavar="DIR", help="write the views for another program and stop (scripts/segmento)")
     s.add_argument("--score", metavar="NAME=DIR", help="score the labels that another program has written there")
-    s.add_argument("--report", action="store_true", help="print the tables of the results in --out")
     s.add_argument("--device", default="")
+    s = sub.add_parser("incontext-report", help="tables of all results in a directory of anyzoom incontext")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_incontext_report)
     s = add("segment", cmd_segment, help="label a whole volume with a decoder of anyzoom finetune, as an OME-Zarr label image")
     s.add_argument("--encoder", required=True, help="encoder.pt that the decoder was trained on")
     s.add_argument("--decoder", required=True, help="NAME.pt of anyzoom finetune --keep-weights, with NAME.json beside it")
