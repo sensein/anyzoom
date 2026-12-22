@@ -49,6 +49,7 @@ from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
 from ..sources.slab import Slab, SlabAsset, group_strips
+from ..storage import FileSystemFullError, check_free
 from ..timing import StageClock
 from .shards import PoolPinnedError, ShardWriter, block_codec, encode_block, samples_drawn
 from .tissue import MaskStore, tissue_fraction
@@ -482,6 +483,7 @@ class Filler:
             signal.signal(sig, lambda *_: self.stop.set())
 
     def run(self, max_blocks: int = 0, log=print) -> None:
+        check_free(self.cfg)
         t0 = time.time()
         readers = max(1, self.cfg.pool.readers)
         with ThreadPoolExecutor(max_workers=readers) as pool:
@@ -518,6 +520,11 @@ class Filler:
                     rate = self.blocks / (time.time() - t0)
                     log(f"blocks {self.blocks} ({rate:.1f}/s), pool {self.writer.sealed_bytes / 1e9:.1f} GB, "
                         f"fetch {self.sampler.fetcher.counts}")
+                    try:
+                        check_free(self.cfg)
+                    except FileSystemFullError as exc:
+                        log(f"filler stopped: {exc}")
+                        break
             for _, fut in pending:
                 fut.cancel()
         self.writer.seal()

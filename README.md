@@ -292,7 +292,8 @@ four times as large, for samples with a context crop. `anyzoom pool` gives their
 
 `anyzoom export` writes the encoder of a finished run, or one with random weights, as ONNX graphs in 32 and 16 bits for a
 browser, and checks them against PyTorch (`src/anyzoom/export.py`). `scripts/webgpu_timing/run.mjs` times them with ONNX
-Runtime Web in headless Chromium and reports the time per tile and per view:
+Runtime Web in headless Chromium and reports the time per tile and per view (results in
+[docs/webgpu-timing.md](docs/webgpu-timing.md)):
 
 ```bash
 uv sync --extra train --extra export

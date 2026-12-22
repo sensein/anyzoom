@@ -16,11 +16,12 @@ writer enforces its own cap without coordinating with the others, and the total 
 from __future__ import annotations
 
 import os
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 from .cache.packstore import cache_stats
-from .config import Config, resolve_path
+from .config import FREE_CHECK_ABOVE, Config, resolve_path
 from .pool.shards import pool_stats
 
 
@@ -71,6 +72,21 @@ class Layout:
                 p.mkdir(parents=True, exist_ok=True)
         finally:
             os.umask(old)
+
+
+class FileSystemFullError(OSError):
+    pass
+
+
+def check_free(cfg: Config) -> None:
+    """FileSystemFullError if `max_bytes` allows more than 2 TB while the file system has less than `min_free_bytes` free."""
+    sizes, root = cfg.storage.sizes(), Layout.from_config(cfg).root
+    if sizes["max_bytes"] <= FREE_CHECK_ABOVE:
+        return
+    free = shutil.disk_usage(root).free
+    if free < sizes["min_free_bytes"]:
+        raise FileSystemFullError(f"{free / 1e12:.1f} TB are free on the file system of {root}, less than "
+                                  f"{sizes['min_free_bytes'] / 1e12:.0f} TB. Lower storage.max_bytes to 2TB or less")
 
 
 def dir_bytes(path: Path) -> int:

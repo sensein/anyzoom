@@ -65,3 +65,19 @@ def test_overrides_may_follow_options(monkeypatch):
     for wrong in ("--nope", "nope"):
         with pytest.raises(SystemExit):
             cli.main(["storage", "a.b=1", *smoke, wrong])
+
+
+def test_more_than_2_tb_needs_free_space(tmp_path, monkeypatch):
+    import collections
+
+    from anyzoom import storage
+    big = [f"storage.root={tmp_path}", "storage.max_bytes=5TB"]
+    free = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda p: free(400e12, 385e12, 15e12))
+    storage.check_free(load_config(overrides=big[:1]))
+    with pytest.raises(storage.FileSystemFullError, match="15.0 TB are free"):
+        storage.check_free(load_config(overrides=big))
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda p: free(400e12, 375e12, 25e12))
+    storage.check_free(load_config(overrides=big))
+    with pytest.raises(ValueError, match="at most"):
+        load_config(overrides=["storage.max_bytes=6TB"]).storage.validate()
