@@ -377,7 +377,9 @@ node scripts/webgpu_timing/run.mjs /tmp/vit_s --deps /tmp/web --out timing.json 
 
 Labeled sets for evaluation are listed in [docs/evaluation-sets.md](docs/evaluation-sets.md) and read by `anyzoom evalset`.
 `anyzoom finetune` compares a pretrained encoder with the same architecture from random weights at several label fractions
-([docs/label-efficiency.md](docs/label-efficiency.md)).
+([docs/label-efficiency.md](docs/label-efficiency.md)). `anyzoom incontext` measures how well frozen features carry labels from a few
+example views to another acquisition, without training, and compares this with Segmento
+([docs/incontext-evaluation.md](docs/incontext-evaluation.md)).
 
 `anyzoom segment` labels a whole volume with a decoder that `anyzoom finetune --keep-weights` has trained:
 
