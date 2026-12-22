@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import sys
 
@@ -198,6 +199,74 @@ def cmd_finetune(args) -> int:
         result, kept, model = ft.run_one(volumes, arm, arms[arm], split, f, seed, mode, plan, device)
         ft.write_run(out, name, result, kept, model if args.keep_weights else None)
         print(f"  test Dice {result['test']['mean_dice']:.3f} with {result['train_units']} units", flush=True)
+    return 0
+
+
+def cmd_incontext(args) -> int:
+    from dataclasses import asdict
+    from pathlib import Path
+
+    import torch
+
+    from . import finetune as ft
+    from . import incontext as ic
+    from .evalsets import load_sets
+    from .fetchd import make_fetcher
+    from .storage import Layout
+    out = Path(args.out)
+    if args.report:
+        print(ic.report([json.loads(p.read_text()) for p in sorted(out.glob("*.json")) if p.name != "settings.json"]))
+        return 0
+    if not args.set:
+        raise SystemExit("--set is needed, except with --report")
+    cfg, plan = _cfg(args), ft.plan_from(args.plan)
+    s = load_sets()[args.set]
+    s.require()
+    if s.not_loadable or len(s.cases) < 2:
+        raise SystemExit(f"{s.id}: {s.not_loadable or 'labels of one acquisition only, so examples and targets would share it'}")
+    arms = {}
+    for item in args.encoder:
+        name, _, path = item.partition("=")
+        if not path or name.endswith("-scratch"):
+            raise SystemExit(f"--encoder {item}: give NAME=PATH")
+        arms[name], arms[name + "-scratch"] = ft.encoder_from(path, cfg), ft.scratch_of(path)
+    arms = arms or ft.arms_of(cfg)
+    levels = sorted({plan.level, *(plan.level + x for x in args.example_level)})
+    fetcher = make_fetcher(cfg, mode="direct")
+    try:
+        volumes = []
+        for c in s.cases:
+            v = s.open(c.specimen, fetcher, Layout.from_config(cfg).converted)
+            if levels[0] < 0 or levels[-1] >= len(v.pyramid.levels):
+                raise SystemExit(f"{c.image} has the levels 0 to {len(v.pyramid.levels) - 1}, not all of {levels}")
+            volumes.append(v.cached(levels, max(plan.crop) * max(v.pyramid.levels[levels[-1]].voxel_um)))
+    finally:
+        fetcher.close()
+    if args.export:
+        print(f"{ic.export(volumes, plan, Path(args.export), args.views, args.draws, cfg)} cells written to {args.export}")
+        return 0
+    if args.score:
+        name, _, folder = args.score.partition("=")
+        results = ic.score_files(volumes, Path(folder), name, cfg)
+        for i, r in enumerate(results):
+            ft.write_run(out, f"{s.id}-{name}-{i}", r, [])
+        print(f"{len(results)} results of {name}")
+        return 0
+    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    out.mkdir(parents=True, exist_ok=True)
+    chosen = out / "settings.json"
+    if not chosen.exists():
+        best, tried = ic.tune(volumes, arms, plan, device)
+        chosen.write_text(json.dumps({"set": s.id, "encoders": sorted(arms), "chosen": asdict(best), "tried": tried}, indent=1))
+    settings = ic.Settings(**json.loads(chosen.read_text())["chosen"])
+    scope, parts = ic.splits(volumes, ft.units_of(volumes, plan)[0])
+    for arm, i, n, d, shift in itertools.product(arms, range(len(parts)), args.views, range(args.draws), args.example_level):
+        name = f"{s.id}-{arm}-n{n}-d{d}-level{shift:+d}-{i}"
+        if (out / f"{name}.json").exists():
+            continue
+        r = ic.run_one(volumes, arm, arms[arm], parts[i], scope, n, d, plan, settings, device, shift)
+        ft.write_run(out, name, r, [])
+        print(f"{name}: Dice {r['test']['mean_dice']:.3f}", flush=True)
     return 0
 
 
@@ -542,6 +611,19 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--of", type=int, default=1)
     s.add_argument("--list", action="store_true", help="print the cells of this part and stop")
     s.add_argument("--keep-weights", action="store_true", help="about 0.4 GB per run for a ViT-B")
+    s.add_argument("--device", default="")
+    s = add("incontext", cmd_incontext, help="labels from a few example views with a frozen encoder, without training")
+    s.add_argument("--set", help="an evaluation set (anyzoom evalset)")
+    s.add_argument("--encoder", action="append", default=[], metavar="NAME=PATH", help="encoder.pt of a finished run")
+    s.add_argument("--out", required=True, help="directory of the results; finished cells are skipped")
+    s.add_argument("--views", type=int, nargs="+", default=[1, 2, 4, 8], help="numbers of example views")
+    s.add_argument("--draws", type=int, default=3)
+    s.add_argument("--example-level", type=int, nargs="+", default=[0], metavar="N",
+                   help="levels of the examples relative to the targets, e.g. -1 0 1")
+    s.add_argument("--plan", nargs="+", default=[], metavar="KEY=VALUE", help="fields of finetune.Plan, e.g. level=1")
+    s.add_argument("--export", metavar="DIR", help="write the views for another program and stop (scripts/segmento)")
+    s.add_argument("--score", metavar="NAME=DIR", help="score the labels that another program has written there")
+    s.add_argument("--report", action="store_true", help="print the tables of the results in --out")
     s.add_argument("--device", default="")
     s = add("segment", cmd_segment, help="label a whole volume with a decoder of anyzoom finetune, as an OME-Zarr label image")
     s.add_argument("--encoder", required=True, help="encoder.pt that the decoder was trained on")
