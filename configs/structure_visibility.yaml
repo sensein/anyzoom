@@ -1,0 +1,92 @@
+# Which structures can be seen in which sample, at which voxel size and display setting, and whether a label of them can be
+# trained on. Explained in docs/structure-visibility.md. Every "visual" entry is a model's reading of the image. It is not an
+# expert's annotation, and no confidence below is an accuracy.
+#
+# voxel_um     smallest and largest voxel (in-plane) at which the structure was looked at and identified
+# lost_um      the next coarser voxel at which it could not be identified, or null when no such level was seen
+# display      the setting that showed it best: window in the image's own intensities, gamma, and what was averaged
+# separation   auc: of the voxels inside against those around it, by voxel size; display: [with this window, with the full range]
+# verdict      usable | with limits | not usable, as a training label
+version: 1
+date: "2026-12-22"
+structures:
+  tissue: {term: "UBERON:0000479", in_ontology: true}
+  cortex: {term: "UBERON:0000956", in_ontology: true}
+  white_matter: {term: "UBERON:0002316", in_ontology: true}
+  infragranular_layers: {term: "UBERON:0000956", part: "the inner of the two layer groups in the labels of DANDI:000026", size_um: [1300, 1610], size_note: "medians of 4 brains, human labels, BA 44/45"}
+  supragranular_layers: {term: "UBERON:0000956", part: "the outer of the two layer groups in the labels of DANDI:000026; which of them holds layer IV was not checked", size_um: [990, 1300], size_note: "medians of 4 brains, human labels, BA 44/45"}
+  mid_cortical_band: {term: "UBERON:0005393", part: "bright band in YO, probably layer IV", size_um: [200, 380], size_note: "5th to 95th percentile of its width at 168 places, one slab"}
+  nucleus_soma: {term: "CL:0000000", in_ontology: true}
+  vessel_segment: {term: "UBERON:0001981", in_ontology: true}
+  red_nucleus: {term: "UBERON:0001947"}
+  substantia_nigra: {term: "UBERON:0002038"}
+  periaqueductal_gray: {term: "UBERON:0003040"}
+  inferior_olive: {term: "UBERON:0002127"}
+  pyramid: {term: "UBERON:0005159"}
+  mammillary_body: {term: "UBERON:0002206"}
+  inferior_colliculus: {term: "UBERON:0001946"}
+  superior_cerebellar_peduncle: {term: "UBERON:0002150"}
+  medial_lemniscus: {term: "UBERON:0003002"}
+  cerebral_crus: {term: "UBERON:0002631"}
+  oculomotor_nerve: {term: "UBERON:0001643"}
+  caudate_nucleus: {term: "UBERON:0001873"}
+  putamen: {term: "UBERON:0001874"}
+  globus_pallidus: {term: "UBERON:0001875"}
+  thalamus: {term: "UBERON:0010225"}
+  claustrum: {term: "UBERON:0002023"}
+samples:
+  mri_brainstem: {modality: mri, dandiset: "000243", path: sub-S01/anat/sub-S01_T2w.ome.zarr, zarr: 7723d02f-1f71-4553-a7b0-47bda1ae8b42, specimens: 1}
+  mri_brain: {modality: mri, source: "openneuro:ds002179 v1.1.0, sub-EXC004, synthesized FLASH25, 500 um", license: CC0, specimens: 1}
+  mri_blocks: {modality: mri, source: "DANDI:000026 derivatives/EPIC, flip-angle volumes of I64, I57, EXC022 (method chosen) and I55, I63 (reported)", license: CC-BY-4.0, specimens: 5}
+  hipct_hemisphere: {modality: xray, dandiset: "001278", path: sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_XPCT.ome.zarr, zarr: 2b5428c6-b667-40c6-a257-61973cff5005, specimens: 1}
+  hipct_slab: {modality: xray, dandiset: "001278", path: derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi+posteriorSlab_acq-overview_desc-masked_XPCT.ome.zarr, zarr: d412b664-ebbb-43b8-9721-0819c9e893da, specimens: 1}
+  hipct_midbrain: {modality: xray, dandiset: "001278", path: sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-zoom1_XPCT.ome.zarr, zarr: 715f7747-f166-4204-958f-051e0413ad80, specimens: 1}
+  hipct_block: {modality: xray, dandiset: "001278", path: sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-overview_XPCT.ome.zarr, zarr: 6c709842-7ed5-4674-8e57-72afb4cd3b59, specimens: 1}
+  lsm_yo: {modality: lightsheet, dandiset: "000108", path: sub-MITU01/ses-20210720h20m19s32/micr/sub-MITU01_ses-20210720h20m19s32_sample-127_stain-YO_run-1_SPIM.ome.zarr, specimens: 1}
+  lsm_nn: {modality: lightsheet, dandiset: "000108", path: sub-MITU01/ses-20210720h20m19s32/micr/sub-MITU01_ses-20210720h20m19s32_sample-127_stain-NN_run-1_SPIM.ome.zarr, specimens: 1}
+  lsm_lec: {modality: lightsheet, dandiset: "000108", path: sub-MITU01/ses-20210720h20m19s32/micr/sub-MITU01_ses-20210720h20m19s32_sample-127_stain-LEC_run-1_SPIM.ome.zarr, specimens: 1}
+  lsm_mehm: {modality: lightsheet, dandiset: "000108", path: sub-mEhm/ses-20220924h14m39s16/micr/sub-mEhm_ses-20220924h14m39s16_sample-ADO6R8_stain-YO_run-1_SPIM.ome.zarr, specimens: 1}
+entries:
+  # --- MRI ---
+  - {structure: cortex, sample: mri_blocks, voxel_um: [120, 150], lost_um: null, display: "tissue window (2nd to 99.8th percentile), gamma 1", evidence: visual+measured, confidence: 0.97, verdict: usable,
+     human_truth: {specimens: 2, dice: [0.968, 0.971], gray_white_border_median_mm: [0.15, 0.12]}, why: "one voxel from the human gray/white border in two specimens that were not used to choose the method; 0.88 in the specimen embedded in gray medium"}
+  - {structure: infragranular_layers, sample: mri_blocks, voxel_um: [120, 150], lost_um: null, display: "narrow gray-matter window after 120 um smoothing, gamma 1", evidence: visual+measured, confidence: 0.85, verdict: with limits,
+     human_truth: {specimens: 2, dice_without_examples: [0.733, 0.635], dice_after_three_examples: [0.837, 0.865]}, why: "the border between the layer groups depends on a convention that had to be learned from three human examples"}
+  - {structure: supragranular_layers, sample: mri_blocks, voxel_um: [120, 150], lost_um: null, display: "narrow gray-matter window after 120 um smoothing, gamma 1", evidence: visual+measured, confidence: 0.85, verdict: with limits,
+     human_truth: {specimens: 2, dice_without_examples: [0.794, 0.736], dice_after_three_examples: [0.831, 0.867]}, why: "as for the infragranular layers"}
+  - {structure: cortex, sample: mri_brain, voxel_um: [500, 1000], lost_um: 3000, display: "10 to 42, gamma 1", evidence: visual, confidence: 0.95, verdict: usable, why: "refitted border follows the image; at 2 mm only the outline of gyri remains"}
+  - {structure: white_matter, sample: mri_brain, voxel_um: [500, 2000], lost_um: null, display: "10 to 42, gamma 1", evidence: visual, confidence: 0.95, verdict: usable, why: "as for cortex; thin gyral blades are lost from 2 mm"}
+  - {structure: caudate_nucleus, sample: mri_brain, voxel_um: [500, 1000], lost_um: null, display: "8 to 44, gamma 1", evidence: visual, confidence: 0.95, verdict: usable, why: "SynthSeg border follows the image in every view looked at"}
+  - {structure: putamen, sample: mri_brain, voxel_um: [500, 1000], lost_um: null, display: "8 to 44, gamma 1", evidence: visual, confidence: 0.9, verdict: usable, why: "as for the caudate; the border to the external capsule is soft"}
+  - {structure: globus_pallidus, sample: mri_brain, voxel_um: [500, 2000], lost_um: null, display: "8 to 44, gamma 1", evidence: visual, confidence: 0.9, verdict: usable, why: "dark, clearly bounded"}
+  - {structure: thalamus, sample: mri_brain, voxel_um: [500, 1000], lost_um: null, display: "8 to 44, gamma 1", evidence: visual, confidence: 0.85, verdict: with limits, why: "the lateral border to the internal capsule is not sharp in this contrast"}
+  - {structure: red_nucleus, sample: mri_brainstem, voxel_um: [50, 1570], lost_um: null, display: "8170 to 14480, gamma 0.5; 6500 to 19000, gamma 1 for the surroundings", evidence: visual+measured, separation: {auc: {100: 0.05, 200: 0.02, 400: 0.01, 800: 0.0}, display: [3.51, 2.06]}, confidence: 0.97, verdict: with limits, why: "clear border, but one specimen, and no human label"}
+  - {structure: substantia_nigra, sample: mri_brainstem, voxel_um: [50, 1570], lost_um: null, display: "8100 to 12880, gamma 0.5", evidence: visual+measured, separation: {auc: {100: 0.09, 200: 0.06, 400: 0.04, 800: 0.04}, display: [2.58, 1.67]}, confidence: 0.9, verdict: with limits, why: "graded border to the crus; the rostral end is not separable from the subthalamic region"}
+  - {structure: periaqueductal_gray, sample: mri_brainstem, voxel_um: [100, 800], lost_um: 1570, display: "17070 to 21810, gamma 2", evidence: visual+measured, separation: {auc: {100: 0.92, 200: 0.83, 400: 0.86, 800: 0.88}, display: [1.60, 1.28]}, confidence: 0.95, verdict: with limits, why: "clear ring around the aqueduct; it merges with the commissure of the inferior colliculus"}
+  - {structure: inferior_olive, sample: mri_brainstem, voxel_um: [50, 200], lost_um: 400, display: "15070 to 20080, gamma 1", evidence: visual+measured, separation: {auc: {100: 0.88, 200: 0.92, 400: 0.94, 800: 0.93}, display: [2.36, 1.65]}, confidence: 0.95, verdict: with limits, why: "the folded ribbon is visible to 200 um; at 400 um only a bright region remains"}
+  - {structure: pyramid, sample: mri_brainstem, voxel_um: [50, 400], lost_um: 1570, display: "14410 to 17190, gamma 0.5", evidence: visual+measured, separation: {auc: {100: 0.25, 200: 0.23, 400: 0.18, 800: 0.15}, display: [1.48, 0.81]}, confidence: 0.95, verdict: with limits, why: "soft dorsal border to the medial lemniscus"}
+  - {structure: mammillary_body, sample: mri_brainstem, voxel_um: [50, 800], lost_um: null, display: "12600 to 24480, gamma 0.5", evidence: visual+measured, separation: {auc: {100: 0.66, 200: 0.69, 400: 0.65, 800: 0.64}, display: [0.98, 0.74]}, confidence: 0.9, verdict: with limits, why: "bounded by fluid; its base is not separable from the hypothalamus"}
+  - {structure: inferior_colliculus, sample: mri_brainstem, voxel_um: [100, 400], lost_um: 800, display: "18440 to 23090, gamma 1", evidence: visual+measured, separation: {auc: {100: 0.24, 200: 0.23, 400: 0.17, 800: 0.21}, display: [1.49, 0.79]}, confidence: 0.75, verdict: not usable, why: "an oval of low contrast; the fit moved 40 to 50 % of it"}
+  - {structure: superior_cerebellar_peduncle, sample: mri_brainstem, voxel_um: [100, 400], lost_um: 800, display: "14930 to 17800, gamma 0.5", evidence: visual+measured, separation: {auc: {100: 0.22, 200: 0.20, 400: 0.15, 800: 0.24}, display: [1.53, 0.89]}, confidence: 0.8, verdict: with limits, why: "labeled only beside the fourth ventricle; its ends are unknown"}
+  - {structure: medial_lemniscus, sample: mri_brainstem, voxel_um: [100, 400], lost_um: 800, display: "11900 to 14600, gamma 1", evidence: visual+measured, separation: {auc: {100: 0.20, 200: 0.17, 400: 0.13, 800: 0.14}, display: [1.53, 1.03]}, confidence: 0.7, verdict: not usable, why: "a dark band that is visible over a longer stretch than was labeled; borders uncertain"}
+  # --- HiP-CT ---
+  - {structure: tissue, sample: hipct_hemisphere, voxel_um: [126, 2014], lost_um: null, display: "28000 to 30000, gamma 1", evidence: visual, confidence: 0.99, verdict: usable, why: "far from the medium in intensity"}
+  - {structure: cortex, sample: hipct_hemisphere, voxel_um: [126, 1007], lost_um: 2014, display: "28700 to 29410, gamma 1 (28000 to 30000 for an overview)", evidence: visual+measured, separation: {auc: {126: 0.995, 252: 0.997, 503: 0.998, 1007: 0.999, 2014: 0.994}, display: [6.90, 2.44]}, confidence: 0.93, verdict: usable, why: "strong contrast; the drift of the intensity toward the middle of the brain has to be followed"}
+  - {structure: white_matter, sample: hipct_hemisphere, voxel_um: [126, 2014], lost_um: null, display: "28700 to 29410, gamma 1", evidence: visual+measured, confidence: 0.95, verdict: usable, why: "as for cortex"}
+  - {structure: cortex, sample: hipct_slab, voxel_um: [94, 189], lost_um: null, display: "23940 to 24510, gamma 1", evidence: visual+measured, separation: {auc: {189: 0.987}, display: [4.51, 2.85]}, confidence: 0.9, verdict: with limits, why: "cut faces look gray over white matter and are left unknown"}
+  - {structure: mid_cortical_band, sample: hipct_hemisphere, voxel_um: [126, 126], lost_um: 252, display: "28000 to 29300, gamma 1, mean of 3 planes", evidence: visual, confidence: 0.4, verdict: not usable, why: "faint bands in some sulci of the hemisphere scan, none at 94 um in the slab scan of the same donor"}
+  - {structure: red_nucleus, sample: hipct_midbrain, voxel_um: [19, 76], lost_um: null, display: "wide window (4800 to 11700) or 8620 to 12680 with gamma 0.8", evidence: visual+measured, separation: {cnr: {76: 0.38}}, confidence: 0.9, verdict: with limits, why: "seen by its texture and its capsule, not by its brightness; the scan cuts it"}
+  - {structure: cerebral_crus, sample: hipct_midbrain, voxel_um: [38, 76], lost_um: null, display: "45th to 99.3rd percentile of the plane, gamma 0.8", evidence: visual+measured, separation: {cnr: {76: 2.19}}, confidence: 0.95, verdict: with limits, why: "clear, but cut by the field of view"}
+  - {structure: mammillary_body, sample: hipct_midbrain, voxel_um: [38, 76], lost_um: null, display: "as for the crus", evidence: visual+measured, separation: {cnr: {76: 2.21}}, confidence: 0.85, verdict: with limits, why: "cut by the field of view"}
+  - {structure: oculomotor_nerve, sample: hipct_midbrain, voxel_um: [38, 76], lost_um: null, display: "as for the crus", evidence: visual+measured, separation: {cnr: {76: 7.71}}, confidence: 0.7, verdict: with limits, why: "a bright bundle, followed only in part; the name rests on its course beside the uncus"}
+  - {structure: vessel_segment, sample: hipct_midbrain, voxel_um: [19, 76], lost_um: null, display: "2nd to 99.7th percentile of the plane, gamma 1", evidence: visual, confidence: 0.9, verdict: not usable, why: "visible as dark lumens, larger ones with a bright wall, only the larger ones at 76 um; no label set was made that is good enough"}
+  - {structure: vessel_segment, sample: hipct_block, voxel_um: [32, 63], lost_um: null, display: "7100 to 15650, gamma 1", evidence: visual, confidence: 0.85, verdict: not usable, why: "in this scan of the same donor most vessels are bright, some dark: polarity is not a property of the modality"}
+  - {structure: putamen, sample: hipct_block, voxel_um: [32, 126], lost_um: null, display: "7030 to 13600, gamma 1", evidence: visual, confidence: 0.85, verdict: not usable, why: "clear, but not labeled here"}
+  - {structure: claustrum, sample: hipct_block, voxel_um: [63, 126], lost_um: null, display: "7030 to 13600, gamma 1", evidence: visual, confidence: 0.7, verdict: not usable, why: "a thin gray sheet between two white bands beside the putamen; not labeled here"}
+  # --- light-sheet ---
+  - {structure: mid_cortical_band, sample: lsm_yo, voxel_um: [41, 164], lost_um: 328, display: "after illumination correction, on the mid-surface of the slab: 200 to 305, gamma 2; 150 to 400, gamma 1 for the overview", evidence: visual+measured, separation: {auc: {41: 0.88, 82: 0.89, 164: 0.87, 328: 0.73}, display: [1.68, 1.31]}, confidence: 0.6, verdict: not usable, why: "easy to trace, but its name (layer IV) is not certain"}
+  - {structure: cortex, sample: lsm_yo, voxel_um: [10, 164], lost_um: null, display: "150 to 400, gamma 1, after correction", evidence: visual, confidence: 0.8, verdict: not usable, why: "read from its bands; white matter is as bright as cortex here, so no intensity rule separates them"}
+  - {structure: nucleus_soma, sample: lsm_yo, voxel_um: [2.6, 5.1], lost_um: 10, display: "2nd to 99.7th percentile, gamma 1", evidence: visual, confidence: 0.6, verdict: not usable, why: "cells touch or are blurred; bright blobs give a rough count, and synth-det3d v2 finds almost none in this view"}
+  - {structure: nucleus_soma, sample: lsm_nn, voxel_um: [5.1, 5.1], lost_um: 10, display: "2nd to 99.7th percentile, gamma 1", evidence: visual, confidence: 0.5, verdict: not usable, why: "rows of bright dots from the instrument at 2.6 um are detected as cells"}
+  - {structure: vessel_segment, sample: lsm_lec, voxel_um: [2.6, 10], lost_um: 21, display: "maximum over 40 to 60 um, 2nd to 99.7th percentile, gamma 1", evidence: visual, confidence: 0.75, verdict: not usable, why: "traceable where the glow is low; below that the ridges found are mostly noise"}
+  - {structure: white_matter, sample: lsm_mehm, voxel_um: [78, 78], lost_um: null, display: "290 to 740 (YO), 200 to 1150 (MBP), gamma 1", evidence: visual, confidence: 0.75, verdict: not usable, why: "the core of the gyrus is dark in MBP in the middle of the slab and saturated near its face, so an intensity rule swaps the classes"}
