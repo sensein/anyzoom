@@ -34,14 +34,14 @@ def pinned_names(pool_root: str | os.PathLike) -> set[str]:
 
 def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: bool = False, workers: int = 0,
               log=print, data=None, crops: int = 2000, exclude: list[str] | None = None,
-              tissue_scale: dict[str, list[float]] | None = None) -> Path:
+              tissue_scale: dict[str, list[float]] | None = None, where=None) -> Path:
     """Pin the newest `shards` sealed shards of the pool (0: all). A list is never changed once written.
 
     With `check`, every block is read, and those without the data that their tissue mask promises (`faults.py`) are named in
     the list and left out of training. With `data`, the section of the config, the list also names `crops` validation crops
     (`validation.py`). Blocks of assets that match a pattern in `exclude` are named as left out, for data that are to stay in the
     pool but not in this list. `tissue_scale` says by what factors (z, y, x) the tissue of matching assets was expanded, for
-    blocks that were stored before this was known; the loader then divides their voxel sizes.
+    blocks that were stored before this was known; the loader then divides their voxel sizes. `where`: see `validation.choose`.
     """
     root = Path(pool_root)
     out = pins_dir(root) / f"{name}.json"
@@ -78,7 +78,7 @@ def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: b
                 pin["tissue_scale"] = {p: [float(f) for f in v] for p, v in tissue_scale.items()}
                 pin["rescaled"] = _matches(index, tissue_scale)
             if data:  # regions are set apart by the positions that the source states, so the scale comes afterwards
-                pin["validation"], pin["validation_summary"] = choose(index, pin.get("left_out", {}), data, crops)
+                pin["validation"], pin["validation_summary"] = choose(index, pin.get("left_out", {}), data, crops, where)
                 for c in pin["validation"]:
                     c["meta"] = rescaled(c["meta"], pin.get("tissue_scale", {}))
             atomic_write_json(out, pin)

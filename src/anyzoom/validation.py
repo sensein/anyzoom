@@ -93,15 +93,17 @@ def _crop(meta: dict, region: Region, g, zoom, seed) -> tuple[list[int], list[in
     return None
 
 
-def choose(index: list[list], left_out: dict[str, list[int]], data, count: int) -> tuple[list[dict], dict]:
+def choose(index: list[list], left_out: dict[str, list[int]], data, count: int, where=None) -> tuple[list[dict], dict]:
     """`count` crops from an index of blocks (`pins._scan`), one per block and as equal in number as possible for every
-    combination of dataset, geometry and level, and a summary. The choice depends on the blocks only, not on their order."""
+    combination of dataset, geometry and level, and a summary. The choice depends on the blocks only, not on their order.
+    `where` gives the region of a block from which crops may be taken, in place of the tissue set aside for validation."""
+    where = where or region_of
     from .pool.faults import misplaced
     skip = {(p, o) for p, v in left_out.items() for o in v}
     geometries = {g.name: g for g in data.geometries}
     aside, groups = Counter(), {}
     for path, offset, size, meta in index:
-        if not set_aside(meta):
+        if (r := where(meta)) is None or r.share(meta) <= TOUCHES:
             continue
         aside[meta["dataset"]] += 1
         g, tissue = geometries.get(meta["geometry"]), meta.get("tissue_fraction")
@@ -118,7 +120,7 @@ def choose(index: list[list], left_out: dict[str, list[int]], data, count: int) 
         for k in list(queues):
             for name, path, offset, size, meta in queues[k]:
                 g = geometries[meta["geometry"]]
-                place = _crop(meta, region_of(meta), g, data.zoom, int(name, 16))
+                place = _crop(meta, where(meta), g, data.zoom, int(name, 16))
                 if place:
                     chosen.append({"path": path, "offset": offset, "bytes": size, "crop": list(g.crop), "origin": place[0],
                                    "region": place[1], "meta": {k: v for k, v in meta.items() if k != "context"}})

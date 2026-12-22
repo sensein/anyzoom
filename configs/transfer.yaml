@@ -1,0 +1,18 @@
+# Sources of the held-out tissue on which pretraining is scored at the end (src/anyzoom/transfer.py, docs/pilot-analysis.md).
+# Goes after configs/pilot.yaml, for `anyzoom transfer-draw` only: every other command removes this tissue from the sources and
+# then finds none.
+sources:
+  datasets:
+    - name: dandi-000108
+      dandiset: "000108"
+      include: ["sub-SChmi53/ses-*/micr/*_SPIM.ome.zarr"]
+      modality: lightsheet
+      stitch: slab
+    - name: linc-001278-hipct
+      dandiset: "001278"
+      include: ["sourcedata/raw/sub-Hb1/micr/*_XPCT.ome.zarr"]
+      modality: xray
+pool:
+  dataset_power: 0        # as many reads of one set as of the other
+  tissue_fraction: 1.0    # crops are taken from tissue only
+  context_share: 0        # the crops are scored without a context

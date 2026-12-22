@@ -106,7 +106,7 @@ class Endless:
 @pytest.mark.parametrize("least,used,replaced", [(64, 0, False), (64, 10**6, True), (0, 0, True)])
 def test_a_full_pool_is_replaced_only_as_fast_as_it_is_used(tmp_path, monkeypatch, least, used, replaced):
     monkeypatch.setattr(fill, "Sampler", Endless)
-    monkeypatch.setattr(fill, "resolve_sources", lambda cfg: [])
+    monkeypatch.setattr(fill, "resolve_sources", lambda cfg, **_: [])
     monkeypatch.setattr(fill, "POLL_S", 0.01)
     cfg = load_config(overrides=[f"storage.root={tmp_path}", "storage.pack_bytes=100kB", "storage.pool_bytes=400kB",
                                  "pool.readers=2", "pool.compression=none", f"storage.min_crops_per_block={least}"])
