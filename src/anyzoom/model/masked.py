@@ -79,6 +79,8 @@ class DenseMIM(nn.Module):
         ratio = self.mask_ratio if mask_ratio is None else mask_ratio
         losses, counted, n_tokens, n_visible = [], [], 0, 0
         for g in groups:
+            if g.get("channels"):
+                raise ValueError("this model has one input channel")
             if g.get("context"):
                 raise ValueError("this model has no input for a context crop; set data.context_prob=0")
             raw, grid = patchify(g["image"], g["patch"])

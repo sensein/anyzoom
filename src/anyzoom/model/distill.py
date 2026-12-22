@@ -204,6 +204,8 @@ class Distill(nn.Module):
         c = self.cfg
         if not c.on:
             return self.mae(groups)
+        if any(g.get("channels") for g in groups):
+            raise ValueError("self-distillation is not implemented for several channels")
         views: list = []
         loss, info = self.mae(groups, views=views)
         info = {**info, "loss_mae": loss.detach()}

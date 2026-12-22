@@ -29,11 +29,13 @@ import collections
 import dataclasses
 import math
 import random
+import re
 import signal
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -43,7 +45,7 @@ import zarr
 
 from ..cache.fetcher import Fetcher
 from ..cache.zarrstore import CachedHTTPStore
-from ..config import Config, resolve_path
+from ..config import Config, DatasetConfig, resolve_path
 from ..convert import converted_path, is_nifti
 from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
@@ -55,6 +57,14 @@ from .faults import data_share, lacks_data, strips_apart
 from .shards import PoolPinnedError, ShardWriter, block_codec, encode_block, samples_drawn
 from .tissue import MaskStore, tissue_fraction
 
+# names of maps whose values are directions or depend on them: eigenvectors, fiber orientations, spherical harmonics
+VECTORS = re.compile(r"(^|[^a-z])(v[1-3]|dirs?|directions?|e?vecs?|vectors?|orientations?|fodf?|odf|sh|dec|tensor)([^a-z]|$)",
+                     re.I)
+
+
+class SourceError(ValueError):
+    """The config does not say how to read an asset. Stops the filler."""
+
 
 @dataclass
 class SourceSet:
@@ -63,6 +73,20 @@ class SourceSet:
     weight: float
     assets: list[Asset]
     license: str = ""
+    spec: DatasetConfig = field(default_factory=DatasetConfig)
+
+    def __post_init__(self):
+        for name in self.spec.channels.values():
+            if VECTORS.search(name):
+                raise SourceError(f"dataset {self.name!r}: channel {name!r} holds directions. They would have to turn with the "
+                                  "image when the axes of a crop are exchanged, which is not implemented. Use scalar maps")
+
+    def marker(self, asset: Asset) -> str:
+        """What a single-channel asset shows, or ""."""
+        if not self.spec.marker.startswith("path:"):
+            return self.spec.marker
+        m = re.search(self.spec.marker[5:], asset.path)
+        return m.group(1) if m else ""
 
     @property
     def bytes(self) -> int:
@@ -140,7 +164,7 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
             assets = [Asset("", u, u.rstrip("/") + "/", "zarr", u, 1) for u in ds.urls]
         if not assets:
             raise ValueError(f"dataset {name!r} selects no assets that can be read")
-        out.append(SourceSet(name, ds.modality, ds.weight, assets, lic))
+        out.append(SourceSet(name, ds.modality, ds.weight, assets, lic, ds))
     return out
 
 
@@ -205,6 +229,7 @@ class Sampler:
         w = np.array([g.weight / n for g, n in zip(self.geometries, self.blocks_per_read)], float)
         self.geom_probs = w / w.sum()
         self.masks = MaskStore(mask_root)
+        self.specs = {a.url: s for s in sets for a in s.assets}
         self.clock = getattr(fetcher, "clock", None) or StageClock()
         self._pyramids: dict[str, tuple[zarr.Group, Pyramid]] = {}
         self._lock = threading.Lock()
@@ -232,14 +257,51 @@ class Sampler:
                     slab = Slab([self.pyramid(s) for s in strips], asset.url,
                                 missing=len(asset.strips) - len(strips) + len(asset.absent))
                     hit = (slab, slab.pyramid)
+                    if any(self.channel_axis(p)[1] > 1 for _, p in slab.strips):
+                        raise SourceError(f"{asset.name}: strips with several channels cannot be joined")
                 else:
                     local = asset.url.startswith("file://")
                     g = zarr.open_group(store=url2pathname(urlparse(asset.url).path) if local else
                                         CachedHTTPStore(asset.url, self.fetcher), mode="r")
                     hit = (g, read_pyramid(g, asset.url))
+                if asset.url in self.specs:
+                    hit = hit[0], self.described(asset, hit[1])
             with self._lock:
                 self._pyramids[asset.url] = hit
         return hit
+
+    @staticmethod
+    def channel_axis(pyr: Pyramid) -> tuple[int, int]:
+        """The index of the channel axis (-1 if there is none) and the number of channels. Another axis that is not of space
+        and is longer than 1, such as time, is an error."""
+        at, n = -1, 1
+        for i, (name, size) in enumerate(zip(pyr.axes, pyr.levels[0].shape)):
+            if i in pyr.spatial or size == 1:
+                continue
+            if at >= 0 or name not in ("c", "channel"):
+                raise SourceError(f"{pyr.url}: axis {name!r} has {size} entries, and only channels can be chosen")
+            at, n = i, size
+        return at, n
+
+    def described(self, asset: Asset, pyr: Pyramid) -> Pyramid:
+        """The pyramid with what the config says of the asset: other voxel sizes, and the scale of the tissue."""
+        spec = self.specs[asset.url].spec
+        n = self.channel_axis(pyr)[1]
+        if n > 1 and not spec.channels:
+            raise SourceError(f"{asset.name} has {n} channels; name those to use in `channels` of its dataset")
+        if spec.channels and max(spec.channels) >= n:
+            raise SourceError(f"{asset.name} has {n} channels, and `channels` names number {max(spec.channels)}")
+        factor = np.ones(3)
+        for pattern, size in spec.voxel_um.items():
+            if fnmatch(asset.path, pattern):
+                factor = np.array(size, float) / pyr.levels[0].voxel_um
+        if spec.tissue_scale:
+            factor = factor / np.array(spec.tissue_scale, float)
+        if (factor == 1).all():
+            return pyr
+        return dataclasses.replace(pyr, levels=[dataclasses.replace(
+            lv, voxel_um=tuple((np.array(lv.voxel_um) * factor).tolist()),
+            translation_um=tuple((np.array(lv.translation_um) * factor).tolist())) for lv in pyr.levels])
 
     def region(self, level_shape, chunks, template: list[int], thin: int, count: int, centre,
                grid=(0, 0, 0)) -> tuple[list, list]:
@@ -277,7 +339,7 @@ class Sampler:
         shape = pyr.spatial_shape(level)
         chunks = [pyr.levels[level].chunks[i] if i >= 0 else 1 for i in pyr.spatial]
         with self.clock("mask"):
-            packed = self.masks.get(self.mask_key(asset, group), group, pyr, modality)
+            packed = self.masks.get(self.mask_key(asset, group), group, pyr, modality, (self.channels(asset) or [0])[0])
         if packed is None:
             if want_tissue:
                 return None
@@ -310,7 +372,12 @@ class Sampler:
     @staticmethod
     def mask_key(asset: Asset, group) -> str:
         """Masks are kept by URL. A slab whose strips were moved has another shape than in the masks made before."""
-        return asset.url + ("" if getattr(group, "positions", "as stated") == "as stated" else "#moved")
+        moved = "" if getattr(group, "positions", "as stated") == "as stated" else "#moved"
+        return asset.url + moved
+
+    def channels(self, asset: Asset) -> list[int]:
+        """The channels to read of an asset with a choice of them, in order."""
+        return sorted(self.specs[asset.url].spec.channels) if asset.url in self.specs else []
 
     def plan(self, key: tuple) -> tuple[Asset, tuple[list, list], list[dict]]:
         """Everything about read `key` except its voxels: the asset, the region and the metadata of its blocks."""
@@ -356,12 +423,21 @@ class Sampler:
                 "read_id": "-".join(str(k) for k in key), "tissue_draw": want_tissue,
                 "tissue_fraction": None if fraction is None else round(fraction, 4)}
                 for part, (origin, size, fraction) in enumerate(blocks)]
+            for m in plan[2]:
+                if s.spec.channels:
+                    m["markers"] = [s.spec.channels[i] for i in self.channels(asset)]
+                elif name := s.marker(asset):
+                    m["markers"] = [name]
+                if s.spec.tissue_scale:
+                    m["tissue_scale"] = list(s.spec.tissue_scale)
+                if any(fnmatch(asset.path, p) for p in s.spec.voxel_um):
+                    m["voxel_from"] = "config"
             if isinstance(group, Slab):
                 for m in plan[2]:
                     m["seams_y"] = group.seams(level, m["origin_vox"], [o + n for o, n in zip(m["origin_vox"], m["shape"])])
                     m["strips"], m["strips_missing"] = len(group.strips), group.missing
                     m["positions"] = group.positions
-            mask = self.masks.get(self.mask_key(asset, group), group, pyr, s.modality)
+            mask = self.masks.get(self.mask_key(asset, group), group, pyr, s.modality, (self.channels(asset) or [0])[0])
             if mask is not None and mask.stats:
                 for m in plan[2]:
                     m["log_stats"] = [round(x, 4) for x in mask.stats]
@@ -407,7 +483,16 @@ class Sampler:
         for ax, o, e in zip(pyr.spatial, lo, hi):
             if ax >= 0:
                 index[ax] = slice(o, e)
-        return np.asarray(group[lv.path][tuple(index)]).reshape([e - o for o, e in zip(lo, hi)])
+        shape = [e - o for o, e in zip(lo, hi)]
+        axis, _ = self.channel_axis(pyr)
+        channels = self.channels(asset)
+        if axis < 0 or not channels:
+            return np.asarray(group[lv.path][tuple(index)]).reshape(shape)
+        parts = []
+        for c in channels:
+            index[axis] = c
+            parts.append(np.asarray(group[lv.path][tuple(index)]).reshape(shape))
+        return np.stack(parts) if len(parts) > 1 else parts[0]
 
     def sample(self, key: tuple) -> list[tuple[np.ndarray, dict]]:
         """The blocks of one read. Where a block has `context`, its `voxels` are the same array for the whole read."""
@@ -429,11 +514,12 @@ class Sampler:
         out, blank = [], []
         for m in metas:
             inner = tuple(slice(o - a, o - a + n) for o, a, n in zip(m["origin_vox"], lo, m["shape"]))
-            share = data_share(x[inner])
+            block = x[(..., *inner)]
+            share = data_share(block)
             if lacks_data(share, m):
                 blank.append(share)
             else:
-                out.append((x[inner], {**m, "dtype": str(x.dtype), "data_fraction": round(share, 4), "context": context}))
+                out.append((block, {**m, "dtype": str(x.dtype), "data_fraction": round(share, 4), "context": context}))
         if not out:
             raise MissingDataError(f"{asset.name} ({asset.url}), level {metas[0]['level']}, voxels {list(lo)} to {list(hi)}: "
                                    f"{max(blank):.0%} of the voxels have data where the mask shows "
@@ -520,6 +606,8 @@ class Filler:
                 index, fut = pending.pop(0)  # in index order, so every lower index has a known outcome
                 try:
                     blocks, context = fut.result()
+                except SourceError:  # the same error would come for every read of the asset
+                    raise
                 except Exception as exc:  # a failed read loses its blocks, not the job
                     self.writer.outcome(index, failed=True)
                     log(f"read {index} failed ({self.writer.failed} so far): {exc!r}")

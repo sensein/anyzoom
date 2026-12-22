@@ -27,7 +27,8 @@ def build_encoder(cfg, patches: list) -> nn.Module:
     if cfg.name == "primus_m":
         return PrimusEncoder(cfg.dim or primus.DIM, cfg.depth or primus.DEPTH, cfg.heads or primus.HEADS, patches,
                              n_modalities=len(cfg.modalities), modality_dropout=cfg.modality_dropout,
-                             patch_embed=cfg.patch_embed, attention=cfg.attention, pack_tokens=cfg.pack_tokens)
+                             patch_embed=cfg.patch_embed, attention=cfg.attention, pack_tokens=cfg.pack_tokens,
+                             n_markers=len(cfg.markers))
     if cfg.name == "dinov2_l":
         return reference.PlaneEncoder(cfg.dim or 1024, cfg.depth or 24, cfg.heads or 16)
     if cfg.name == "swin_unetr":

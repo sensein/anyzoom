@@ -147,6 +147,10 @@ def inputs(batch: dict, device) -> list[dict]:
         for k in ("spacing_um", "level", "modality", "offset_um"):
             if k in g:
                 out[k] = g[k].to(device, non_blocking=True)
+        if "marker" in g:
+            out["marker"] = g["marker"].to(device, non_blocking=True)
+        if "channels" in g:
+            out["channels"] = [one({**c, "patch": g["patch"]}) for c in g["channels"]]
         return {**out, "context": one(g["context"])} if "context" in g else out
 
     return [one(g) for g in batch.get("groups", [batch])]
@@ -217,8 +221,11 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     n_params = sum(p.numel() for p in encoder.parameters())
     base_lr = cfg.train.lr * global_batch / 256
     trained = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
-    decay = [p for n, p in trained if p.ndim >= 2 and "encoder.cond.modality" not in n]
-    no_decay = [p for n, p in trained if not (p.ndim >= 2 and "encoder.cond.modality" not in n)]
+
+    def decays(name: str, p: torch.Tensor) -> bool:  # not biases, norms, and the embeddings of instruments and markers
+        return p.ndim >= 2 and "encoder.cond.modality" not in name and "marker.weight" not in name
+    decay = [p for n, p in trained if decays(n, p)]
+    no_decay = [p for n, p in trained if not decays(n, p)]
     opt = torch.optim.AdamW([{"params": decay, "weight_decay": cfg.train.weight_decay},
                              {"params": no_decay, "weight_decay": 0.0}], lr=base_lr, betas=(0.9, 0.95),
                             fused=device.type == "cuda")
@@ -275,7 +282,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 dist.destroy_process_group()
             return EXIT_NO_POOL
         ds = PoolBatches(lay.pool, cfg.data, cfg.model.modalities, micro, **common)
-    ds.second_view = cfg.distill.pooled > 0
+    ds.second_view, ds.markers = cfg.distill.pooled > 0, cfg.model.markers
     loader = DataLoader(ds, batch_size=None, num_workers=cfg.train.num_workers, pin_memory=device.type == "cuda",
                         persistent_workers=cfg.train.num_workers > 0,
                         prefetch_factor=4 if cfg.train.num_workers > 0 else None)

@@ -155,7 +155,7 @@ def test_every_part_of_the_student_is_trained(balance):
     loss.backward()
     without = [n for n, p in m.named_parameters() if p.requires_grad and (p.grad is None or not p.grad.any())]
     # the conditioning starts at zero, so nothing reaches what lies before it at the first step
-    assert all("cond" in n for n in without), without
+    assert all("cond" in n or "marker" in n for n in without), without
     assert (balance == "center") == bool(m.center_patch.any())
 
 

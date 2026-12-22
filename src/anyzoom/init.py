@@ -22,7 +22,7 @@ from .pool.pins import file_sha256
 _REPO = Path(__file__).resolve().parents[2] / "configs" / "weights.yaml"
 _WHEEL = Path(__file__).resolve().parent / "weights.yaml"  # placed there when a wheel is built
 LICENSES = ("CC0-1.0", "CC-BY-4.0", "Apache-2.0", "MIT", "BSD-3-Clause")
-OWN = re.compile(r"^(cond\.|ada\.|context_mark$|embed\.size$)")  # parts of the encoder that no published file has
+OWN = re.compile(r"^(cond\.|ada\.|context_mark$|marker\.|embed\.size$)")  # parts of the encoder that no published file has
 UNUSED = re.compile(r"^(up_projection|decoder|mask_token)(\.|$)")  # parts of the file that belong to its pretraining task
 
 

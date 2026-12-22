@@ -183,8 +183,9 @@ class MaskStore:
     def _path(self, url: str) -> Path | None:
         return self.root / f"{hashlib.sha1(url.encode()).hexdigest()}-v{VERSION}.npz" if self.root else None
 
-    def get(self, url: str, group: zarr.Group, pyr: Pyramid, modality: str) -> Mask | None:
-        """The asset's mask, or None if every level is too large to read whole."""
+    def get(self, url: str, group: zarr.Group, pyr: Pyramid, modality: str, channel: int = 0) -> Mask | None:
+        """The asset's mask, from one of its channels, or None if every level is too large to read whole."""
+        url += f"#c{channel}" if channel else ""
         with self._mutex:
             if url in self._mem:
                 self._mem.move_to_end(url)
@@ -194,7 +195,7 @@ class MaskStore:
             with self._mutex:
                 if url in self._mem:
                     return self._mem[url]
-            mask = self._load(url) or self._compute(url, group, pyr, modality)
+            mask = self._load(url) or self._compute(url, group, pyr, modality, channel)
             with self._mutex:
                 self._mem[url] = mask
                 while len(self._mem) > self.keep:
@@ -213,12 +214,13 @@ class MaskStore:
         except (OSError, ValueError, KeyError):
             return None  # written by a job that was killed; compute it again
 
-    def _compute(self, url: str, group: zarr.Group, pyr: Pyramid, modality: str) -> Mask | None:
+    def _compute(self, url: str, group: zarr.Group, pyr: Pyramid, modality: str, channel: int = 0) -> Mask | None:
         level = mask_level(pyr)
         if level < 0:
             return None
         lv = pyr.levels[level]
-        index = tuple(slice(None) if i in pyr.spatial else 0 for i in range(len(lv.shape)))
+        index = tuple(slice(None) if i in pyr.spatial else channel if a in ("c", "channel") else 0
+                      for i, a in enumerate(pyr.axes))
         v = np.asarray(group[lv.path][index]).reshape(pyr.spatial_shape(level))
         while v.size > MAX_MASK_VOXELS:
             v = _halve(v)
