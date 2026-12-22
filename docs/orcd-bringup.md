@@ -120,14 +120,14 @@ All numbers measured on ORCD unless marked as an estimate.
   stayed below 1 % of the assets and are skipped.
 - **Training is loader-bound.** A ViT-S run on one H100 with 24 CPUs and 20 workers reaches about 750 to 1,100
   samples/s with a data wait of 0.4 to 0.6; GPU memory 32.6 GB.
-- **Host memory.** Process memory is flat (15 to 20 GB, shared 2.3 GB, mapped 2.8 GB). The file cache grows by about
-  13 GB per minute until it reaches the Slurm memory limit, so the job accounting reports the limit as its peak. No
-  leak. A job with a 96 GB limit was killed (signal 9); jobs with 200 GB stay at the limit without a kill. Use
-  `--mem=200G` for the 24-CPU training jobs.
+- **Host memory** (measured before the loader change of #97, which drops blocks from the file cache after they are
+  read). Process memory is flat (15 to 20 GB, shared 2.3 GB, mapped 2.8 GB). The file cache grew by about 13 GB per
+  minute until it reached the Slurm memory limit, so the job accounting reported the limit as its peak. No leak. A job
+  with a 96 GB limit was killed (signal 9); jobs with 200 GB stayed at the limit without a kill. Keep `--mem=200G` for
+  the 24-CPU training jobs until a run has shown the new peak.
 - **Partitions.** One 24-CPU job at a time runs for the user in the owned partitions (per-user CPU cap); a chain of
   dependent copies hits the per-user submit limit after three copies.
-- **Verification.** `anyzoom verify` of blocks written at an earlier commit showed voxel differences below 0.01 %; at
-  a later commit it showed none (0 of 6,200 blocks). Tracked in #10.
-
-Still open for #10: the verify difference above (code agent), and a decision on posix_fadvise or O_DIRECT block reads
-to keep the file cache from filling the memory limit.
+- **Verification.** `anyzoom verify` at `2ff20f9` found 0 different blocks of more than 6,200; at the later commit
+  `abbac45` it found voxel differences below 0.01 % in blocks written at `df6c210`. Where two strips overlap, processors
+  with and without AVX-512 round the blend differently, by 1 at most; since #78 `verify` counts this as `rounding`
+  (see #10).
