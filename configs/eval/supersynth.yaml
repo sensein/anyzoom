@@ -1,0 +1,46 @@
+title: Whole-hemisphere segmentation of two human hemispheres by SuperSynth, ex vivo FLASH MRI
+source: {dandiset: "001278", version: draft, url: "https://dandiarchive.org/dandiset/001278"}
+license: CC-BY-4.0
+license_source: metadata of the dandiset (dandiset.jsonld), read 2026-12-21
+modality: mri
+roles: [external_test]
+provenance: automatic
+provenance_note: >-
+  The file names say desc-SuperSynth, a segmentation network of FreeSurfer; no file describes corrections. The names also say
+  res-500um, but the voxels in the files are 1 mm. The images have voxels of 0.12 mm and 3 to 4 GB each.
+# FreeSurfer label numbers. White matter and cortex of the cerebrum are mapped; other tissue is `tissue`.
+classes:
+  2: white_matter
+  41: white_matter
+  3: cortex
+  42: cortex
+  7: tissue
+  8: tissue
+  10: tissue
+  11: tissue
+  12: tissue
+  13: tissue
+  16: tissue
+  17: tissue
+  18: tissue
+  26: tissue
+  46: tissue
+  47: tissue
+  49: tissue
+  50: tissue
+  51: tissue
+  52: tissue
+  53: tissue
+  54: tissue
+  58: tissue
+background: [4, 5, 14, 15, 43, 44]   # ventricles
+ignore: [77, 85, 819, 820, 821, 822, 843, 844, 865, 866, 869, 870]   # hypointensities, optic chiasm, hypothalamus and nearby
+cases:
+  - specimen: Ha1
+    image: sourcedata/raw/sub-Ha1/anat/sub-Ha1_sample-righthemi_acq-FLASH_T2starw.nii.gz
+    labels: derivatives/sub-Ha1/anat/sub-Ha1_sample-righthemi_acq-FLASH_res-500um_desc-SuperSynth_dseg.nii.gz
+    figure: {level: 2, start: [0, 192, 0], crop: [320, 1, 192]}
+  - specimen: Hb1
+    image: sourcedata/raw/sub-Hb1/anat/sub-Hb1_sample-lefthemi_acq-FLASH_T2starw.nii.gz
+    labels: derivatives/sub-Hb1/anat/sub-Hb1_sample-lefthemi_acq-FLASH_res-500um_desc-SuperSynth_dseg.nii.gz
+    figure: {level: 2, start: [0, 192, 0], crop: [320, 1, 192]}

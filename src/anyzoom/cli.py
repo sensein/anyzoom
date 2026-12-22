@@ -141,6 +141,33 @@ def cmd_pool(args) -> int:
     return 0
 
 
+def cmd_evalset(args) -> int:
+    from .evalsets import load_sets, overlay
+    from .fetchd import make_fetcher
+    from .storage import Layout
+    sets = load_sets()
+    if not args.name:
+        for s in sets.values():
+            print(f"{s.id}: {s.modality}, {s.license}, {s.provenance} labels ({s.report_as}), {', '.join(s.roles)}, "
+                  f"{', '.join(c.specimen for c in s.cases) or 'not loadable: ' + s.not_loadable}")
+        return 0
+    cfg = _cfg(args)
+    s, fetcher = sets[args.name], make_fetcher(cfg, mode="direct")
+    try:
+        specimen = args.specimen or (s.cases[0].specimen if s.cases else "")
+        v = s.open(specimen, fetcher, Layout.from_config(cfg).converted)
+        w = v.view(**v.case.figure)
+    finally:
+        fetcher.close()
+    share = {n: round(float((w.labels == i).mean()), 4) for i, n in enumerate(s.names)}
+    print(json.dumps({"set": s.id, "specimen": specimen, **v.case.figure, "voxel_um": w.voxel_um, "known": float(w.known.mean()),
+                      "share_of_voxels": share}, indent=1))
+    if args.figure:
+        from PIL import Image
+        Image.fromarray(overlay(w)).save(args.figure)
+    return 0
+
+
 def cmd_verify(args) -> int:
     from .fetchd import make_fetcher
     from .pool.verify import verify_blocks
@@ -338,7 +365,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--precision", action="append", choices=["fp32", "fp16"], default=[])
     s.add_argument("--tokens", type=int, default=1024, help="tokens of the test case of a ViT")
     s.add_argument("--pool-crops", type=int, default=0, help="also check this many crops per geometry from the block pool")
-    args = p.parse_args(argv)
+    s = add("evalset", cmd_evalset, help="list the labeled sets of configs/eval, or draw the labels of one over the image")
+    s.add_argument("--name", help="the set; without it all sets are listed")
+    s.add_argument("--specimen")
+    s.add_argument("--figure", help="image file to write; needs Pillow")
+    args, rest = p.parse_known_args(argv)
+    # argparse does not accept `key=value` after an option when others came before it
+    if any(r.startswith("-") or "=" not in r for r in rest) or (rest and not hasattr(args, "overrides")):
+        p.error(f"unrecognized arguments: {' '.join(rest)}")
+    if rest:
+        args.overrides = [*args.overrides, *rest]
     return args.fn(args)
 
 

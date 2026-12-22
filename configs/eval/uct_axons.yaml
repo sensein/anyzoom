@@ -1,0 +1,18 @@
+title: Axon segments in human white matter, micro-CT at 0.36 um
+source: {dandiset: "001278", version: draft, url: "https://dandiarchive.org/dandiset/001278"}
+license: CC-BY-4.0
+license_source: metadata of the dandiset (dandiset.jsonld), read 2026-12-21
+modality: xray
+roles: [external_test]
+provenance: automatic
+provenance_note: >-
+  "Automatic segmentation, not proofread; segments are fragments of axons, not linked into full axons." (JSON file beside
+  the labels: Frangi vesselness for dark ridges, hysteresis threshold, connected components filtered by length and width).
+  Many dark fibers that are visible in the image carry no label.
+classes: {any: {name: axon, term: "GO:0030424"}}   # every value above 0 is one axon segment
+cases:
+  - specimen: Hb1
+    image: sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock+punch1+piece1+trim9_acq-view1_uCT.ome.zarr
+    labels: derivatives/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock+punch1+piece1+trim9_acq-view1_desc-axons_dseg.ome.zarr
+    mask: derivatives/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock+punch1+piece1+trim9_acq-view1_desc-sample_mask.ome.zarr
+    figure: {level: 1, start: [690, 400, 320], crop: [24, 384, 384]}

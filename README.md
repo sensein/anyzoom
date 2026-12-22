@@ -301,6 +301,8 @@ npm install --prefix /tmp/web onnxruntime-web@1.31.1 playwright && npx --prefix 
 node scripts/webgpu_timing/run.mjs /tmp/vit_s --deps /tmp/web --out timing.json     # --node: WASM without a browser
 ```
 
+Labeled sets for evaluation are listed in [docs/evaluation-sets.md](docs/evaluation-sets.md) and read by `anyzoom evalset`.
+
 NIfTI images are sampled after `anyzoom convert` has written them as OME-Zarr under `$ANYZOOM_ROOT/converted` (extra
 `nifti`). It takes the NIfTI assets that the datasets of a config select, and never a held-out one. Voxel sizes come from the
 affine, axes are turned to z, y, x without resampling, and level 0 keeps the values of the file. The converted copies count

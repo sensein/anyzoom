@@ -53,3 +53,15 @@ def test_batch_split_and_run_length():
         cfg.train.split(3)
     other = load_config(["configs/pilot.yaml", "configs/pilot2_vitb_mae.yaml"], ["train.max_batch_per_gpu=32"])
     assert other.hash() == cfg.hash()  # memory does not change what is trained
+
+
+def test_overrides_may_follow_options(monkeypatch):
+    from anyzoom import cli
+    seen = {}
+    monkeypatch.setattr(cli, "cmd_storage", lambda args: seen.update(o=args.overrides) or 0)
+    smoke = ["-c", "configs/smoke.yaml"]
+    assert cli.main(["storage", "a.b=1", *smoke, "sources.fetch_mode=direct"]) == 0
+    assert seen["o"] == ["a.b=1", "sources.fetch_mode=direct"]
+    for wrong in ("--nope", "nope"):
+        with pytest.raises(SystemExit):
+            cli.main(["storage", "a.b=1", *smoke, wrong])

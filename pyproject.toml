@@ -40,6 +40,7 @@ packages = ["src/anyzoom"]
 [tool.hatch.build.targets.wheel.force-include]
 "configs/heldout.yaml" = "anyzoom/heldout.yaml"
 "configs/ontology.yaml" = "anyzoom/ontology.yaml"
+"configs/eval" = "anyzoom/eval"
 
 [tool.ruff]
 line-length = 130

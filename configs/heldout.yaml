@@ -58,3 +58,12 @@ heldout:
     patterns: ["*sub-Ha1/*", "*sub-Ha1_*"]
     reason: carries the SuperSynth and subcortical labels (decided in issue 2, item 1)
     used_by: external tests (issue 22)
+
+  - id: 000722-I46
+    dandiset: "000722"
+    donor: I46
+    subjects: [sub-I46]
+    unit: whole specimen
+    patterns: ["*sub-I46/*", "*sub-I46_*"]
+    reason: carries the vessel labels drawn by hand
+    used_by: external tests (issue 22)

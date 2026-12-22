@@ -1,0 +1,16 @@
+title: Vessels in human somatosensory cortex, serial-sectioning optical coherence tomography
+source: {dandiset: "000722", version: draft, url: "https://dandiarchive.org/dandiset/000722"}
+license: CC-BY-4.0
+license_source: metadata of the dandiset (dandiset.jsonld), read 2026-12-21
+modality: oct
+roles: [external_test]        # one block of one donor, so it cannot be split by donor
+provenance: human
+provenance_note: >-
+  "Vessels in a 6 x 6 x 6 mm region of interest (ROI) were manually labeled and used to validate a machine-learning
+  segmentation method." (description of the dandiset). It does not say how many people labeled the region.
+classes: {3: vessel_segment}   # the only value above 0 in the file, 0.9 % of the region, darker than the tissue
+cases:
+  - specimen: I46
+    image: sub-I46/micr/sub-I46_sample-somatosensory_chunk-02_OCT.ome.zarr
+    labels: derivatives/annotations/sub-I46/micr/sub-I46_sample-somatosensory_chunk-02_label-vessels_mask.ome.zarr
+    figure: {level: 0, start: [206, 0, 0], crop: [1, 301, 301]}

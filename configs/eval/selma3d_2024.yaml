@@ -1,0 +1,11 @@
+title: SELMA3D 2024 patches, cleared mouse brain, light-sheet microscopy
+source: {url: "https://selma3d.grand-challenge.org"}
+license: CC-BY-NC-4.0
+license_source: docs/pretraining-plan.md
+modality: lightsheet
+roles: [external_test]        # non-commercial: never for weights that are released
+provenance: human
+provenance_note: as described by the challenge; the number of specimens is not stated
+classes: {any: {name: foreground, term: ""}}
+not_loadable: no reader yet; to be written if this set is needed as an external test
+cases: []

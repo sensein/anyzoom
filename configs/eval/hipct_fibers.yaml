@@ -1,0 +1,17 @@
+title: White-matter fibers in the internal capsule, HiP-CT at 0.86 um
+source: {dandiset: "001278", version: draft, url: "https://dandiarchive.org/dandiset/001278"}
+license: CC-BY-4.0
+license_source: metadata of the dandiset (dandiset.jsonld), read 2026-12-21
+modality: xray
+roles: [external_test]
+provenance: unknown
+provenance_note: >-
+  The dataset does not say how the labels were made. The labels cover 4707 x 4707 x 8479 voxels, which rules out drawing by
+  hand throughout. The coarser levels of the label file are maxima, not samples (20 % of the voxels at level 0 and nearly all at level
+  4 in one place), so labels are always read from level 0.
+classes: {1: {name: white_matter_fiber, term: "UBERON:0001018"}}
+cases:
+  - specimen: Hb1
+    image: sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock_acq-zoom1_XPCT.ome.zarr
+    labels: derivatives/sub-Hb1/micr/sub-Hb1_sample-lefthemi+ICblock_acq-zoom1_seg-WMfibers_dseg.ome.zarr
+    figure: {level: 0, start: [2300, 2300, 4200], crop: [1, 384, 384]}
