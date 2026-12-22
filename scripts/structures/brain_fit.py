@@ -1,58 +1,75 @@
-"""Whole ex vivo brain at 500 um: cortex and white matter from a local two-class fit; deep nuclei and ventricles from SynthSeg."""
+"""Cortex (2) and white matter (1) in MRI at about 500 um. The same code for the whole ex vivo brain and for the hemispheres with human labels."""
 
 import os
 import numpy as np
 from scipy import ndimage as ndi
-
-W = os.environ["ANYZOOM_LABELS"] + "/"
-v = np.load(W + "exv/v500.npy")
-s = np.load(W + "exv/synthseg_g.npy")
-z = 500.0
-G = lambda x, um: ndi.gaussian_filter(x.astype(np.float32), um / z)
-g = G(v, 250)
-T = G(v, 350) > 9.5
-l, n = ndi.label(T)
-c = np.bincount(l.ravel())
-c[0] = 0
-T = l == c.argmax()
-cer = np.isin(s, [1, 2]) & T
-# start from SynthSeg's own classes well inside, then alternate
-da = ndi.distance_transform_edt(T) * z
-wm = (s == 1) & (ndi.distance_transform_edt(s == 1) * z > 1500)
-gm = (s == 2) & (da > 800) & (da < 2000)
+from anyzoom.structures.classes import *
 
 
-def loc(m, um):
-    w = G(m, um)
-    return G(np.where(m, g, 0), um) / np.maximum(w, 1e-4), w
+def fit(
+    v, z, air, white, gray, not_surface=None, not_gray_rim=None, leave_out=None, smooth=250.0, split=0.5, drift=(14000.0, 7000.0)
+):
+    """not_surface: fluid inside the brain. not_gray_rim: where the surface is not cortex (callosum, cut faces). leave_out: deep nuclei."""
+    f = ndi.gaussian_filter(v.astype(np.float32), 200 / z)
+    T = largest_parts(f > air, share=0.05)
+    T = ndi.binary_closing(T, iterations=1) & (f > 0.85 * air)
+    out = ~T
+    if not_surface is not None:
+        out &= ~not_surface
+    l, _ = ndi.label(out)
+    c = np.bincount(l.ravel())
+    out &= (c > 30)[l]  # vessels are not surface
+    d = ndi.distance_transform_edt(~out) * z
+    rim = T & (d > 1.4 * z) & (d <= 1700)
+    if not_gray_rim is not None:
+        rim &= ~not_gray_rim
+    q, t = gray_and_white(
+        v, T, rim, white, gray, z, smooth, leave_out=leave_out, split=split, drift_um=drift, min_voxels=int(60 / (z / 1000) ** 3)
+    )
+    skin = T & (d <= 1.4 * z) & (~not_gray_rim if not_gray_rim is not None else True)
+    q[skin & (q == 1)] = 2  # partial volume with air
+    q[((t < -0.7) & (q > 0) & (d < 3000)) | ((t < -1.6) & (q > 0)) | (T & (f < 1.0 * air) & (d < 1500))] = (
+        0  # darker than white matter: fluid, air or a vessel between gyri
+    )
+    return q, t, T, d
 
 
-for i in range(6):
-    a, wa = loc(wm, 7000)
-    b, wb = loc(gm, 7000)
-    r = (g - a) / np.maximum(b - a, 1.5)
-    ok = cer & (da > 600)
-    wm = ok & (r < 0.3)
-    gm = ok & (r > 0.6) & (r < 1.8)
-out = np.zeros(v.shape, np.uint8)
-out[T] = 0
-out[cer] = 2
-out[cer & (r < 0.5) & (da > 900)] = 1
-p = np.stack([G(out == k, 400) for k in (1, 2)])
-q = np.where(cer, p.argmax(0) + 1, 0).astype(np.uint8)
-l, n = ndi.label(q == 1)
-c = np.bincount(l.ravel())
-q[(l > 0) & (c[l] < 200)] = 2
-l, n = ndi.label(q == 2)
-c = np.bincount(l.ravel())
-q[(l > 0) & (c[l] < 5000)] = 1
-dp = np.isin(s, range(3, 13)) & (T | (s == 3))
-q[dp] = s[dp]
-np.save(W + "exv/armA.npy", q)
-d = lambda k: 2 * ((q == k) & (s == k)).sum() / ((q == k).sum() + (s == k).sum())
-print(
-    "agreement with SynthSeg (Dice) wm %.3f cortex %.3f" % (d(1), d(2)),
-    "mL",
-    (q == 1).sum() * 0.125e-3,
-    (q == 2).sum() * 0.125e-3,
-)
+if __name__ == "__main__":
+    W = os.environ["ANYZOOM_LABELS"] + "/"
+    v = np.load(W + "exv/v500.npy")
+    s = np.load(W + "exv/synthseg_g.npy")
+    ven = ndi.binary_dilation(s == 3, iterations=2)
+    other = np.isin(s, (4, 5, 6, 7, 8, 9, 10, 11, 12))
+    # the callosum meets the midline fissure: SynthSeg calls it white matter and no cortex lies within 2.5 mm
+    cal = (s == 1) & (ndi.distance_transform_edt(s != 2) * 500 > 2500)
+    q, t, T, d = fit(v, 500.0, 9.5, 18.0, 31.0, not_surface=ven, not_gray_rim=other | cal | ven, leave_out=other | (s == 3))
+    np.save(W + "exv/fit2_raw.npy", q)
+    np.save(W + "exv/fit2_t.npy", t.astype(np.float16))
+    r = q.copy()
+    # cortex beside the deep nuclei: bits that hang on no gyrus are claustrum, striatal bridges or noise, and stay unknown
+    near = ndi.distance_transform_edt(~np.isin(s, (4, 5, 6, 7, 8, 12))) * 500 < 9000
+    core = ndi.binary_opening(q == 2, iterations=2)
+    l, _ = ndi.label(core)
+    c = np.bincount(l.ravel())
+    c[0] = 0
+    big = (c > 20000)[l]
+    keep = ndi.binary_dilation(big, iterations=3) & (q == 2)
+    r[(q == 2) & near & ~keep] = 0
+    r[(q == 2) & (ndi.distance_transform_edt(~np.isin(s, (4, 5, 6, 7))) * 500 < 1200)] = 0
+    dp = np.isin(s, range(3, 13)) & (T | (s == 3))
+    r[dp] = s[dp]
+    r[np.isin(s, (9, 10, 11, 12))] = 0
+    far = ndi.distance_transform_edt(~np.isin(s, (1, 2))) * 500
+    idx = ndi.distance_transform_edt(s == 0, return_distances=False, return_indices=True)
+    hind = np.isin(s[tuple(idx)], (9, 10, 11, 12))
+    r[np.isin(r, (1, 2)) & ((far > 3000) | hind)] = 0
+    e = np.isin(r, (1, 2))
+    l, _ = ndi.label(e)
+    c = np.bincount(l.ravel())
+    c[0] = 0
+    r[e & (c < 20000)[l]] = 0
+    low = slow_mean(v, T, 8000 / 500, 0.0)
+    r[np.isin(r, (1, 2)) & (low < 14.5)] = 0
+    print("dim share of labeled cerebrum", (np.isin(q, (1, 2)) & (low < 14.5) & (far < 3000)).sum() / np.isin(q, (1, 2)).sum())
+    np.save(W + "exv/fit2.npy", r)
+    print(np.bincount(r.ravel()) * 0.125e-3)

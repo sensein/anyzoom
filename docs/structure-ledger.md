@@ -1,6 +1,6 @@
 # Ledger of issue #56: what was tried
 
-22 December 2026. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
+22 December 2026. Rows 36 to 42 follow the review of #74. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
 Programs are in `scripts/structures/`. They read and write below the directory in `ANYZOOM_LABELS`.
 
 | # | Image | Attempt | Result | Kept |
@@ -19,9 +19,9 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 12 | same | colliculus, lemniscus, peduncle | low contrast, fit moves 40 to 60 % of the outline | marked not usable or with limits |
 | 13 | same | SynthSeg 2.0 at 400 um | empty result, quality scores below 0.08 | no |
 | 14 | ds002179 brain, 500 um | SynthSeg robust | quality 0.72 to 0.91; deep nuclei follow the image, gyral white matter and cerebellar tree do not | nuclei, ventricles |
-| 15 | same | cortex and white matter refitted from 14 with a local two-class fit | seen, better than 14; agreement with 14: 0.81 and 0.82 | yes |
+| 15 | same | cortex and white matter refitted from 14 with a local two-class fit | **wrong**, found in review: lateral frontal and temporal cortex called white matter up to the surface on both sides. I had checked it in a window (8 to 44) that hides the dim cortex there | replaced by 39 |
 | 16 | HiP-CT hemisphere | two-class fit, 8 mm drift, narrow acceptance | buried gray matter in the bright middle called white | no |
-| 17 | same | drift 6 mm, all voxels beyond each class accepted, 5 rounds | seen, good; thalamus split, so deep nuclei are unknown | yes |
+| 17 | same | drift 6 mm, all voxels beyond each class accepted, 5 rounds | seen, good for cortex; thalamus split. Found in review: the fluid in the atrium called cortex | after 41 |
 | 18 | HiP-CT slab | as 17 | seen, good except a gray rim on the cut faces | rim removed |
 | 19 | HiP-CT midbrain | red nucleus fitted by intensity | contrast-to-noise 0.4, ragged border | outline used instead |
 | 20 | YO at 5 um | blobs of 8 to 34 um counted per level | the noise estimate fails where the blob is smaller than a voxel; numbers discarded | no |
@@ -40,6 +40,13 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 33 | Segmento | MRI brain to HiP-CT | agreement 0.01 and 0.37: gray and white swapped | no |
 | 34 | VesSynth | HiP-CT midbrain and block, brainstem MRI | seen: follows dark vessels in all three; misses the bright vessels of the block. About 1 % of voxels labeled | kept apart, not for training: no license for the weights |
 | 35 | Blind reading | 16 brainstem views, 8 structures, twice | 12 found, 3 missed, 6 beyond the labels; 127 of 128 answers repeated | reported |
+| 36 | ds002179 brain | local two-class fit with the outermost cortex held as gray | lateral cortex right; the bright middle of the white matter flips to cortex | no |
+| 37 | same | white matter held where it is more than 9 mm from a surface | wrong: buried cortex in fused sulci is that deep | no |
+| 38 | same | as 36, each class following the one with more voxels nearby | whole regions flip together | no |
+| 39 | same | one gain field for both classes, started from the cortical rim (`classes.gray_and_white`) | seen on every 10th plane in three directions: good. Unknown: specks beside the deep nuclei, slivers in sulci, the dimmest 0.4 % | yes |
+| 40 | hemispheres of DANDI:000026 at 480 to 600 um | the program of 39, frozen before scoring | human labels: cortex 0.93 (I55) and 0.97 (I63), 0.83 and 0.89 with a 1.5 mm margin; tuning specimens 0.94 and 0.91 | reported |
+| 41 | HiP-CT hemisphere | fluid, thin shells on cut faces, brainstem and the back of the atrium set to unknown | seen in 42 planes: good. A few small deep patches of cortex are still called white matter (planes 398, 416) | yes |
+| 42 | mEhm, U01hm15x | thickness of all slabs from single strips | mEhm 2.0 to 3.2 mm, different per sample; U01hm15x is cut by the scan | replaces the single factor |
 
 **Resources.** GPU: 0.37 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download. Disk: 30 GB, of which the labels take less than 10 MB.
 GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth).

@@ -59,3 +59,41 @@ def largest_parts(mask: np.ndarray, share: float = 0.02, min_voxels: int = 1000)
     size = np.bincount(parts.ravel())
     size[0] = 0
     return (size >= max(min_voxels, share * size.max()))[parts]
+
+
+def gray_and_white(image: np.ndarray, tissue: np.ndarray, rim: np.ndarray, white: float, gray: float, voxel_um: float,
+                   smooth_um: float, leave_out: np.ndarray | None = None, drift_um=(14000.0, 7000.0), rounds: int = 12,
+                   split: float = 0.5, min_voxels: int = 300) -> tuple[np.ndarray, np.ndarray]:
+    """White matter (1) and cortex (2) under one smooth gain that both share, and the position of each voxel between them.
+
+    Surface coils can dim the side of a brain so much that its cortex is no brighter than white matter in the middle. One
+    threshold, or two values followed separately, then swap the classes. Here a single gain field multiplies both. It starts
+    from `rim`, voxels that are cortex because of their place just below the surface, and is refined with every other voxel
+    weighted by how clearly it belongs to a class. `leave_out` marks other gray matter, such as deep nuclei. The width of the
+    field shrinks from the first to the second value of `drift_um`.
+    """
+    from scipy.ndimage import gaussian_filter, label
+
+    low = 0.2 * min(white, gray)
+    x = gaussian_filter(np.log(np.maximum(image, low)).astype(np.float32), smooth_um / voxel_um)
+    use = tissue if leave_out is None else tissue & ~leave_out
+    rim = rim & use
+    c1, c2 = np.log(white), np.log(gray)
+    gain = slow_mean(x - c2, rim, drift_um[0] / voxel_um, 0.0, floor=1e-5)
+    for i in range(rounds):
+        sigma = drift_um[0] * (drift_um[1] / drift_um[0]) ** (i / max(rounds - 1, 1)) / voxel_um
+        t = (x - gain - c1) / (c2 - c1)
+        p = np.where(rim, 1.0, 1 / (1 + np.exp(np.clip(-(t - 0.5) * 8, -30, 30)))).astype(np.float32)
+        ok = use & (t > -0.6) & (t < 1.8) & (np.abs(p - 0.5) > 0.3)
+        gain = slow_mean(x - (c1 + p * (c2 - c1)), ok | rim, sigma, 0.0, floor=1e-5)
+        t = (x - gain - c1) / (c2 - c1)
+        a, b = np.median(t[ok & (p < 0.5)]), np.median(t[ok & (p > 0.5)])  # the two values themselves, the same everywhere
+        c1, c2 = c1 + a * (c2 - c1), c1 + b * (c2 - c1)
+    t = (x - gain - c1) / (c2 - c1)
+    out = np.where(use, np.where(t > split, 2, 1), 0).astype(np.uint8)
+    out[rim] = 2
+    for k in (1, 2):
+        parts, _ = label(out == k)
+        size = np.bincount(parts.ravel())
+        out[(parts > 0) & (size[parts] < min_voxels)] = 3 - k
+    return out, t

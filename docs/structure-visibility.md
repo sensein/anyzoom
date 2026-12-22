@@ -9,10 +9,10 @@ between tools, or between a tool and my labels, is called agreement.
 
 ## What to change in the project
 
-1. **Use voxel sizes of the tissue, not of the microscope, for donor mEhm.** Its slabs were cut at 1 mm but are 3.2 to 3.4 mm
-   thick in the images (3 of 4 measured), so the tissue is expanded about 3.3 times. MITU01 slabs are 0.7 to 1.15 mm thick. The
-   model is told 2.4 um where the tissue voxel is about 0.75 um. This affects the pretraining pool, not only labels. Since #72 a data source can
-   state this as `tissue_scale`; no config sets it yet, and mEhm would need an entry of its own.
+1. **Use voxel sizes of the tissue, not of the microscope, for donor mEhm (`sub-mEhm`, `sub-U01hm15x`), with a value per
+   acquisition.** The slabs were cut at 1 mm and measure 2.0 to 3.2 mm in the images, and nuclei are larger on all three axes.
+   The [table below](#expansion-of-donor-mehm) gives the values. This affects the pretraining pool, not only labels. Since #72 a
+   data source can state this as `tissue_scale`; no config sets it yet.
 2. **Loosen the visibility rule, and let it depend on contrast.** The rule of #21 says "none" for tissue, white matter and
    cortex at 1 mm, where all three are plainly visible. It says "outline" for six cortical layers at 120 um in MRI and HiP-CT,
    where I see two groups in MRI and almost nothing in HiP-CT. Numbers are [below](#the-rule-of-issue-21).
@@ -20,8 +20,9 @@ between tools, or between a tool and my labels, is called agreement.
    surroundings 1.3 to 1.9 times over a wide window, measured on data that was not used to choose it.
 4. **Do not derive white matter from intensity in light-sheet data.** In YO it is as bright as cortex in one slab, and in the
    expanded MBP slab the myelin stain is dark where it does not reach. An earlier rule ("white matter is dimmer") fails here.
-5. **Start label training with cortex and white matter from MRI and HiP-CT.** These reach human borders within one voxel in MRI.
-   Cells, vessels and named layers in DANDI:000108 are not ready.
+5. **Start label training with cortex and white matter.** In MRI the program that made the shipped labels was scored against
+   human borders in two other brains, and it is off by at most one voxel of 0.5 to 0.6 mm (median). In HiP-CT nobody has scored
+   it. Cells, vessels and named layers in DANDI:000108 are not ready.
 6. **Vessel labels wait for one license.** VesSynth is the only tool here with good vessel labels, in HiP-CT and
    in MRI. The question is already open as issue 8 of its repository.
 
@@ -77,12 +78,20 @@ optimistic. They show that a class is separable once found, not that it was foun
 | --- | --- | --- | --- |
 | Hippocampus, clinical MRI (MSD Task04), masks frozen before the references were opened | 5 cases | Dice 0.81 whole, 0.78 mean of the two parts | the paper: 0.80; trained models: 0.85 to 0.87 |
 | Gray/white border, ex vivo MRI at 120 to 150 um (DANDI:000026) | 2 specimens not used to choose anything | median error 0.12 and 0.15 mm (one voxel); Dice of cortex 0.97 and 0.97 | |
+| Gray/white border at 480 to 600 um, by the program that made the whole-brain labels (`brain_fit.py`), run on whole hemispheres of the same specimens | the same 2 | Dice of cortex 0.93 (I55) and 0.97 (I63), of white matter 0.91 and 0.96; median border error 0.6 mm (one voxel) and below one voxel | tuning specimens: cortex 0.94 (I64), 0.91 (EXC022) |
 | Two layer groups, same specimens, before seeing any example | 2 | Dice 0.73 and 0.63 (inner), 0.79 and 0.74 (outer) | |
 | Two layer groups, after seeing three other specimens | 2 | Dice 0.84 and 0.86 (inner), 0.83 and 0.87 (outer) | Segmento with two examples: 0.74 and 0.80, 0.57 and 0.74 |
 | Nuclei in mouse light-sheet (CellSeg3D, Zenodo 11095111) | 5 volumes, 2,082 nuclei | centroid F1 0.91; mask Dice 0.37, and 0.56 after one revision | `synth-det3d`: 0.81 to 0.86 in its own report |
 
-- Dice for the blocks is computed inside the region that people labeled, which favors the method.
-- Every tenth slice of the blocks was drawn by hand and the rest interpolated. The scores of the two kinds differ by less than 0.01.
+- **The Dice values for the blocks are inflated.** They are computed inside the region that people labeled. Calling all of that
+  region cortex already gives 0.74 to 0.77. With a margin of 1.5 mm around it, which also holds cortex that nobody labeled,
+  cortex falls from 0.97 to 0.89 and 0.91 (fine blocks), and from 0.93 and 0.97 to 0.83 and 0.89 (`brain_fit.py`). The border
+  error does not depend on this choice.
+- I55 and I63 had been opened for the fine blocks before `brain_fit.py` existed. It was fixed on the unlabeled brain and frozen
+  before it was scored. On that brain it also uses the deep nuclei of SynthSeg as a mask, which the scored runs did not.
+- `layers_fit.py` (fine blocks) and `brain_fit.py` (whole brain) are different programs. The program for HiP-CT
+  (`classes.two_classes`) and the outlines of the brainstem have not been scored on human labels at all.
+- Every tenth slice of the fine blocks was drawn by hand and the rest interpolated. The scores of the two kinds differ by less than 0.01.
 - In the hippocampus, my third round lowered the mean from 0.788 to 0.782. In the nuclei it changed F1 from 0.911 to 0.906.
 - **Blind reading.** 16 views of the brainstem with hidden plane, level and window, read for 8 structures: 12 found, 3 missed,
   6 named where I have no label, 107 correctly absent. All misses but one were at 800 um. The six extra ones lie within 2.5 mm of the
@@ -136,9 +145,37 @@ optimistic. They show that a class is separable once found, not that it was foun
   possible and outlines are not.
 - **NN** in slab 127 changes in brightness by blocks and shows rows of dots at 2.6 um, which the detector takes for cells.
 - **LEC** vessels are strings at 2.6 to 10 um in a maximum over 40 to 60 um. In single planes they are dots.
-- **mEhm** is expanded (see the first section). I first read the dark core in MBP as cortex. The fibers radiating from it, the
-  thickness of the rim (8.8 mm in the image, 2.6 mm in tissue) and the slab thickness show that it is white matter. The
+- **mEhm** is expanded. I first read the dark core in MBP as cortex. The fibers radiating from it, the
+  thickness of the rim (8.8 mm in the image, 2.8 mm when divided by the expansion) and the slab thickness show that it is white matter. The
   threshold label built on the first reading was rejected.
+
+### Expansion of donor mEhm
+
+Thickness of all 11 YO slabs of `sub-mEhm` at level 5, one strip at a time, along the normal of the slab. The side files give a cut
+of 1000 um for every slab, so thickness in mm is the linear expansion if the cut was exact. MITU01 slabs of the same nominal cut
+measure 0.7 to 1.15 mm, so the uncertainty of each value is about 25 %.
+
+| Sample | Median thickness (um) | 10th to 90th percentile | Nuclei, against 14 um in MITU01 |
+| --- | --- | --- | --- |
+| ADO6R2 | 2030 | 1640 to 2260 | 2.1 times |
+| 112O6R2 | 2180 | 1810 to 2480 | |
+| ADO6R3 | 2100 | 1630 to 2410 | |
+| 112O6R3 | 2550 | 2250 to 3010 | |
+| ADO6R4 | 2780 | 2560 to 3020 | |
+| ADO6R6 | 2800 | 2160 to 3220 | |
+| ADO6R5 | 2890 | 2640 to 3130 | 2.5 times |
+| ADO6R8 | 3050 | 2620 to 3430 | 2.7 times |
+| controlO6R7 | 3200 | 2970 to 3510 | |
+| 112O6R8 | 3200 | 2970 to 3650 | 1.6 times (quartiles 1.1 to 2.3) |
+| controlO6R4 | 3210 | 3120 to 3360 | 2.3 times |
+
+- Rounds 2 and 3 are expanded about 2.0 to 2.6 times and rounds 4 to 8 about 2.8 to 3.2 times. The number after R looks like the
+  staining round, so the tissue seems to swell further between rounds. That is my reading of the names.
+- Nuclei grow on all three axes (medians for ADO6R8: 34, 43 and 43 um), so this is not an error of the z spacing alone. The nuclei
+  were measured by the reviewer of #74, with equivalent sphere diameters, 11 to 2,120 nuclei per sample.
+- **`sub-U01hm15x` is expanded too.** Its nuclei measure about 25 um (29 and 11 nuclei). The thickness cannot be measured, because
+  the 0.69 mm deep scan cuts the tissue in most places.
+- An earlier version of this page gave one factor of 3.3 to 3.4 for the donor. That came from four slabs with a cruder method.
 
 ## The rule of issue 21
 
@@ -161,29 +198,30 @@ class **and instrument**.
 ## Labels
 
 Two arms: (a) my outlines and classical code, (b) existing tools. Volumes stay on the cluster, with a manifest. They are OME-Zarr
-label images in the coordinates of their source. **0 means unknown, not background.**
+label images in the coordinates of their source, except where the table says otherwise. **0 means unknown, not background.**
 
 | Label set | Voxel | Arm | Verdict |
 | --- | --- | --- | --- |
-| Whole ex vivo brain: cortex, white matter; caudate, putamen, pallidum, thalamus, ventricles, hippocampus with amygdala | 500 um | cortex and white matter (a), the rest SynthSeg (b) | usable; thalamus, hippocampus with limits |
-| HiP-CT hemisphere: cortex, white matter | 252 um | (a) | usable; deep nuclei, cerebellum and brainstem unknown |
+| Whole ex vivo brain: cortex, white matter | 500 um | (a) | **usable.** Refitted after review; every 10th plane checked in three directions |
+| Whole ex vivo brain: caudate, putamen, pallidum, thalamus, ventricles, hippocampus with amygdala | 500 um | SynthSeg (b), unchanged | with limits: one specimen, checked by eye. The ventral striatum is split by a straight line, and part of the pallidum and of the upper caudate is missed |
+| HiP-CT hemisphere: cortex, white matter | 252 um | (a) | with limits: seen, never scored. Deep nuclei, ventricles, cerebellum and brainstem unknown |
 | HiP-CT slab: cortex, white matter | 189 um | (a) | with limits: cut faces unknown |
 | Brainstem: 17 labels of 9 structures | 200 um | (a) | with limits: one specimen; colliculus and lemniscus not usable |
 | HiP-CT midbrain: red nucleus, crus, mammillary body, oculomotor nerve | 76 um | (a) | with limits: cut by the field of view |
-| YO band and rim | 41 um | (a) | not usable until the layer is named |
+| YO band and rim, on the curved mid-surface and not in source coordinates | 41 um | (a) | not usable until the layer is named |
 | Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | good by eye, **not for training**: weights without a license |
 | YO cells, LEC vessels, one site | 2.6 and 5 um | (a) | not usable |
 
-Leave a band of one voxel around every border unknown. That is the size of the error against human borders.
+Leave a band of one voxel around every border unknown. That is the size of the error against human borders in MRI.
 
 ### Tools
 
 | Tool | Version | Weights, training data | Where it worked | Where it did not |
 | --- | --- | --- | --- | --- |
-| SynthSeg robust | 2.0 in FreeSurfer 8.0.0-1 | Apache-2.0; trained on label maps, no images; terms of each label map not checked | ex vivo whole brain: deep nuclei and ventricles | thin gyral white matter and the cerebellar tree on the same brain; an isolated brainstem gives an empty result |
+| SynthSeg robust | 2.0 in FreeSurfer 8.0.0-1 | Apache-2.0; trained on label maps, no images; terms of each label map not checked | ex vivo whole brain: most of the deep nuclei and ventricles | thin gyral white matter and the cerebellar tree on the same brain; an isolated brainstem gives an empty result |
 | Segmento | v0.1, `d8d20a7` | Apache-2.0; part of the training data is non-commercial (allowed by decision on #56, recorded in the provenance) | from my left half to the right half of the brainstem: agreement 0.90 (red nucleus), 0.81 (olive), 0.77 (nigra) | layers (above); HiP-CT white matter 0.74 because it shrinks every volume to 128 voxels a side; MRI examples for a HiP-CT target swap gray and white |
 | `synth-det3d` | v2 | CC-BY-4.0; synthetic data | mouse nuclei (its own report) | YO, NN and LEC views of slab 127 |
-| VesSynth | `1f02f40` | code MIT, **no license for the weights** dark vessels in the HiP-CT midbrain (19 um) and block (32 um) and in the brainstem MRI (100 um): the lines follow the vessels I see | the bright vessels of the block, which it is not made for. Labels are not for training until a license is stated |
+| VesSynth | `1f02f40` | code MIT, **no license for the weights** | dark vessels in the HiP-CT midbrain (19 um) and block (32 um) and in the brainstem MRI (100 um): the lines follow the vessels I see | the bright vessels of the block, which it is not made for. Labels are not for training until a license is stated |
 
 Segmento scored 0.90 on the five hippocampus cases, but that dataset is in its training data, so the number says nothing here.
 
@@ -198,7 +236,7 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 | What | Views | Minutes |
 | --- | --- | --- |
 | Name the bands of the cortex in YO on the mid-surface of slab 127, and say where white matter starts | 4 | 20 |
-| Confirm the expansion of mEhm and U01hm15x with the group that made the data | none | 10 |
+| Confirm the expansion per sample of mEhm and U01hm15x with the group that made the data | none | 10 |
 | Mark cells in YO at 5 um, in one dense and one sparse layer | 4 of 0.3 mm | 40 |
 | Check the brainstem labels, above all the ends of nigra, lemniscus and peduncle | 9 | 30 |
 | Check the HiP-CT cortex labels at fused sulci and in the insula | 6 | 20 |
@@ -208,5 +246,6 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 - One specimen per modality for most structures. Nothing here measures transfer to another brain, except the MRI blocks.
 - My readings, my outlines and my judgment of overlays are not independent of each other.
 - Substantia nigra, optic tract, claustrum and hippocampus were seen in HiP-CT or light-sheet views and not labeled.
-- The expansion factor of mEhm rests on the nominal cut of 1 mm and on four slabs. For U01hm15x it is not known.
-- The illumination correction leaves slow brightness differences.
+- The expansion values rest on a nominal cut of 1 mm. For U01hm15x only the size of nuclei is known.
+- The illumination correction leaves slow brightness differences and is being repaired (allineate#235). The slab results here use
+  the version before that repair.

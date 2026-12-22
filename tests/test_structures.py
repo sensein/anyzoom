@@ -97,6 +97,28 @@ def test_two_classes_follow_a_drift_that_one_threshold_cannot():
     assert good > 0.93 > best_threshold
 
 
+def test_gray_at_the_dim_side_is_not_white_matter():
+    """A gain that dims one side until its gray matter is as dark as white matter elsewhere, as in the whole ex vivo brain."""
+    from scipy.ndimage import distance_transform_edt
+
+    zz, yy, xx = np.indices((40, 90, 90))
+    r = np.hypot(yy - 45, xx - 45)
+    tissue = r < 42
+    gyri = (r > 20) & (np.sin(np.arctan2(yy - 45, xx - 45) * 12) > 0.3)
+    depth = distance_transform_edt(tissue)
+    cortex = tissue & ((depth < 5) | (gyri & (r > 26)))
+    gain = 0.45 + 0.55 * xx / 90
+    img = np.where(cortex, 31.0, 18.0) * gain * tissue + rng.normal(0, 0.8, tissue.shape)
+    rim = tissue & (depth > 1) & (depth < 4)
+    q, _ = classes.gray_and_white(img, tissue, rim, 18, 31, 500, 250, drift_um=(12000, 7000))
+    side = tissue & (xx < 30)
+    dim_gray, bright_white = np.median(img[side & cortex]), np.median(img[tissue & ~cortex & (xx > 55)])
+    assert dim_gray < 1.25 * bright_white  # one threshold cannot separate them
+    assert ((q == 2) == cortex)[tissue].mean() > 0.95 and ((q == 2) == cortex)[side].mean() > 0.93
+    best = max((((img > t) == cortex)[tissue]).mean() for t in np.arange(8, 30, 0.5))
+    assert best < 0.92
+
+
 def test_measures():
     a, b = rng.normal(1, 1, 4000), rng.normal(0, 1, 4000)
     assert measure.auc(a, b) == pytest.approx(0.76, abs=0.02) and measure.auc(b, a) == pytest.approx(0.24, abs=0.02)

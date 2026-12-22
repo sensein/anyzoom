@@ -6,6 +6,14 @@ s, src = sys.argv[1:3]
 W = os.environ["ANYZOOM_LABELS"]
 A = pickle.load(open(W + "/data/assets26.pkl", "rb"))
 base = "derivatives/"
+
+from anyzoom.heldout import HeldOut
+
+HELDOUT = HeldOut.load()
+if (entry := HELDOUT.find("000026", f"{base}Labels/sub-{s}/x")) or (entry := HELDOUT.find("000026", f"{base}EPIC/sub-{s}/x")):
+    raise SystemExit(f"{s} is held out ({entry.id}: {entry.reason})")
+if s == "KC001":
+    raise SystemExit("KC001 is kept for the light-sheet alignment")
 from concurrent.futures import ThreadPoolExecutor
 
 

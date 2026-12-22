@@ -80,7 +80,7 @@ put(
 # whole ex vivo brain: back to the voxel grid of the NIfTI file
 f = W + "exv/sub-EXC004_synthesized_FLASH25_reorient_crop_downsample_500um.nii.gz"
 im = nib.load(f)
-q = np.load(W + "exv/armA.npy")[::-1].transpose(2, 1, 0)
+q = np.load(W + "exv/fit2.npy")[::-1].transpose(2, 1, 0)
 q = np.where(np.isin(q, (9, 10, 11, 12)), 0, q)  # cerebellum, brainstem, ventral diencephalon were not checked well enough
 o = nib.orientations.ornt_transform(nib.orientations.axcodes2ornt("RAS"), nib.io_orientation(im.affine))
 q = nib.orientations.apply_orientation(q, o)
@@ -104,35 +104,29 @@ put(
     source_image="openneuro:ds002179 v1.1.0/derivatives/sub-EXC004/processed_data/downsampled_data/" + os.path.basename(f),
     source_sha256="e2511e9a77aa6fac0d0be750f8227c9b445bdc64ab188ede75288e7b70f8a7a6",
     source_license="CC0",
-    method="cortex and white matter: two-class fit with locally followed intensities, started from SynthSeg; other classes: SynthSeg 2.0 robust, kept after viewing",
-    tool="SynthSeg-robust 2.0 (mri_synthseg) and anyzoom.structures.classes",
+    kind="cortex and white matter: fitted by a program, checked by eye on every 10th plane in three directions. Other classes: tool output, checked by eye on some planes",
+    method="cortex and white matter: one shared gain field anchored to the cortical rim (scripts/structures/brain_fit.py); other classes: SynthSeg 2.0 robust, unchanged",
+    tool="anyzoom.structures.classes.gray_and_white; SynthSeg-robust 2.0 (mri_synthseg)",
+    known_faults="SynthSeg classes: ventral striatum split by a straight line, part of the pallidum missed near coronal plane 205, upper caudate missed near planes 235 to 245",
     tool_version="FreeSurfer 8.0.0-1 (build 20250203-0f2bd3a)",
     license="SynthSeg Apache-2.0; FreeSurfer license",
     tool_training_data="label maps of public and restricted-access MRI sets; no image data. Terms of the label maps were not checked one by one",
     settings=dict(array_order="z,y,x of the NIfTI voxel grid (i=x)", affine=im.affine.tolist()),
     input_level="500 um file",
     confidence=dict(
-        cortex=0.95,
-        white_matter=0.95,
-        caudate_nucleus=0.95,
-        putamen=0.9,
-        globus_pallidus=0.9,
-        thalamus=0.85,
+        cortex=0.93,
+        white_matter=0.93,
+        caudate_nucleus=0.8,
+        putamen=0.8,
+        globus_pallidus=0.75,
+        thalamus=0.8,
         ventricle=0.85,
-        hippocampus_and_amygdala=0.8,
+        hippocampus_and_amygdala=0.7,
     ),
-    training_use="yes, with a one-voxel band of unknown at borders advised",
+    training_use="cortex and white matter: yes, with a one-voxel band of unknown at borders; other classes: with limits",
 )
 # HiP-CT
-q = np.load(W + "hiplab/hemi_4.npy")
-zz, yy, xx = np.ogrid[: q.shape[0], : q.shape[1], : q.shape[2]]
-cer = np.zeros(q.shape, bool)
-cer[:200] = True
-cer[200:215] = True  # cerebellum, brainstem and the lowest temporal lobe planes
-deep = (((zz - 285) / 80) ** 2 + ((yy - 170) / 82) ** 2 + ((xx - 300) / 118) ** 2 < 1) | (
-    ((zz - 235) / 34) ** 2 + ((yy - 255) / 50) ** 2 + ((xx - 300) / 55) ** 2 < 1
-)
-q = np.where(cer | np.broadcast_to(deep, q.shape), 0, q)
+q = np.load(W + "hiplab/hemi_4_clean.npy")
 common = dict(
     method="tissue, gray and white matter from intensities read off the image, with their drift followed locally",
     tool="anyzoom.structures.classes",
@@ -152,11 +146,11 @@ put(
         smooth_um=300,
         drift_um=6000,
         split=0.5,
-        unknown="planes z<215 (cerebellum, brainstem, inferior temporal lobe) and two ellipsoids around the deep nuclei",
+        unknown="planes z<215 (cerebellum, brainstem, inferior temporal lobe), brainstem region to z=250, two ellipsoids around the deep nuclei, ventricles, and layers of cortex thinner than 1.5 mm",
     ),
     input_level=4,
-    confidence=dict(cortex=0.93, white_matter=0.95),
-    training_use="yes, with a one-voxel band of unknown at borders advised",
+    confidence=dict(cortex=0.9, white_matter=0.93),
+    training_use="with limits: this program has not been scored on any human labels in HiP-CT",
     **common,
 )
 from scipy import ndimage as ndi
@@ -233,7 +227,7 @@ for st, f, n, c in (("YO", "lab0_YO.npz", "nucleus_soma", 0.5), ("LEC", "lab_LEC
         method="bright blobs (Laplacian of a Gaussian)"
         if st == "YO"
         else "bright ridges with hysteresis after removing the slow glow",
-        tool="anyzoom.structures.blobs" if st == "YO" else "scripts/structures/lsm_lab.py",
+        tool="anyzoom.structures.blobs" if st == "YO" else "scripts/structures/lsm_vessels.py",
         settings=dict(crop_first_voxel=e["lo"].tolist(), intensity="before strip and illumination correction"),
         input_level=l,
         confidence={n: c},
@@ -241,28 +235,22 @@ for st, f, n, c in (("YO", "lab0_YO.npz", "nucleus_soma", 0.5), ("LEC", "lab_LEC
         training_use="no",
     )
 json.dump(rows, open(O + "manifest.json", "w"), indent=1)
-if 1:
-    L = np.load(W + "lsm/slab/lines_127_YO_L4.npy")
-    J = json.load(open(W + "lsm/slab/lines.json"))
-    put(
-        "000108-MITU01-127_YO_L4_midsurface_bands",
-        L[None],
-        (1149.0, 58.0, 41.024),
-        (0.0, 0.0, 0.0),
-        {1: "bright_midcortical_band_probably_layer_4", 2: "dark_rim_probably_near_white_matter"},
-        source_image="dandi:000108/sub-MITU01/ses-20210720h20m19s32/micr/sub-MITU01_ses-20210720h20m19s32_sample-127_stain-YO_run-1_SPIM.ome.zarr",
-        method="points clicked on the corrected mid-surface, joined by least-cost paths along the ridge or valley of the image",
+L = np.load(W + "lsm/slab/lines_127_YO_L4.npy")
+J = json.load(open(W + "lsm/slab/lines.json"))
+os.makedirs(W + "labels_other_space", exist_ok=True)
+np.savez_compressed(W + "labels_other_space/000108-MITU01-127_YO_L4_midsurface_bands.npz", labels=L, voxel_um=(58.0, 41.024))
+json.dump(
+    dict(
+        names={1: "bright mid-cortical band, probably layer IV", 2: "dark rim, probably near white matter"},
+        space="the curved surface halfway between the two faces of the slab, (y, x). NOT the coordinates of the source image",
+        source="dandi:000108 sub-MITU01 sample-127 YO, level 4",
+        correction="sensein/allineate branch issue-233-illum, commit 9592b404 (being repaired, allineate#235)",
+        training_use="no",
         tool="scripts/structures/lsm_lines.py",
-        settings=dict(
-            paths=J,
-            intensity="corrected with sensein/allineate branch issue-233-illum, commit 9592b404; mean of the surfaces at 40 to 60 % depth",
-            surface="not a plane of the source: the sheet halfway between the two faces of the slab",
-        ),
-        input_level=4,
-        confidence=dict(band=0.6, rim=0.5),
-        training_use="no: the names are not certain",
-    )
-    json.dump(rows, open(O + "manifest.json", "w"), indent=1)
+        paths=J,
+    ),
+    open(W + "labels_other_space/000108-MITU01-127_YO_L4_midsurface_bands.json", "w"),
+)
 H = hashlib.sha256(open(W + "tools/VesSynth/models/weights/HiPCT_model50_epoch_490", "rb").read()).hexdigest()
 T2 = hashlib.sha256(open(W + "tools/VesSynth/models/weights/T2star_model23_epoch465", "rb").read()).hexdigest()
 for n, f, vx, c, t0, src, h, lv in (

@@ -42,7 +42,7 @@ save(
     1700,
 )
 h = level("hemi", 4)[360].astype(np.float32)
-q = np.load(W + "hiplab/hemi_4.npy")[360]
+q = np.load(W + "hiplab/hemi_4_clean.npy")[360]
 z = np.load(W + "data/hip_zoom1_5.npy").astype(np.float32)
 zl = np.load(W + "hiplab/zoom1_5.npy")
 hs = (251.7,) * 2
@@ -127,14 +127,14 @@ save(
 )
 b = np.load(W + "exv/v500.npy")
 t = np.load(W + "exv/synthseg_g.npy")
-o = np.load(W + "exv/armA.npy")
-dd = Display(8, 44)
+o = np.load(W + "exv/fit2.npy")
+dd = Display(9, 30)
 save(
     sheet(
         [
-            panel(b[:, 185], (500, 500), dd, "ex vivo brain MRI, 500 um", None, 380),
-            panel(b[:, 185], (500, 500), dd, "SynthSeg 2.0 robust", t[:, 185], 380),
-            panel(b[:, 185], (500, 500), dd, "cortex and white matter refitted", o[:, 185], 380),
+            panel(b[:, 200], (500, 500), dd, "ex vivo brain MRI, 500 um", None, 380),
+            panel(b[:, 200], (500, 500), dd, "SynthSeg 2.0 robust", t[:, 200], 380),
+            panel(b[:, 200], (500, 500), dd, "refitted, one gain field", o[:, 200], 380),
         ],
         3,
     ),
