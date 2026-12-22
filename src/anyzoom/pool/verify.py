@@ -19,6 +19,8 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
 
     `fetcher` should read from the source and not from the cache that filled the pool. A block that differs is logged with
     the share of its voxels and how many of them are zero in the pool only, the mark of a chunk that was taken for missing.
+    `rounding` counts blocks of a slab that differ by 1 at most: overlaps of strips are blended in floating point, and processors
+    with and without AVX-512 round some voxels differently.
     """
     sampler = Sampler(cfg, resolve_sources(cfg, log=lambda _: None), fetcher, mask_root=pool_root.parent / "masks")
     assets = {a.name: a for s in sampler.sets for a in s.assets}
@@ -26,8 +28,8 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
     shards = [p for p in list_shards(pool_root) if (filler is None or p.parent.name == f"w{filler:02d}")
               and (last_shard is None or int(p.stem.split("-")[-1]) <= last_shard)]
     per_shard = max(4, -(-blocks // max(len(shards), 1)))
-    result: dict = {"checked": 0, "different": 0, "unreadable": 0, "shards": len(shards), "fillers": collections.Counter(),
-                    "examples": []}
+    result: dict = {"checked": 0, "different": 0, "rounding": 0, "unreadable": 0, "shards": len(shards),
+                    "fillers": collections.Counter(), "examples": []}
 
     def check(where: str, x: np.ndarray, m: dict) -> str:
         if misplaced(m):  # its place in the slab was corrected since
@@ -46,8 +48,11 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
                 return f"unreadable: {where}: {m['asset']}: {exc!r}"
             if have.dtype.newbyteorder("=") != want.dtype.newbyteorder("=") or not np.array_equal(have, want, equal_nan=True):
                 off, lost = have != want, (have == 0) & (want != 0)
-                return (f"{where}: {name} of {m['asset']}, level {level}, voxels from {list(a)}: {off.mean():.2%} of the "
-                        f"voxels differ, {lost.mean():.2%} are zero in the pool only")
+                if m.get("seams_y") is not None and have.dtype == want.dtype and not lost.any() and \
+                        np.abs(have.astype(np.float64) - want.astype(np.float64)).max() <= 1:
+                    return "rounding"
+                return (f"different: {where}: {name} of {m['asset']}, level {level}, voxels from {list(a)}: {off.mean():.2%} of "
+                        f"the voxels differ, {lost.mean():.2%} are zero in the pool only")
         return ""
 
     order = rng.permutation(len(shards))
@@ -62,11 +67,12 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
             for problem in pool.map(lambda i, f=found, w=where: check(w, *f[i]), pick):
                 result["checked"] += 1
                 if problem:
-                    kind = "unreadable" if problem.startswith("unreadable") else "different"
+                    kind = "rounding" if problem == "rounding" else problem.split(":")[0]
                     result[kind] += 1
                     result["fillers"][f"{shards[k].parent.name} {kind}"] += 1
-                    result["examples"].append(problem)
-                    log(problem)
+                    if kind != "rounding":
+                        result["examples"].append(problem)
+                        log(problem)
                 else:
                     result["fillers"][f"{shards[k].parent.name} equal"] += 1
     return {**result, "fillers": dict(result["fillers"]), "examples": result["examples"][:20]}

@@ -45,9 +45,13 @@ def cmd_storage(args) -> int:
 
 
 def cmd_assets(args) -> int:
-    from .pool.fill import resolve_sources
-    for s in resolve_sources(_cfg(args)):
-        print(f"{s.name} ({s.modality}): {len(s.assets)} Zarr assets, {format_bytes(s.bytes)}")
+    from .pool.fill import dataset_probs, resolve_sources
+    cfg = _cfg(args)
+    sets = resolve_sources(cfg, planned=True)
+    for s, p in zip(sets, dataset_probs(sets, cfg.pool.dataset_power, cfg.pool.min_share)):
+        todo = sum(a.kind not in ("zarr", "converted") for a in s.assets)
+        print(f"{s.name} ({s.modality}): {len(s.assets)} assets, {format_bytes(s.bytes)}, {', '.join(s.license.split(','))}, "
+              f"{p:.1%} of the reads" + (f"; {todo} to be converted first (anyzoom convert)" if todo else ""))
         for a in s.assets[: args.show]:
             print(f"  {a.path}  {format_bytes(a.size)}  {a.url}")
     return 0

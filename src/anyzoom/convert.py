@@ -28,6 +28,7 @@ CHUNK, SHARD = 64, 256
 COARSEST_UM = 1600.0
 SMALLEST = 32  # voxels per axis of the coarsest level, at least
 PIECE = 64 * 2**20  # bytes per request
+THICK = 64  # planes that `halved` takes at once, an even number
 
 
 def is_nifti(path: str) -> bool:
@@ -73,6 +74,11 @@ def halved(x: np.ndarray, steps, labels: bool = False) -> np.ndarray:
     each block, because a mean of labels is none of them."""
     if labels:
         return x[tuple(slice(None, None, s) for s in steps)]
+    if len(x) > THICK:  # in parts, because the steps below need two to three times the memory of their input
+        out = np.empty([math.ceil(n / s) for n, s in zip(x.shape, steps)], x.dtype)
+        for z in range(0, len(x), THICK):
+            out[z // steps[0]:math.ceil(min(z + THICK, len(x)) / steps[0])] = halved(x[z:z + THICK], steps)
+        return out
     whole = np.issubdtype(x.dtype, np.integer)
     y = x.astype(np.float64 if x.dtype.itemsize > 4 or (whole and x.dtype.itemsize == 4) else np.float32)
     for ax, s in enumerate(steps):

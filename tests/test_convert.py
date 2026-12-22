@@ -171,3 +171,12 @@ def test_real_file(tmp_path, monkeypatch):
     for z, y, x in np.random.default_rng(0).integers(0, g["0"].shape, (200, 3)):  # the same value at the same place in mm
         i, j, k = np.rint((to_voxel @ kept @ [x, y, z, 1])[:3]).astype(int)
         assert g["0"][z, y, x] == pytest.approx(values[i, j, k])
+
+
+@pytest.mark.parametrize("steps", [(2, 2, 2), (1, 2, 2), (2, 1, 1)])
+def test_a_large_volume_is_halved_in_parts(steps, monkeypatch):
+    from anyzoom import convert
+    x = np.random.default_rng(0).integers(0, 1000, (37, 10, 9), dtype=np.uint16)
+    whole = convert.halved(x, steps)
+    monkeypatch.setattr(convert, "THICK", 8)
+    assert np.array_equal(convert.halved(x, steps), whole)

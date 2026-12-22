@@ -68,6 +68,7 @@ class DatasetConfig:
     include: list[str] = field(default_factory=lambda: ["*.ome.zarr"])
     exclude: list[str] = field(default_factory=list)
     urls: list[str] = field(default_factory=list)
+    url_bytes: str = ""  # approximate size of all `urls` together, e.g. 20TB, for the sampling share; the store is not listed
     modality: str = "unknown"
     # SPDX id, e.g. "spdx:CC-BY-4.0". Read from the dandiset's own metadata for DANDI sources; required for `urls`.
     license: str = ""
