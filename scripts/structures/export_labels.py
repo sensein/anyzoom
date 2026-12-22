@@ -35,9 +35,9 @@ def put(name, lab, vox, org, names, **p):
     )
     p["anyzoom_commit"] = commit
     U = {
-        "000108-MITU01-24_L5_cortex": "no: not usable. A person found 5 of 7 random border places off or wrong",
-        "000108-MITU01-127_L5_cortex": "no: not usable. A person found 5 of 7 random border places off or wrong",
-        "000108-MITU01-164_L5_cortex": "no: not checked by a person, do not use yet",
+        "000108-MITU01-24_L5_cortex": "no: not usable. A person found 6 of 8 random border places off or wrong",
+        "000108-MITU01-127_L5_cortex": "no: not usable. A person found 7 of 9 random border places off or wrong",
+        "000108-MITU01-164_L5_cortex": "no: not usable. A person found all 9 random border places off by a little",
     }
     if name in U:
         p["training_use"] = U[name]
@@ -385,7 +385,7 @@ put(
 # round 2 of slabs 24 and 127: border from the MRI, then from the slab itself, on the grid of level 4
 from scipy import ndimage as _nd
 
-for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO")):
+for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO"), (164, "NN", "NN")):
     d = np.load(f"{W}redo/new_{n}.npz")
     L = d["L"]
     sp = d["sp"]
@@ -414,7 +414,11 @@ for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO")):
         source_license="CC-BY-4.0",
         source_strips=r["assets"],
         method=f"border of gray and white matter in the MRI of the same brain, fitted to the slab within and through the plane (squared or signed local correlation), then moved to where {used} changes: "
-        + ("graininess of YO" if n == 127 else "local brightness, by at most 0.9 mm")
+        + {
+            127: "graininess of YO",
+            24: "local brightness, by at most 0.9 mm",
+            164: "brightness and graininess, brightness alone for the last 0.35 mm",
+        }[n]
         + "; a few places set by eye",
         tool="scripts/structures/border_*.py",
         derived_from=[
@@ -431,7 +435,9 @@ for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO")):
         confidence=dict(cortex=0.8, white_matter=0.8),
         known_faults="The thin dark band at the inner edge of cortex in YO is counted as cortex. A bright slit without layers near x 86, y 32 mm and x 51, y 45 mm in slab 127 is labeled as cortex and is probably not"
         if n == 127
-        else "thin tips of white matter near x 67, y 10 mm and x 50, y 13 mm are uncertain",
+        else "thin tips of white matter near x 67, y 10 mm and x 50, y 13 mm are uncertain"
+        if n == 24
+        else "the tip of the sulcus near x 27, y 21 mm is up to 0.5 mm too thick, because white matter is as bright as cortex there",
         unknown_note="Labeled are three planes of level 4 around the surface halfway between the two faces of the slab. Everything above and below is unknown.",
         training_use="with limits",
     )
