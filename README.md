@@ -46,6 +46,7 @@ src/anyzoom/
     pins.py            pinned shard lists for runs that are to be compared
     shards.py          tar shards of compressed blocks, sealed at pack_bytes, evicted oldest first
   segment.py           labels of a whole volume as an OME-Zarr label image
+  release.py           license check of finished runs and model cards
   fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
@@ -142,6 +143,12 @@ The same rule applies to pretrained weights: nothing is initialised from, or dis
 ND terms. No pretrained weights are used at present. The OpenMind checkpoints (CC-BY-4.0) are planned only as an
 initialisation ablation; share-alike checkpoints such as nnFoundation (CC-BY-SA-4.0) would require the derived
 weights to carry the same license and are not planned.
+
+Before weights are released, `anyzoom licenses <run> <results of finetune> --out licenses.json` lists the licenses of all data,
+labels, and weights that went into them, from the records of the runs. It ends with exit code 1 if one is not free of
+non-commercial, no-derivatives, and share-alike terms or not stated. `anyzoom card <run> --results <directory> --out MODEL_CARD.md`
+writes the model card: training data with citations, held-out specimens, results with intervals, and limits. It refuses a run that
+fails the license check, and results of another encoder.
 
 ## Slabs
 
