@@ -1,0 +1,17 @@
+# Pilot 1 with the options against a modulation that grows without bound (issue 26). All else is as in pilot1_vits_mae.yaml.
+# No option has been shown to help yet. The test: train.lr=1.2e-3, up to 3 M samples, the rate at which the model without them fails.
+model:
+  size: vit_s
+  mask_ratio: 0.75
+  cond_norm: true           # the input of the shared modulation layer has a fixed length
+  mod_limit: 3.0            # shift, scale and gate stay between -3 and 3; before the failure they were at most 2.6
+  qk_norm: true             # attention logits no longer grow with the length of queries and keys
+train:
+  samples: 30_000_000
+  global_batch: 256         # over all GPUs
+  max_batch_per_gpu: 256    # L40S 48 GB fits batch 256 at about 1,024 tokens (estimate)
+  lr: 1.5e-4
+  warmup_samples: 500_000
+  ckpt_every_s: 600
+run:
+  name: pilot1-vits-mae-stable

@@ -116,7 +116,9 @@ def export(encoder: nn.Module, cfg: Config, out: Path, precisions=("fp32", "fp16
     vit, name = isinstance(encoder, ViTEncoder), cfg.model.name if cfg.model.name != "vit" else cfg.model.size
     names = table_names(encoder)
     manifest: dict = {"model": name, "opset": OPSET, "torch": torch.__version__, "modalities": cfg.model.modalities,
-                      "rank_input": cfg.model.rank_input, "encoder_params": sum(p.numel() for p in encoder.parameters()),
+                      "rank_input": cfg.model.rank_input,
+                      **{k: getattr(cfg.model, k) for k in ("cond_norm", "mod_limit", "qk_norm")},
+                      "encoder_params": sum(p.numel() for p in encoder.parameters()),
                       "graphs": []}
     rng = torch.Generator().manual_seed(0)
     cases = {patch_key(g.patch) if vit else g.name: g for g in cfg.data.geometries}

@@ -11,6 +11,9 @@
   block. One modulation layer is shared by all blocks, each adding its own learned offset (adaLN-single), so the
   conditioning adds 3 to 6 % parameters instead of the 50 % of per-block adaLN. It is zero-initialised, so
   training starts from a plain ViT. `conditioning: false` is the ablation.
+* Options against a modulation that grows without bound, all off by default: `cond_norm` gives the vector that enters the
+  modulation layer a fixed length, `mod_limit` bounds shift, scale and gate of every block (`Block.modulation`), and `qk_norm`
+  normalizes the queries and keys of every head.
 """
 
 from __future__ import annotations
@@ -23,6 +26,9 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.checkpoint import checkpoint
 
+# Root mean square of the conditioning vector with `cond_norm`: about its value in a new model without the norm, at any width.
+# The usual 1 would make the shared modulation layer learn three times as fast.
+COND_RMS = 0.3
 SIZES = {"vit_t": (192, 12, 3), "vit_s": (384, 12, 6), "vit_b": (768, 12, 12), "vit_l": (1024, 24, 16)}
 
 
@@ -176,17 +182,22 @@ def attend(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, runs: list[tuple[i
 
 
 class Attention(nn.Module):
-    def __init__(self, dim: int, heads: int, rope: PhysicalRoPE):
+    def __init__(self, dim: int, heads: int, rope: PhysicalRoPE, qk_norm: bool = False):
         super().__init__()
         self.heads = heads
         self.qkv = nn.Linear(dim, dim * 3)
         self.proj = nn.Linear(dim, dim)
         self.rope = rope
+        self.q_norm, self.k_norm = (nn.RMSNorm(dim // heads, eps=1e-6) if qk_norm else nn.Identity() for _ in range(2))
+
+    def turned(self, q: torch.Tensor, k: torch.Tensor, ang: tuple) -> tuple[torch.Tensor, torch.Tensor]:
+        """Queries and keys as attention compares them. The rotation keeps their length, so the norms come before it."""
+        return self.rope.rotate(self.q_norm(q), ang), self.rope.rotate(self.k_norm(k), ang)
 
     def heads_of(self, x: torch.Tensor, ang: tuple) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Rotated queries, rotated keys and values (N, heads, head dim) of flat tokens (N, dim)."""
         q, k, v = self.qkv(x).reshape(x.shape[0], 3, self.heads, -1).unbind(1)
-        return self.rope.rotate(q, ang), self.rope.rotate(k, ang), v
+        return *self.turned(q, k, ang), v
 
     def forward(self, x: torch.Tensor, ang: tuple, mask: torch.Tensor | None = None,
                 runs: list[tuple[int, int]] | None = None) -> torch.Tensor:
@@ -195,7 +206,7 @@ class Attention(nn.Module):
             return self.proj(attend(*self.heads_of(x, ang), runs))
         b, n, d = x.shape
         q, k, v = self.qkv(x).reshape(b, n, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)
-        q, k = self.rope.rotate(q, ang), self.rope.rotate(k, ang)
+        q, k = self.turned(q, k, ang)
         out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         return self.proj(out.transpose(1, 2).reshape(b, n, d))
 
@@ -204,16 +215,26 @@ class Block(nn.Module):
     compiled = False  # `compile_blocks`
     recompute = False  # `recompute_blocks`
 
-    def __init__(self, dim: int, heads: int, rope: PhysicalRoPE, conditioned: bool, mlp_ratio: float = 4.0):
+    def __init__(self, dim: int, heads: int, rope: PhysicalRoPE, conditioned: bool, mlp_ratio: float = 4.0,
+                 mod_limit: float = 0.0, qk_norm: bool = False):
         super().__init__()
-        self.conditioned = conditioned
+        self.conditioned, self.mod_limit = conditioned, mod_limit
         self.norm1 = nn.LayerNorm(dim, elementwise_affine=not conditioned, eps=1e-6)
         self.norm2 = nn.LayerNorm(dim, elementwise_affine=not conditioned, eps=1e-6)
-        self.attn = Attention(dim, heads, rope)
+        self.attn = Attention(dim, heads, rope, qk_norm)
         hidden = int(dim * mlp_ratio)
         self.mlp = nn.Sequential(nn.Linear(dim, hidden), nn.GELU(), nn.Linear(hidden, dim))
         if conditioned:  # per-block offset to the shared modulation (adaLN-single, as in PixArt-alpha)
             self.ada_bias = nn.Parameter(torch.zeros(6 * dim))
+
+    def modulation(self, mod: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        """Shift, scale - 1 and gate - 1 of the attention branch, then of the feed-forward branch: the shared modulation
+        with the offset of this block. With a limit L each value x becomes L tanh(x / L): almost x for small values, and
+        never beyond L."""
+        m = mod + self.ada_bias
+        if self.mod_limit:
+            m = self.mod_limit * torch.tanh(m / self.mod_limit)
+        return m.chunk(6, -1)
 
     def forward(self, x: torch.Tensor, ang: tuple, mod: torch.Tensor | None, mask: torch.Tensor | None = None,
                 runs: list[tuple[int, int]] | None = None) -> torch.Tensor:
@@ -226,7 +247,7 @@ class Block(nn.Module):
         if not self.conditioned:
             x = x + self.attn(self.norm1(x), ang, mask, runs)
             return x + self.mlp(self.norm2(x))
-        s1, c1, g1, s2, c2, g2 = (mod + self.ada_bias).chunk(6, -1)
+        s1, c1, g1, s2, c2, g2 = self.modulation(mod)
         x = x + (1 + g1) * self.attn(self.norm1(x) * (1 + c1) + s1, ang, mask, runs)
         return x + (1 + g2) * self.mlp(self.norm2(x) * (1 + c2) + s2)
 
@@ -235,7 +256,7 @@ def _before(blk: Block, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, m
     """A block on flat tokens up to its attention."""
     if mod is None:
         return blk.attn.heads_of(blk.norm1(x), (cos, sin))
-    s1, c1, *_ = (mod + blk.ada_bias).chunk(6, -1)
+    s1, c1, *_ = blk.modulation(mod)
     return blk.attn.heads_of(blk.norm1(x) * (1 + c1) + s1, (cos, sin))
 
 
@@ -244,7 +265,7 @@ def _after(blk: Block, x: torch.Tensor, attended: torch.Tensor, mod: torch.Tenso
     if mod is None:
         x = x + blk.attn.proj(attended)
         return x + blk.mlp(blk.norm2(x))
-    _, _, g1, s2, c2, g2 = (mod + blk.ada_bias).chunk(6, -1)
+    _, _, g1, s2, c2, g2 = blk.modulation(mod)
     x = x + (1 + g1) * blk.attn.proj(attended)
     return x + (1 + g2) * blk.mlp(blk.norm2(x) * (1 + c2) + s2)
 
@@ -425,17 +446,19 @@ class ViTEncoder(nn.Module):
     def __init__(self, dim: int, depth: int, heads: int, patches: list, n_modalities: int = 8,
                  conditioning: bool = True, modality_dropout: float = 0.3, rope_min_um: float = 16.0,
                  rope_max_um: float = 410000.0, patch_embed: str = "per_shape", attention: str = "groups",
-                 pack_tokens: int = 1024, n_markers: int = 0):
+                 pack_tokens: int = 1024, n_markers: int = 0, cond_norm: bool = False, mod_limit: float = 0.0,
+                 qk_norm: bool = False):
         super().__init__()
         self.dim = dim
         self.marker_dropout = modality_dropout
         self.patch_embed, self.attention, self.pack_tokens = patch_embed, attention, pack_tokens
-        self.conditioning = conditioning
+        self.conditioning, self.cond_norm = conditioning, cond_norm
         self.rope_min_um, self.rope_max_um = rope_min_um, rope_max_um
         self.embed = patch_layer(patch_embed, dim, patches)
         self.rope = PhysicalRoPE(dim // heads, rope_min_um, rope_max_um)
         self.cond = Conditioning(dim, n_modalities, modality_dropout) if conditioning else None
-        self.blocks = nn.ModuleList([Block(dim, heads, self.rope, conditioning) for _ in range(depth)])
+        self.blocks = nn.ModuleList([Block(dim, heads, self.rope, conditioning, mod_limit=mod_limit, qk_norm=qk_norm)
+                                     for _ in range(depth)])
         self.norm = nn.LayerNorm(dim, eps=1e-6)
         self.context_mark = nn.Parameter(torch.zeros(dim))  # added to the tokens of a context crop
         self.apply(self._init)
@@ -474,15 +497,30 @@ class ViTEncoder(nn.Module):
         context has b more rows for the tokens of the context: the same instrument at another voxel size and level."""
         if self.cond is None:
             return None
+        mod = self.shared_modulation(groups)[1]
+        return list(mod.split([len(g["level"]) * (2 if g.get("context") else 1) for g in groups]))
+
+    def shared_modulation(self, groups: list[dict], drop: bool = True) -> tuple[torch.Tensor, torch.Tensor]:
+        """The conditioning vectors (rows, dim) of all groups before `cond_norm`, and the modulation made from them. Without
+        `drop` no instrument is hidden."""
         spacing, level, modality = [], [], []
         for g in groups:
-            m = self.cond.drop(g["modality"])
+            m = self.cond.drop(g["modality"]) if drop else g["modality"]
             for crop in (g, g["context"]) if g.get("context") else (g,):
                 spacing.append(crop["spacing_um"])
                 level.append(crop["level"])
                 modality.append(m)
-        mod = self.ada(F.silu(self.cond(torch.cat(spacing), torch.cat(level), torch.cat(modality))))
-        return list(mod.split([len(g["level"]) * (2 if g.get("context") else 1) for g in groups]))
+        c = F.silu(self.cond(torch.cat(spacing), torch.cat(level), torch.cat(modality)))
+        return c, self.ada(COND_RMS * F.layer_norm(c, c.shape[-1:]) if self.cond_norm else c)
+
+    @torch.no_grad()
+    def modulation_sizes(self, groups: list[dict]) -> dict[str, torch.Tensor]:
+        """For the log: the largest absolute shift, scale and gate over samples and blocks, before `mod_limit` so that growth
+        still shows, and the mean length of the conditioning vectors, before `cond_norm`."""
+        c, mod = self.shared_modulation(groups, drop=False)
+        ends = torch.stack([mod.amax(0), mod.amin(0)])[:, None] + torch.stack([b.ada_bias for b in self.blocks])
+        shift, scale, gate = ends.abs().reshape(-1, 3, self.dim).amax((0, 2))
+        return {"mod_shift": shift, "mod_scale": scale, "mod_gate": gate, "cond_length": c.norm(dim=-1).mean()}
 
     def forward_tokens(self, tokens: list[torch.Tensor], pos_um: list[torch.Tensor],
                        mods: list[torch.Tensor] | None, rows: list | None = None) -> list[torch.Tensor]:
@@ -559,4 +597,5 @@ def build_encoder(model_cfg, patches: list) -> ViTEncoder:
                       conditioning=model_cfg.conditioning, modality_dropout=model_cfg.modality_dropout,
                       rope_min_um=model_cfg.rope_min_um, rope_max_um=model_cfg.rope_max_um,
                       patch_embed=model_cfg.patch_embed, attention=model_cfg.attention, pack_tokens=model_cfg.pack_tokens,
-                      n_markers=len(model_cfg.markers))
+                      n_markers=len(model_cfg.markers), cond_norm=model_cfg.cond_norm, mod_limit=model_cfg.mod_limit,
+                      qk_norm=model_cfg.qk_norm)

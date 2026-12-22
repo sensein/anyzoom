@@ -263,6 +263,10 @@ class ModelConfig:
     markers: list[str] = field(default_factory=list)  # stains and maps that have an embedding; all others count as unknown
     modality_dropout: float = 0.3  # also for markers
     conditioning: bool = True  # adaptive layer norm on log2 voxel size and level; off for the ablation
+    # Against a modulation that grows without bound (model/vit.py), for vit and primus_m.
+    cond_norm: bool = False  # layer norm without weights, times 0.3, on the conditioning vector before the shared modulation
+    mod_limit: float = 0.0  # L: shift, scale and gate of every block become L tanh(x / L). 0: no limit
+    qk_norm: bool = False  # RMS norm with a learned scale on the queries and keys of each head, in the encoder
     # Shortest and longest rotary wavelength in um, and the voxel sizes they are meant to serve (`check_rope`).
     rope_min_um: float = 16.0
     rope_max_um: float = 410000.0
@@ -292,6 +296,12 @@ class ModelConfig:
             raise ValueError("dinov2_l is used with its published weights only: set model.init and model.init_file")
         if self.name == "primus_m" and not self.conditioning:
             raise ValueError("primus_m keeps parts of its blocks in the conditioning and has no version without it")
+        if self.mod_limit < 0:
+            raise ValueError("model.mod_limit cannot be negative; 0 is no limit")
+        if self.name not in ("vit", "primus_m") and (self.cond_norm or self.mod_limit or self.qk_norm):
+            raise ValueError(f"model.cond_norm, mod_limit and qk_norm are for vit and primus_m, not {self.name}")
+        if self.init and (self.mod_limit or self.qk_norm):  # published scales and gates are block offsets
+            raise ValueError("model.mod_limit and model.qk_norm would change the published network of model.init")
         if len(self.channels) != len(self.blocks):
             raise ValueError("model.channels and model.blocks need one value per stage")
 
@@ -350,11 +360,13 @@ class TrainConfig:
     lr: float = 1.5e-4  # for a global batch of 256; scaled linearly
     weight_decay: float = 0.05
     warmup_samples: int = 500_000
+    clip_grad: float = 1.0  # largest norm of the gradient of all weights
     amp: str = "bf16"  # bf16 | none
     log_every: int = 50
     val_every: int = 500_000  # samples between two passes over the validation crops of the shard list; 0: never
     ckpt_every_s: float = 600.0
     keep_ckpts: int = 2
+    keep_every: int = 0  # samples between checkpoints that are kept besides the last `keep_ckpts`; 0: none
     # single: one file from rank 0. sharded: a directory that all processes write. Each can be read by any number of processes.
     ckpt_format: str = "single"
     # Keep no activations of the transformer blocks and compute them again in the backward pass: less memory, more time.
@@ -363,6 +375,8 @@ class TrainConfig:
     compile: bool = False
 
     def validate(self) -> None:
+        if not self.clip_grad > 0:
+            raise ValueError("train.clip_grad must be above 0; .inf turns clipping off")
         if self.ckpt_format not in ("single", "sharded"):
             raise ValueError(f"train.ckpt_format must be single or sharded, not {self.ckpt_format!r}")
 
@@ -407,17 +421,22 @@ class Config:
                  "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
-                 "train": {"num_workers", "log_every", "val_every", "ckpt_every_s", "keep_ckpts", "ckpt_format", "recompute",
-                           "compile", "max_batch_per_gpu"},
+                 "train": {"num_workers", "log_every", "val_every", "ckpt_every_s", "keep_ckpts", "keep_every", "ckpt_format",
+                           "recompute", "compile", "max_batch_per_gpu"},
                  "pool": {"readers", "compression", "compression_level"},
                  "data": {"min_pool_shards", "shard_list", "pool_wait_s"}}
 
     # Keys added after the first runs, left out while they have their default, so that a run can go on with later code. Every new
     # key belongs here (tests/test_config.py).
-    _LATER = {"sources.datasets": {"url_bytes": ""}, "": {"student": {"teacher": "", "depths": 4}}}
+    _LATER = {"sources.datasets": {"url_bytes": ""}, "": {"student": {"teacher": "", "depths": 4}},
+              "model": {"cond_norm": False, "mod_limit": 0.0, "qk_norm": False}, "train": {"clip_grad": 1.0}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
+
+    def stability(self) -> dict[str, Any]:
+        """The options against unstable training, for the records of a run."""
+        return {**{k: getattr(self.model, k) for k in ("cond_norm", "mod_limit", "qk_norm")}, "clip_grad": self.train.clip_grad}
 
     def hash(self) -> str:
         d = self.to_dict()
