@@ -80,7 +80,7 @@ class MAE(nn.Module):
         """
         ratio = self.mask_ratio if mask_ratio is None else mask_ratio
         enc = self.encoder
-        parts, vis, vis_pos, conds, rows = [], [], [], [], []
+        parts, vis, vis_pos, rows = [], [], [], []
         for g in groups:
             c = g.get("context")
             crops = [_Part(g)] + ([_Part(c, c["offset_um"])] if c else [])
@@ -94,9 +94,8 @@ class MAE(nn.Module):
             parts.append(crops)
             vis.append(torch.cat(shown, 1))
             vis_pos.append(torch.cat(places, 1))
-            conds.append(enc.condition(g["spacing_um"], g["level"], g["modality"], c))
             rows.append(token_rows(crops[0].b, *(p.keep.shape[1] for p in crops), crops[0].raw.device) if c else None)
-        latent = enc.forward_tokens(vis, vis_pos, conds if enc.conditioning else None, rows)
+        latent = enc.forward_tokens(vis, vis_pos, enc.conditions(groups), rows)
 
         full = []
         for lat, crops in zip(latent, parts):

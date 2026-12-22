@@ -234,8 +234,9 @@ class ModelConfig:
     # per_shape: one embedding and one prediction layer per patch shape. shared: one kernel of 8 x 8 x 8 voxels for all
     # shapes (model/vit.py, SharedPatch); needed for packed batches, whose patch shapes are not known in advance.
     patch_embed: str = "per_shape"
-    # How samples with different token counts share a pass. groups: a batch per count. mask: rows of about pack_tokens
-    # tokens with a block-diagonal attention mask. The result is the same, the speed is not (anyzoom bench model).
+    # How samples with different token counts share a pass. groups: one list of tokens, and attention once per count. mask:
+    # rows of about pack_tokens tokens with a block-diagonal attention mask. The result is the same, the speed is not
+    # (anyzoom bench model).
     attention: str = "groups"
     pack_tokens: int = 1024
     # With a context crop, the share of the visible tokens per level is drawn from a Dirichlet distribution with this

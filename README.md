@@ -177,8 +177,8 @@ scripts/orcd.sh train configs/pilot1_vits_mae.yaml data.batching=packed model.pa
 
 ## Intensity augmentation
 
-`src/anyzoom/data/augment.py` changes each crop (on the GPU, with numbers that the loader draws) as an instrument and a viewer would: noise that depends on the voxel size,
-a bias field, strip seams for light-sheet, a display window with gamma, and, for X-ray, CT and MRI, inversion and monotone
+`src/anyzoom/data/augment.py` changes each crop (on the GPU, with numbers that the loader draws) as an instrument and a
+viewer would: noise that depends on the voxel size, a bias field, strip seams for light-sheet, a display window with gamma, and, for X-ray, CT and MRI, inversion and monotone
 maps. Voxels without data stay 0 and take no part in the window. Noise and bias are limited by the contrast of the crop,
 so that a scan with little contrast stays readable ([examples](docs/figures/augmentation.jpg)). With
 `data.normalization: acquisition` the random window is replaced by the log intensity relative to the tissue of the slab

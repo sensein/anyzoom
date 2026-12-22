@@ -140,3 +140,16 @@ def test_resampling_does_not_mix_in_no_data():
 def test_unknown_normalization_is_refused():
     with pytest.raises(ValueError, match="normalization"):
         load_config(overrides=["data.normalization=zscore"])
+
+
+def test_bias_field_of_a_crop_equals_that_of_its_voxels():
+    """`render` computes the field from one factor per axis, `draw` voxel by voxel."""
+    rng = np.random.default_rng(0)
+    x = 100 + 1000 * torch.rand(4, 16, 24, 32)
+    p = torch.from_numpy(np.stack([A.draw(c, "mri", {**CFG, "bias_prob": 1.0, "noise_prob": 0.0}, rng) for c in x]))
+    u = A.positions(x.shape[1:], x.device)
+    crop = A._instrument(x, x > 0, A.Params(p, 4), torch.zeros_like(x), u)
+    points = [c.expand(1, *x.shape[1:]).reshape(1, -1) for c in u]
+    flat = x.flatten(1)
+    voxels = A._instrument(flat, flat > 0, A.Params(p, 2), torch.zeros_like(flat), points)
+    assert torch.allclose(crop.flatten(1), voxels, rtol=1e-5) and not torch.allclose(crop, x, rtol=1e-2)
