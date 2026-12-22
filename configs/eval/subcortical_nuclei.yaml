@@ -1,0 +1,34 @@
+title: Ten subcortical nuclei in two human hemispheres, ex vivo diffusion MRI
+source: {dandiset: "001278", version: draft, url: "https://dandiarchive.org/dandiset/001278"}
+license: CC-BY-4.0
+license_source: metadata of the dandiset (dandiset.jsonld), read 2026-12-21
+modality: mri
+roles: [external_test, label_efficiency]
+provenance: human
+provenance_note: >-
+  Maffei et al., "A human subcortical connectome at 400 um resolution" (https://doi.org/10.64898/2026.03.31.715699), methods:
+  "the following ten nuclei are manually delineated in each sample", in FreeView, on the mean b=0 volume, the mean of the
+  b=4000 s/mm2 volumes divided by b=0, and the 0th-order coefficient of the fiber orientation distribution. The dataset
+  calls the files an atlas, because they are part of the published pathway atlas. The person or persons who drew them are
+  not named. The images below are the second of these three contrasts.
+classes:
+  1: {name: subthalamic_nucleus, term: "UBERON:0001906"}
+  2: {name: substantia_nigra, term: "UBERON:0002038"}
+  3: {name: zona_incerta, term: "UBERON:0001907"}
+  4: {name: globus_pallidus_internal, term: "UBERON:0002477"}
+  5: {name: globus_pallidus_external, term: "UBERON:0002476"}
+  6: {name: pedunculopontine_nucleus, term: "UBERON:0002142"}
+  7: {name: red_nucleus, term: "UBERON:0001947"}
+  8: {name: forel_field_h2, term: "UBERON:0014529"}   # lenticular fasciculus, synonym "Forel's field H2"
+  9: {name: mammillary_body, term: "UBERON:0002206"}
+  10: {name: habenula, term: "UBERON:0001904"}
+cases:
+  - specimen: Ha1
+    image: derivatives/sub-Ha1/dwi/sub-Ha1_sample-RightHemi_acq-HighRes_desc-highb+mean+norm+brain.nii.gz
+    labels: derivatives/sub-Ha1/dwi/sub-Ha1_sample-RightHemi_atlas-BGPathwaysMaffei2026_space-orig_label-SubcorticalNuclei_dseg.nii.gz
+    figure: {level: 0, start: [0, 242, 4], crop: [130, 1, 130]}
+  - specimen: Hb1
+    image: derivatives/sub-Hb1/dwi/sub-Hb1_sample-lefthemi_acq-highres_desc-bratio+mean.nii.gz
+    labels: derivatives/sub-Hb1/dwi/sub-Hb1_sample-LeftHemi_atlas-BGPathwaysMaffei2026_space-orig_label-SubcorcticalNuclei_dseg.nii.gz
+    figure: {level: 0, start: [24, 217, 46], crop: [130, 1, 130]}
+    absent: [6, 10]           # the file holds no voxel of these two, although the paper lists ten nuclei per sample

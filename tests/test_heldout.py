@@ -16,6 +16,7 @@ OUT = {
     "000108-MITU01-157": ("000108", S.format("MITU01", "157")),
     "001278-Hb1": ("001278", "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-a_XPCT.ome.zarr"),
     "001278-Ha1": ("001278", "sourcedata/raw/sub-Ha1/anat/sub-Ha1_sample-righthemi_acq-FLASH_T2starw.nii.gz"),
+    "000722-I46": ("000722", "sub-I46/micr/sub-I46_sample-somatosensory_chunk-01_OCT.ome.zarr"),
 }
 IN = [("000108", S.format("MITU01", "154")), ("000108", S.format("MITU01", "158")), ("000108", S.format("MITU01", "15")),
       ("000108", S.format("MITU01h3", "156")), ("000108", S.format("MITU01h3", "155")), ("000108", S.format("mEhm", "ADO6R2")),
@@ -41,7 +42,7 @@ def test_sources_drop_heldout_assets(monkeypatch):
     messages = []
     sets = fill.resolve_sources(cfg, log=messages.append)
     assert sorted((a.dandiset, a.path) for s in sets for a in s.assets) == sorted(x for x in IN if x[0] != "000243")
-    assert len(messages) == len(OUT) and all(" 1 assets removed" in m for m in messages)
+    assert len(messages) == sum(d != "000722" for d, _ in OUT.values()) and all(" 1 assets removed" in m for m in messages)
 
 
 def test_dandi_urls_must_name_their_dandiset():

@@ -1,0 +1,14 @@
+title: Nuclei in cleared mouse brain, mesoSPIM light-sheet microscopy
+source: {url: "https://zenodo.org/records/11095111"}
+license: CC-BY-4.0
+license_source: >-
+  record page on Zenodo (stored copy of 2026-12-16); to be confirmed on the live page before the first use
+modality: lightsheet
+roles: [external_test]        # one mouse
+provenance: human
+provenance_note: >-
+  "All volumes were annotated by hand" by an expert; 2,632 nuclei in tissue of one TPH2-tdTomato mouse
+  (https://pmc.ncbi.nlm.nih.gov/articles/PMC12187128/)
+classes: {any: nucleus_soma}
+not_loadable: TIFF files in a zip archive on Zenodo; the reader and the voxel size are still missing
+cases: []
