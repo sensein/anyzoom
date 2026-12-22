@@ -21,6 +21,7 @@ import math
 import torch
 import torch.nn.functional as F
 from torch import nn
+from torch.utils.checkpoint import checkpoint
 
 SIZES = {"vit_t": (192, 12, 3), "vit_s": (384, 12, 6), "vit_b": (768, 12, 12), "vit_l": (1024, 24, 16)}
 
@@ -201,6 +202,7 @@ class Attention(nn.Module):
 
 class Block(nn.Module):
     compiled = False  # `compile_blocks`
+    recompute = False  # `recompute_blocks`
 
     def __init__(self, dim: int, heads: int, rope: PhysicalRoPE, conditioned: bool, mlp_ratio: float = 4.0):
         super().__init__()
@@ -264,6 +266,20 @@ def compile_blocks(model: nn.Module) -> nn.Module:
     return model
 
 
+def recompute_blocks(model: nn.Module) -> nn.Module:
+    """Compute the activations of every ViT block again in the backward pass instead of keeping them."""
+    for m in model.modules():
+        if isinstance(m, Block):
+            m.recompute = True
+    return model
+
+
+def _through(blk: Block, x: torch.Tensor, *args) -> torch.Tensor:
+    if blk.recompute and torch.is_grad_enabled():
+        return checkpoint(blk, x, *args, use_reentrant=False)
+    return blk(x, *args)
+
+
 def token_rows(b: int, n: int, n_context: int, device) -> torch.Tensor:
     """Row of the modulation for each token of samples with n tokens of the crop, then n_context of its context."""
     r = torch.arange(b, device=device)[:, None]
@@ -305,7 +321,7 @@ def run_blocks(blocks, rope: PhysicalRoPE, tokens: list[torch.Tensor], pos: list
         x, ang = tokens[0], rope.angles(pos[0])
         mod = mods[0][:, None] if mods is not None and rows[0] is None else mods[0][rows[0]] if mods is not None else None
         for blk in blocks:
-            x = blk(x, ang, mod)
+            x = _through(blk, x, ang, mod)
         return [x]
 
     def row_of_tokens(groups) -> torch.Tensor:
@@ -330,7 +346,7 @@ def run_blocks(blocks, rope: PhysicalRoPE, tokens: list[torch.Tensor], pos: list
         ang = rope.angles(torch.cat([pos[i].flatten(0, 1) for i in order]))
         mod = torch.cat(mods).index_select(0, row_of_tokens(order)) if mods is not None else None
         for blk in blocks:
-            x = blk(x, ang, mod, None, runs)
+            x = _through(blk, x, ang, mod, None, runs)
         out: list = [None] * len(tokens)
         for i, part in zip(order, x.split([shapes[i][0] * shapes[i][1] for i in order])):
             out[i] = part.reshape(*shapes[i], -1)
@@ -362,7 +378,7 @@ def run_blocks(blocks, rope: PhysicalRoPE, tokens: list[torch.Tensor], pos: list
     if mods is not None:
         mod = torch.cat(mods)[torch.cat([row_of_tokens(range(len(tokens))), sample.new_zeros(1)])[take]]
     for blk in blocks:
-        x = blk(x, ang, mod, mask)
+        x = _through(blk, x, ang, mod, mask)
     x = x.flatten(0, 1)[back]
     return [part.reshape(b, n, -1) for part, (b, n) in zip(x.split([b * n for b, n in shapes]), shapes)]
 
