@@ -102,6 +102,32 @@ The pool from the first run was deleted. Directives 5 and 9 were repeated from a
   | forced requeue on 2 H100 (`scancel -b -s USR1`) | 33995056 | checkpoint at step 4,392, requeued, "resumed from step 4392" |
   | finish | 33995056 | done at step 25,000 (200,000 samples), exit 0 |
 
-## Still to do (blocks the closing of #10)
+## Results after the first pilot fill and runs (2026-12-22)
 
-- Channel check from the preemptable GPU partition, with a request served by the channel.
+All numbers measured on ORCD unless marked as an estimate.
+
+- **Preemptable channel check: passed.** A signed fetch through the channel from an H100 in the preemptable GPU
+  partition was served in 14 ms. This closes the open item of the table above.
+- **Pool and pin.** The fill is finished and stopped. Pin `pilot-v1` (SHA-256
+  `17c30e20d6a4c565865ea646bdf6f2677c0137bff18ec8a6bbc3207f6169a00d`): 2,411 shards, 307,696 blocks. Pool check:
+  1,459 of 268,338 blocks (0.54 %) without data in dandi-000108, 1 in HiP-CT, none in dandi-000243; 1,169 completely
+  blank blocks; 6,588 with misplaced strips; two specimen patterns excluded (16,835 and 2,022 blocks). The voxel-size
+  scan kept 287,389 blocks, found 0 blocks with a wrong voxel size and 0 held-out blocks. The loader accepts 256,012
+  blocks (127,797 slab, 58,485 cube, 69,730 plane). Validation set: 2,000 crops (932 / 334 / 734 by dataset). The index
+  cache of a pin takes about 25 min to build at the first training start.
+- **Fill rate.** Early fill rates matched the table above. Later in a long fill the rate fell without any change of
+  our settings (the number of fetch workers made no difference); the cause was outside the project. Failed reads
+  stayed below 1 % of the assets and are skipped.
+- **Training is loader-bound.** A ViT-S run on one H100 with 24 CPUs and 20 workers reaches about 750 to 1,100
+  samples/s with a data wait of 0.4 to 0.6; GPU memory 32.6 GB.
+- **Host memory.** Process memory is flat (15 to 20 GB, shared 2.3 GB, mapped 2.8 GB). The file cache grows by about
+  13 GB per minute until it reaches the Slurm memory limit, so the job accounting reports the limit as its peak. No
+  leak. A job with a 96 GB limit was killed (signal 9); jobs with 200 GB stay at the limit without a kill. Use
+  `--mem=200G` for the 24-CPU training jobs.
+- **Partitions.** One 24-CPU job at a time runs for the user in the owned partitions (per-user CPU cap); a chain of
+  dependent copies hits the per-user submit limit after three copies.
+- **Verification.** `anyzoom verify` of blocks written at an earlier commit showed voxel differences below 0.01 %; at
+  a later commit it showed none (0 of 6,200 blocks). Tracked in #10.
+
+Still open for #10: the verify difference above (code agent), and a decision on posix_fadvise or O_DIRECT block reads
+to keep the file cache from filling the memory limit.
