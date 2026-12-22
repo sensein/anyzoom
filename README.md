@@ -277,6 +277,9 @@ Runs that are to be compared need the same data. Pin a set of shards and train o
 scripts/orcd.sh train configs/pilot1_vits_mae.yaml data.shard_list='${ANYZOOM_ROOT}/pool/pins/pilot-v1.json'
 ```
 
+`anyzoom verify` reads random blocks of the pool again from their source and counts the ones that differ, for one filler with
+`--filler 1`. Run it before pinning. It exits with 1 if a block differs, and names the shard and the region.
+
 With a list, sample i depends on the seed and i only, so an interrupted run sees the same samples as an uninterrupted
 one. The filler keeps pinned shards, which count toward the pool cap, and stops when they fill it. Without a list,
 training reads what the pool holds at the time, and `run.json` says that the sampling is not reproducible.

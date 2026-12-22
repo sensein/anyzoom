@@ -141,6 +141,21 @@ def cmd_pool(args) -> int:
     return 0
 
 
+def cmd_verify(args) -> int:
+    from .fetchd import make_fetcher
+    from .pool.verify import verify_blocks
+    from .storage import Layout
+    cfg = _cfg(args)
+    fetcher = make_fetcher(cfg, mode="direct")
+    try:
+        r = verify_blocks(cfg, fetcher, Layout.from_config(cfg).pool, args.blocks, args.filler, args.last_shard,
+                          seed=args.seed)
+    finally:
+        fetcher.close()
+    print(json.dumps(r, indent=1))
+    return 1 if r["different"] else 0
+
+
 def cmd_pin(args) -> int:
     from .pool.pins import file_sha256, write_pin
     from .storage import Layout
@@ -281,6 +296,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-fill", action="store_true", help="start the daemon without filling the pool")
     s.add_argument("--dry-run", action="store_true")
     add("pool", cmd_pool)
+    s = add("verify", cmd_verify, help="read random blocks of the pool again from the source and compare them")
+    s.add_argument("--blocks", type=int, default=600, help="number of blocks to compare")
+    s.add_argument("--filler", type=int, help="only the shards of this filler (w00, w01, ...)")
+    s.add_argument("--last-shard", type=int, help="only shards up to this number, the last part of the file name")
+    s.add_argument("--seed", type=int, default=0)
     s = add("pin", cmd_pin)
     s.add_argument("--name", required=True, help="name of the list, written to <root>/pool/pins/<name>.json")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to pin (default: all)")

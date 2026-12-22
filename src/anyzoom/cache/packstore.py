@@ -2,7 +2,8 @@
 
 Shared scratch on ORCD caps inodes (about 1 M per user tree), and 2 TB of 3 MB chunks would be ~700,000 files. So
 objects are appended to pack files of `pack_bytes` (512 MiB by default), each with a JSON index written when the pack
-is sealed. A 2 TB cache is then about 4,000 packs and 8,000 files.
+is sealed. A 2 TB cache is then about 4,000 packs and 8,000 files. The index holds offset, length and CRC-32 of each object,
+and every read is checked against them: on a shared file system, another node can see a file grow before its content arrives.
 
 One process writes (`PackWriter`, the data-transfer-node job); any number read (`PackReader`). Readers see sealed
 packs only, through `manifest.json`, which the writer replaces atomically. When the cache would exceed its cap the
@@ -17,10 +18,16 @@ import hashlib
 import os
 import threading
 import time
+import zlib
 from collections import OrderedDict
 from pathlib import Path
 
 from .fsutil import LockFile, atomic_write_json, read_json
+
+
+def intact(data: bytes | None, length: int, crc: int | None = None) -> bool:
+    """Whether a read returned the object that was stored. Packs written before the checksum was added have none."""
+    return data is not None and len(data) == length and (crc is None or zlib.crc32(data) == crc)
 
 
 def object_id(key: str) -> str:
@@ -52,7 +59,7 @@ class PackReader(_Base):
         super().__init__(root)
         self.refresh_s = refresh_s
         self.max_open = max_open
-        self._index: dict[str, tuple[str, int, int]] = {}
+        self._index: dict[str, tuple[str, int, int, int | None]] = {}
         self._loaded: dict[str, list[str]] = {}
         self._files: OrderedDict[str, object] = OrderedDict()
         self._manifest_mtime = -1.0
@@ -86,8 +93,8 @@ class PackReader(_Base):
                 idx = read_json(self._idx(name))
                 if idx is None:
                     continue
-                for oid, (off, length) in idx.items():
-                    self._index[oid] = (name, off, length)
+                for oid, (off, length, *crc) in idx.items():
+                    self._index[oid] = (name, off, length, crc[0] if crc else None)
                 self._loaded[name] = list(idx)
             self._manifest_mtime = mtime
 
@@ -113,11 +120,12 @@ class PackReader(_Base):
         hit = self._index.get(object_id(key))
         if hit is None:
             return None
-        name, off, length = hit
+        name, off, length, crc = hit
         try:
             with self._lock:
                 f = self._file(name)
-            return os.pread(f.fileno(), length, off)
+            data = os.pread(f.fileno(), length, off)
+            return data if intact(data, length, crc) else None
         except FileNotFoundError:
             self.refresh(force=True)
             return None
@@ -146,10 +154,10 @@ class PackWriter(_Base):
         self._mutex = threading.RLock()
         manifest = read_json(self.manifest_path, {"packs": []})
         self._packs: list[dict] = [p for p in manifest.get("packs", []) if self._dat(p["name"]).exists()]
-        self._index: dict[str, tuple[str, int, int]] = {}
+        self._index: dict[str, tuple[str, int, int, int | None]] = {}
         for p in self._packs:
-            for oid, (off, length) in (read_json(self._idx(p["name"])) or {}).items():
-                self._index[oid] = (p["name"], off, length)
+            for oid, (off, length, *crc) in (read_json(self._idx(p["name"])) or {}).items():
+                self._index[oid] = (p["name"], off, length, crc[0] if crc else None)
         self._remove_orphans()
         nums = [int(p["name"].split("-")[1]) for p in self._packs]
         self._next = max(nums, default=-1) + 1
@@ -188,7 +196,7 @@ class PackWriter(_Base):
         while self._packs and self.total_bytes + incoming > self.max_bytes:
             victim = self._packs.pop(0)
             name = victim["name"]
-            for oid, (owner, _o, _l) in list(self._index.items()):
+            for oid, (owner, *_) in list(self._index.items()):
                 if owner == name:
                     del self._index[oid]
             self._write_manifest()  # readers stop using it before the files go
@@ -215,8 +223,8 @@ class PackWriter(_Base):
             name = self._open_name
             if self._open_index:
                 atomic_write_json(self._idx(name), self._open_index)
-                for oid, (off, length) in self._open_index.items():
-                    self._index[oid] = (name, off, length)
+                for oid, entry in self._open_index.items():
+                    self._index[oid] = (name, *entry)
                 self._packs.append({"name": name, "bytes": self._open_bytes, "entries": len(self._open_index),
                                     "sealed": time.time()})
                 self._write_manifest()
@@ -250,7 +258,7 @@ class PackWriter(_Base):
                 self._open_pack()
             off = self._open_bytes
             self._open_file.write(data)
-            self._open_index[oid] = [off, len(data)]
+            self._open_index[oid] = [off, len(data), zlib.crc32(data)]
             self._open_bytes += len(data)
             self._last_put = time.monotonic()
             if self._open_bytes >= self.pack_bytes:
@@ -262,16 +270,18 @@ class PackWriter(_Base):
         with self._mutex:
             if oid in self._open_index:
                 self._open_file.flush()
-                off, length = self._open_index[oid]
+                off, length, crc = self._open_index[oid]
                 with open(self._dat(self._open_name), "rb") as f:
-                    return os.pread(f.fileno(), length, off)
+                    data = os.pread(f.fileno(), length, off)
+                return data if intact(data, length, crc) else None
             hit = self._index.get(oid)
         if hit is None:
             return None
-        name, off, length = hit
+        name, off, length, crc = hit
         try:
             with open(self._dat(name), "rb") as f:
-                return os.pread(f.fileno(), length, off)
+                data = os.pread(f.fileno(), length, off)
+            return data if intact(data, length, crc) else None
         except FileNotFoundError:
             return None
 
