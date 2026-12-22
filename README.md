@@ -34,6 +34,7 @@ src/anyzoom/
     fetcher.py         mirror -> cache -> network, in writer / client / direct mode
     zarrstore.py       read-only Zarr v2/v3 store over HTTP that reads through the fetcher (sharded v3 included)
   heldout.py           held-out donors, slabs and specimens (configs/heldout.yaml), enforced in filler and loader
+  validation.py        tissue on which runs are compared (configs/validation.yaml), and the choice of the fixed crops
   sources/
     dandi.py           asset listings from the public DANDI bucket; ORCD mirror paths
     mirror.py          checks whether the ORCD mirror holds a current copy of each asset
@@ -48,7 +49,7 @@ src/anyzoom/
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
   train/loop.py        restart-safe pretraining (single GPU or DDP)
-configs/               pilot.yaml (sources, budget), heldout.yaml, pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
+configs/               pilot.yaml (sources, budget), heldout.yaml, validation.yaml, pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
 slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
 docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
@@ -156,6 +157,22 @@ block records the overlaps it contains (`seams_y`) and how many strips of its sl
 It applies to every config and cannot be switched off. The filler removes matching assets and logs how many, the
 trainer skips any pool block that matches, and `run.json` records the file's SHA-256. At present it holds out donor
 SChmi53, slab 156 of MITU01 and the two slabs that touch it (DANDI:000108), and specimens Hb1 and Ha1 (DANDI:001278).
+
+## Validation
+
+`configs/validation.yaml` sets tissue of the training donors aside: eight slabs of DANDI:000108 with all their stains, about 5 %
+of its data, and parts of the MRI and HiP-CT scans. No run trains on these blocks. `anyzoom pin` chooses 2,000 crops from them, as
+equal in number as possible for each combination of dataset, geometry and level, and writes them into the shard list. A run on the
+list scores them at the start, every `train.val_every` samples (500,000), and at the end, and writes the mean losses, over all crops
+and for each dataset, level and geometry, to `validation.jsonl`.
+
+The crops are shown without augmentation, and with the same masks each time, at mask ratios 0.5 and 0.75 for every model. The
+losses of runs with different mask ratios, geometries or conditioning can therefore be compared, the latter for each geometry.
+Runs with different `data.normalization` predict different targets and need another comparison, such as a linear probe. Each of
+the MRI and HiP-CT sets comes from one specimen, so their coarse levels are trained on and not scored.
+
+The same three breakdowns of the training loss are in `metrics.jsonl` (`loss_by_dataset`, `loss_by_level`, `loss_by_geometry`), each
+as the mean and the number of samples since the last line.
 
 ## Batches
 
@@ -299,7 +316,8 @@ scripts/orcd.sh stop
 ```
 
 Training reads only the pool, so GPU jobs never touch the network. Runs are in `$ANYZOOM_ROOT/runs/<name>-<hash>`
-with `run.json`, `starts.jsonl`, `metrics.jsonl` (loss, samples/s, data-wait fraction, block reuse), checkpoints and,
+with `run.json`, `starts.jsonl`, `metrics.jsonl` (loss, samples/s, data-wait fraction, block reuse), `validation.jsonl`,
+checkpoints and,
 at the end, `encoder.pt`. Resubmitting a config resumes its run; a change to the model, data, run length or global
 batch starts a new one.
 
@@ -309,7 +327,7 @@ shares than `train.max_batch_per_gpu` are accumulated, so a preempted job can re
 Runs that are to be compared need the same data. Pin a set of shards and train on that list:
 
 ```bash
-"$PY" -m anyzoom.cli pin -c configs/pilot.yaml --name pilot-v1        # writes pool/pins/pilot-v1.json
+"$PY" -m anyzoom.cli pin -c configs/pilot.yaml --name pilot-v1 --check   # writes pool/pins/pilot-v1.json
 scripts/orcd.sh train configs/pilot1_vits_mae.yaml data.shard_list='${ANYZOOM_ROOT}/pool/pins/pilot-v1.json'
 ```
 

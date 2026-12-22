@@ -60,7 +60,8 @@ class MAE(nn.Module):
           channel is masked and predicted on its own.
 
         The loss is the mean over a sample's hidden tokens with data, those of its context included, then over the samples,
-        so that a large crop counts as much as a small one. `views`, if given, receives for each group and each of its crops
+        so that a large crop counts as much as a small one. `each` of the returned information holds, per group, the losses of the
+        samples and whether a sample had anything to predict. `views`, if given, receives for each group and each of its crops
         the state of the decoder (b, n, decoder_dim) and which tokens were hidden and have data (`distill.py`).
         """
         ratio = self.mask_ratio if mask_ratio is None else mask_ratio
@@ -122,7 +123,8 @@ class MAE(nn.Module):
             losses.append((errors * hidden).sum(1) / hidden.sum(1).clamp_min(1))
             counted.append(hidden.any(1))
         b = sum(len(x) for x in losses)
-        return mean_loss(losses, counted), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1)}
+        return mean_loss(losses, counted), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1),
+                                            "each": [(x.detach(), ok) for x, ok in zip(losses, counted)]}
 
 
 class _Part:

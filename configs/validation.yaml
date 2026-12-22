@@ -1,0 +1,35 @@
+# Tissue of the fixed validation set (issue 26). It comes from pretraining donors, stays out of the training blocks, and is
+# scored during a run. It is not a test set: runs are compared on it. Evaluation tissue is in configs/heldout.yaml.
+#
+# patterns are fnmatch globs on the asset path within the dandiset. A slab or a scan is set aside whole. A dataset with one
+# specimen is divided by position instead: `box_mm` gives a range along an axis of the image. Blocks with more than a tenth of
+# their extent in the box are not trained on. This holds for voxels up to `max_voxel_um`; at coarser levels a block covers most
+# of the specimen, so these levels are trained on and not scored, and the model sees the box there at low resolution.
+validation:
+  # DANDI:000108: eight slabs with all their stains, about 5 % of the data
+  - {id: 000108-MITU01-20, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-20_*", "*sub-MITU01_*_sample-20R*"]}
+  - {id: 000108-MITU01-50, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-50_*", "*sub-MITU01_*_sample-50R*"]}
+  - {id: 000108-MITU01-90, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-90_*", "*sub-MITU01_*_sample-90R*"]}
+  - {id: 000108-MITU01-115, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-115_*", "*sub-MITU01_*_sample-115R*"]}
+  - {id: 000108-MITU01-150, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-150_*", "*sub-MITU01_*_sample-150R*"]}
+  - {id: 000108-MITU01h3-16, dandiset: "000108", patterns: ["*sub-MITU01h3_*_sample-16_*", "*sub-MITU01h3_*_sample-16R*"]}
+  # the same piece of tissue before and after further expansion
+  - {id: 000108-mEhm-112O6R3, dandiset: "000108", patterns: ["*sub-mEhm_*_sample-112O6R3_*"]}
+  - {id: 000108-U01hm15x-mEhm11206x15R3, dandiset: "000108", patterns: ["*sub-U01hm15x_*_sample-mEhm11206x15R3_*"]}
+
+  # DANDI:000243 is one scan of 45 x 55 x 90 mm
+  - {id: 000243-S01, dandiset: "000243", patterns: ["sub-S01/anat/sub-S01_T2w.ome.zarr"], box_mm: {x: [50, 100]}, max_voxel_um: 110}
+
+  # DANDI:001278, hemisphere Hb2: one end of the overview scan, one end of a zoom scan, and one small zoom scan. Other scans of
+  # the hemisphere may show the same places with other voxel sizes; they are not registered to each other.
+  - id: 001278-Hb2-overview
+    dandiset: "001278"
+    patterns: ["*sub-Hb2_sample-leftHemi_acq-overview_*"]
+    box_mm: {z: [0, 30]}
+    max_voxel_um: 70
+  - id: 001278-Hb2-zoom2
+    dandiset: "001278"
+    patterns: ["*sub-Hb2_sample-leftHemi_acq-zoom2_*"]
+    box_mm: {z: [0, 4]}
+    max_voxel_um: 20
+  - {id: 001278-Hb2-STN-zoom3, dandiset: "001278", patterns: ["*sub-Hb2_sample-leftHemi+STNblock_acq-zoom3_*"]}

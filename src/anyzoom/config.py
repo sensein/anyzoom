@@ -338,6 +338,7 @@ class TrainConfig:
     warmup_samples: int = 500_000
     amp: str = "bf16"  # bf16 | none
     log_every: int = 50
+    val_every: int = 500_000  # samples between two passes over the validation crops of the shard list; 0: never
     ckpt_every_s: float = 600.0
     keep_ckpts: int = 2
     # single: one file from rank 0. sharded: a directory that all processes write. Each can be read by any number of processes.
@@ -391,8 +392,8 @@ class Config:
                  "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
-                 "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "ckpt_format", "recompute", "compile",
-                           "max_batch_per_gpu"},
+                 "train": {"num_workers", "log_every", "val_every", "ckpt_every_s", "keep_ckpts", "ckpt_format", "recompute",
+                           "compile", "max_batch_per_gpu"},
                  "pool": {"readers", "compression", "compression_level"},
                  "data": {"min_pool_shards", "shard_list", "pool_wait_s"}}
 

@@ -97,4 +97,5 @@ class DenseMIM(nn.Module):
             n_tokens += b * n
             n_visible += keep.numel()
         b = sum(len(x) for x in losses)
-        return mean_loss(losses, counted), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1)}
+        return mean_loss(losses, counted), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1),
+                                            "each": [(x.detach(), ok) for x, ok in zip(losses, counted)]}
