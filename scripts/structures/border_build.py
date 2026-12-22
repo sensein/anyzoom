@@ -1,17 +1,18 @@
 """New labels of cortex and white matter for slabs 24 and 127 on the grid of level 4: the border is the one of the MRI after the fit, only where
 the slab has tissue. Places that are not cortex or could not be placed stay unknown."""
 
-import sys
+import os, sys
 from border_check import *
 from PIL import Image, ImageDraw
 from border_by_eye import U
 
 LEV = 0.5
+ONLY = os.environ.get("SLABS", "24 127").split()
 
 
 def build(n, save=True):
     t, T, r = field(n, "fit")
-    st = {"24": "NN", "127": "YO"}[n]
+    st = {"24": "NN", "127": "YO", "164": "NN"}[n]
     d = np.load(f"slabs/out/sub-MITU01_{n}_{st}_L4.npz")
     sp = d["sp"][1:] / 1000
     H, W = d["c"].shape
@@ -78,7 +79,7 @@ def contour(o, sp):
 
 
 if __name__ == "__main__":
-    for n in ("24", "127"):
+    for n in ONLY:
         o, sp, S = build(n)
         ls = contour(o, sp)
         tr = cKDTree(np.concatenate([dense(l) for l in ls]))

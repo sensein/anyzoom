@@ -3,7 +3,7 @@ slab 24 the brightness of NN and LEC. Both are read against the local means of t
 
 import sys
 from border_grain import *
-from border_by_eye import KEEP_MRI
+from border_by_eye import KEEP_MRI, SET, NO_BRIGHTNESS
 
 BAND = 1.2
 KEEP = 0.45
@@ -17,8 +17,8 @@ def refine(n, o, S, sp):
         [grain("127", "YO")[0]]
         if n == "127"
         else [
-            f(np.log(np.clip(np.nan_to_num(np.load(f"slabs/out/sub-MITU01_24_{s}_L4.npz")["c"]), 50, None)), 0.1)
-            for s in ("NN", "LEC")
+            f(np.log(np.clip(np.nan_to_num(np.load(f"slabs/out/sub-MITU01_{n}_{s}_L4.npz")["c"]), 50, None)), 0.1)
+            for s in (("NN", "LEC") if n == "24" else ("NN",))
         ]
     )
     rim = ndi.distance_transform_edt(S, sampling=sp)
@@ -101,11 +101,71 @@ def by_grain(o, S, sp):
     return r
 
 
+def by_brightness(o, S, sp):
+    """Slab 164: the brightness and the graininess of NN give the course everywhere, brightness alone the last 0.35 mm, against local means of the two classes that start from the MRI."""
+    f = lambda a, q: ndi.gaussian_filter(a.astype(np.float32), (q / sp[0], q / sp[1]), truncate=3)
+    c = np.nan_to_num(np.load("slabs/out/sub-MITU01_164_NN_L4.npz")["c"]).astype(np.float32)
+    c = np.minimum(c, ndi.median_filter(c, size=(9, 13)) * 1.15)  # vessels and dust
+    Fs = [(f(np.log(np.clip(c, 50, None)), 0.06), 1.0), (grain("164", "NN", 0.14)[0], 0.35)]
+    rim = ndi.distance_transform_edt(S, sampling=sp)
+    ok = S & (rim > 0.6)
+    a = sp[0] * sp[1]
+    r = np.where(rim < 1.2, np.where(S, 2, 0), o).astype(np.uint8)
+    for k in range(10):
+        last = k >= 8
+        both = r.copy() if k == 8 else None if k < 8 else both
+        use = Fs[:1] if last else Fs
+        before = r.copy()
+        P = 0
+        W = 0
+        near = (
+            ndi.distance_transform_edt(r != 1, sampling=sp),
+            ndi.distance_transform_edt(r != 2, sampling=sp),
+        )  # means are taken 0.4 to 1.8 mm from the border, so that only inner cortex counts
+        for F, wt in use:
+            st = []
+            for cl, dd in ((1, near[1]), (2, near[0])):
+                q = ok & (r == cl) & (dd > 0.4) & (dd < 1.8)
+                w = f(q, 2.5)
+                far = f(q, 10.0)
+                m = f(np.where(q, F, 0), 2.5) / np.maximum(w, 1e-4)
+                mf = f(np.where(q, F, 0), 10.0) / np.maximum(far, 1e-4)
+                g = np.clip(w / 0.05, 0, 1)
+                st.append(g * m + (1 - g) * mf)
+            P = P + wt * np.clip((F - st[0]) / np.maximum(st[1] - st[0], 0.04 if wt == 1.0 else 0.2), -0.5, 1.5)
+            W += wt
+        p = np.where(rim <= 0.8, 1.0, P / W)
+        g = f(np.where(S, p, 0), 0.1) / np.maximum(f(S, 0.1), 0.05)
+        r = np.where(S, np.where(g > 0.5, 2, 1), 0).astype(np.uint8)
+        l, _ = ndi.label(r == 2)
+        z = np.bincount(l.ravel())
+        keep = z > 5 / a
+        keep[0] = False
+        r[(r == 2) & ~keep[l]] = 1
+        l, _ = ndi.label(r == 1)
+        z = np.bincount(l.ravel())
+        keep = z > 3 / a
+        keep[0] = False
+        r[(r == 1) & ~keep[l]] = 2
+        if last:
+            r = np.where(np.maximum(near[0], near[1]) > 0.35, before, r).astype(np.uint8)
+    im = Image.new("L", o.shape[::-1])
+    [ImageDraw.Draw(im).polygon([(x / sp[1], y / sp[0]) for x, y in p], fill=1) for p in NO_BRIGHTNESS]
+    r = np.where(np.asarray(im) > 0, both, r).astype(np.uint8)  # white matter as bright as cortex
+    m = f(r == 2, 0.15) / np.maximum(f(S, 0.15), 0.05)
+    r = np.where(S, np.where(m > 0.5, 2, 1), 0).astype(np.uint8)  # takes off small hooks
+    r[o == 0] = 0
+    return r
+
+
 if __name__ == "__main__":
-    for n in ("24", "127"):
+    for n in ONLY:
         o, sp, S = build(n)
         if n == "127":
             r2 = by_grain(o, S, sp)
+            Wt = np.ones(o.shape)
+        elif n == "164":
+            r2 = by_brightness(o, S, sp)
             Wt = np.ones(o.shape)
         else:
             r2 = o
@@ -118,6 +178,10 @@ if __name__ == "__main__":
         im = Image.new("L", o.shape[::-1])
         [ImageDraw.Draw(im).polygon([(x / sp[1], y / sp[0]) for x, y in p], fill=1) for p in KEEP_MRI[n]]
         r2 = np.where(np.asarray(im) > 0, o, r2).astype(np.uint8)
+        for cl, polys in SET.get(n, {}).items():
+            im = Image.new("L", o.shape[::-1])
+            [ImageDraw.Draw(im).polygon([(x / sp[1], y / sp[0]) for x, y in p], fill=1) for p in polys]
+            r2 = np.where((np.asarray(im) > 0) & (r2 > 0), cl, r2).astype(np.uint8)
         f0 = np.load(f"redo/new_{n}.npz")
         np.savez_compressed(f"redo/new_{n}.npz", L=r2, sp=f0["sp"], origin=f0["origin"], S=S, mri=o)
         b = ndi.binary_dilation(r2 == 1) & (r2 == 2)

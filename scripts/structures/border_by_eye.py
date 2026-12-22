@@ -1,6 +1,7 @@
 """Polygons in mm (x, y) of the slab that stay unknown: walls of the ventricle, tears and pieces that are not cortex or cannot be named."""
 
 U = {
+    "164": [],
     "127": [
         [
             (54.5, 20.8),
@@ -27,6 +28,26 @@ U = {
 
 # where a shadow or a vessel pulls the border away, seen at the zoom of the check: the border of the MRI is kept
 KEEP_MRI = {
+    "164": [],
     "24": [[(46, 17.6), (56.5, 17.6), (56.5, 21.8), (46, 21.8)], [(48.3, 39.0), (50.2, 39.0), (50.2, 41), (48.3, 41)]],
     "127": [[(52.5, 7.6), (55.4, 7.6), (55.4, 9.2), (52.5, 9.2)], [(23, 44), (26.6, 44), (26.6, 47.6), (23, 47.6)]],
 }
+
+# classes set by eye: 1 white matter, 2 cortex. Slab 164: the lower left corner is all cortex (said by a person), the dark middle of a buried fold is
+# cortex, and a vessel is not
+SET = {
+    "164": {
+        2: [
+            [(3, 41.4), (9.2, 41.4), (10.2, 45), (11.2, 46.5), (11.2, 50.5), (3, 50.5)],
+            [(13.6, 32.2), (18, 32.2), (18, 35), (13.6, 35)],
+        ],
+        1: [
+            [(18.9, 31.3), (21, 31.3), (21, 32.7), (19.4, 32.7)],
+            [(42.1, 10.6), (43.2, 10.6), (43.2, 11.6), (42.1, 11.6)],
+            [(28.9, 37), (31.2, 37.0), (33.2, 38.1), (33.4, 38.5), (31.8, 38.7), (30.9, 39.0), (30.1, 38.8), (29.4, 38.2)],
+        ],
+    }
+}
+
+# slab 164: here white matter is as bright as cortex, so the last step by brightness is left out
+NO_BRIGHTNESS = [[(22.6, 17.2), (28.5, 17.2), (28.5, 23.6), (22.6, 23.6)]]

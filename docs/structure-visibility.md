@@ -7,9 +7,9 @@ What was tried, with failures: [structure-ledger.md](structure-ledger.md).
 program fit the borders. Confidences are my own. "Accuracy" is used only where people had drawn the reference. Agreement
 between tools, or between a tool and my labels, is called agreement.
 
-**My eye is too lenient, so nothing here is "usable" on my reading alone.** On 22 December a person judged part of the border of
-cortex and white matter in two light-sheet slabs. I had read the same random places before. We gave the same answer at 7 of 14,
-and at the other 7 I was the more lenient one. Four verdicts are used now:
+**My eye is too lenient, so nothing here is "usable" on my reading alone.** On 22 December a person judged the border of
+cortex and white matter in three light-sheet slabs. I had read the same random places before. We gave the same answer at 11 of 26,
+and at the other 15 I was the more lenient one. Four verdicts are used now:
 
 - **usable:** people drew the reference on the same specimens.
 - **with limits:** people drew a reference, but there are faults, or it is on other specimens.
@@ -167,15 +167,15 @@ optimistic. They show that a class is separable once found, not that it was foun
 
 ![Slabs 24 and 164 in three stains, and the labels](figures/structures-slabs.jpg)
 
-*Bottom row: first labels. **Slabs 24 and 127 are not usable, a person found most checked border places off or wrong. Slab 164 was not
-checked by a person: do not use it yet.***
+*Bottom row: first labels. **Slabs 24 and 127 are not usable, a person found most checked border places off or wrong. In slab 164 all
+checked places were off by a little, so it is not usable either.***
 
 Slabs 24, 72 and 164 of MITU01 were chosen by their place along the brain before any was opened. Slab 127 was repeated. All were
 corrected with allineate `46095360` and read on the surface halfway between their faces, at 73 to 82 um (level 5).
 
 - NN in slab 164 is the clearest view of the cortex in light-sheet: cortex bright, white matter dark, a bright band in the middle,
   and a sharp inner border. LEC shows the border in slab 24 and barely in slabs 127 and 164.
-- **Labels of cortex and white matter: not usable in slabs 24 and 127, not checked in slab 164.** I drew 44 to 62 strokes per
+- **First labels of cortex and white matter: not usable in slabs 24, 127 and 164.** I drew 44 to 62 strokes per
   slab, a random forest learned from them within the same slab, and I corrected strokes once. The numbers I had for them were all
   my own: strokes left out were predicted right for 82 to 95 % of their voxels, and a second stain with the same strokes put the
   border 0.2 to 0.6 mm away (median). They did not show the errors that a person found.
@@ -220,11 +220,11 @@ doubtful ones were chosen by me.
 
 | Slab | Random places judged | Right | Off by a little | Wrong | Can't tell or no answer | Doubtful places: wrong |
 | --- | --- | --- | --- | --- | --- | --- |
-| 24 | 7 of 9 | 2 | 3 | 2 | 2 | 3 of 3 |
-| 127 | 7 of 9 | 2 | 1 | 4 | 2 | 1 of 1 |
-| 164 | not judged yet | | | | | |
+| 24 | 8 of 9 | 2 | 4 | 2 | 1 | 3 of 3 |
+| 127 | 9 of 9 | 2 | 3 | 4 | 0 | 3 of 3 |
+| 164 | 9 of 9 | 0 | 9 | 0 | 0 | 1 of 3 |
 
-The lines that the person drew lie a median of 0.3 to 0.7 mm from my border. What went wrong, seen at the zoom of the check:
+The lines that the person drew (27 lines, 199 mm) lie a median of 0.36 to 0.41 mm from my border in each of the three slabs. What went wrong, seen at the zoom of the check:
 
 - **Bands of the cortex were taken for white matter** (127-1, 127-2, 127-10): the forest goes by brightness and depth, and in YO inner cortex
   can look like white matter.
@@ -232,24 +232,70 @@ The lines that the person drew lie a median of 0.3 to 0.7 mm from my border. Wha
 - **Thin tips of white matter are cut off** (24-1, 24-7, 127-9) by features smoothed at 80 um and more.
 - **A tear in white matter was taken for the surface of the brain** (24-5), so the tissue beside it became cortex.
 - **Smooth borders are shifted** by 0.3 to 0.7 mm (24-6, 24-8).
+- **In slab 164 the cortex was 0.33 mm too thin,** in every direction, so it is not an offset of pixels. The forest used the distance to the surface, and
+  my strokes lay in the outer cortex, so it learned that deep cortex is white matter. The same forest without that distance puts the
+  border at +0.05 mm.
+
+### Where a person puts the border
+
+![Brightness and graininess across the drawn lines](figures/structures-border-profile.png)
+
+**One definition for all slabs: the border is where brightness and graininess change most steeply at the inner edge of cortex.** In NN of slab
+164 the steepest fall of brightness lies within 0.08 mm of the line in 17 of 19 lines. Graininess fades 0.1 to 0.2 mm further in, partly
+because it is measured over a window of that size.
+
+YO shows a thin dark band at this edge. In round 1 (shown) its darkest point lies just outside the lines. In round 2 the lines of slab 127 run along
+the darkest point. So the border runs through the band or along its outer side. The person did not comment on it. All lines come from one person and three slabs.
 
 ### The border done again
 
 ![First and second label at four places that a person judged](figures/structures-border-redo.jpg)
 
-*Top: first label. Bottom: second label. **The second label is not checked by a person: do not use it yet.***
+*Top: first label. Bottom: second label.*
 
 1. **The MRI of the same brain gives the course.** Its image (not its labels) is carried to the slab by the links of allineate#237 and
    fitted again, within the plane and through it, by local correlation. The border of the MRI alone was still 0.1 to 0.9 mm from the
    lines that the person drew.
 2. **The slab gives the exact place.** In slab 24 by the local brightness of NN and LEC, at most 0.9 mm from the MRI border. In slab 127 by how
-   grainy YO is.
+   grainy YO is. In slab 164 by brightness and graininess of NN, and brightness alone for the last 0.35 mm.
 3. **Checked at the zoom of the review** over the whole border, with some places set by eye (`border_by_eye.py`).
 
-The new border lies a median of 0.13 to 0.16 mm from four of the five lines that the person drew, and 0.42 mm from the fifth (127-7). There the person
-left the thin dark band at the inner edge of cortex outside, and the new border leaves it inside. Which is right is an open question. These
-lines guided the work, so they do not test it. New random places were drawn after the labels were frozen, at least 3 mm away from the
-judged ones.
+Distance of the drawn lines to both labels. **The lines guided the second labels, so this is not a test of them.**
+
+| Slab | Drawn | First label: median, 90 %, direction | Second label: median, 90 %, direction | Within 0.2 mm, second |
+| --- | --- | --- | --- | --- |
+| 24 | 28 mm | 0.36, 0.91, +0.36 mm | 0.15, 0.28, +0.14 mm | 73 % |
+| 127 | 31 mm | 0.41, 1.33, +0.13 mm | 0.21, 0.56, +0.17 mm | 49 % |
+| 164 | 141 mm | 0.36, 0.80, -0.33 mm | 0.11, 0.29, +0.07 mm | 79 % |
+
+A plus means that the label puts the border too deep, into white matter. In slab 127 two of five lines are 0.35 to 0.45 mm off, because
+graininess, not brightness, sets the border there.
+
+### Second check by a person
+
+The second labels of slabs 24 and 127 were frozen, and new random places were drawn at least 3 mm away from the first ones. **So this is a
+test of the second labels.**
+
+| Slab | Places | Right | Off by a little | Wrong | Can't tell | Lines drawn there: median, 90 %, direction |
+| --- | --- | --- | --- | --- | --- | --- |
+| 24 | 9 random | 4 | 5 | 0 | 0 | 0.15, 0.48, -0.12 mm |
+| 24 | 3 doubtful | 0 | 3 | 0 | 0 | 0.20, 0.49, +0.08 mm |
+| 127 | 9 random | 4 | 4 | 0 | 1 | 0.12, 0.27, +0.02 mm |
+| 127 | 3 doubtful | 0 | 2 | 0 | 1 | 0.20, 0.44, +0.12 mm |
+
+- **No random place is wrong any more** (6 of 17 were wrong in the first check). "Right" went from 4 of 17 to 8 of 18.
+- Lines were drawn mostly where the border was off, so their distance is not the error over the whole border.
+- **Slab 24 has no stable bias.** The lines of round 1 say +0.14 mm, those of round 2 -0.09 mm, and all together -0.03 mm. It was not shifted as a whole.
+- The largest misses: a torn rim of cortex above white matter was not seen (24-4), and a stretch had been left unlabeled (127-6).
+- My own readings before the check agreed at 8 of 16 places. I was more lenient at 5 and stricter at 3.
+
+Three versions are kept for each of the two slabs:
+
+1. `_round2`: the label as it was checked.
+2. `_round2_margin`: the same with 0.3 mm on both sides of the border set to unknown. **This is the one to train on.**
+3. `_final`: moved to the lines of both rounds, with the same margin. It changes 1 % of the area, and **it was not tested again.**
+
+Slab 164 waits for its own check.
 
 **Graininess separates cortex from white matter where brightness does not.** Cells make cortex grainy at 40 um, and fibers are smooth. The
 chance that a voxel of cortex has the higher value, in masks of the MRI at least 1 mm from the border:
@@ -384,9 +430,11 @@ label images in the coordinates of their source, except where the table says oth
 | HiP-CT slab: cortex, white matter | 189 um | (a) | unchecked: cut faces unknown |
 | Brainstem: 17 labels of 9 structures | 200 um | (a) | unchecked: one specimen; colliculus and lemniscus not usable |
 | HiP-CT midbrain: red nucleus, crus, mammillary body, oculomotor nerve | 76 um | (a) | unchecked: cut by the field of view |
-| Slabs 24 and 127 of MITU01: cortex, white matter, three planes around the middle of the slab | 73 to 82 um | (a) | **not usable:** [a person found](#check-by-a-person) 10 of 14 random border places off or wrong |
-| Slabs 24 and 127, second label from the MRI and the slab | 37 to 41 um | (a) with the links of allineate#237 | **not checked by a person, do not use yet** |
-| Slab 164 of MITU01, first label | 82 um | (a) | **not checked by a person, do not use yet** |
+| Slabs 24 and 127 of MITU01: cortex, white matter, three planes around the middle of the slab | 73 to 82 um | (a) | **not usable:** [a person found](#check-by-a-person) 13 of 17 random border places off or wrong |
+| Slabs 24 and 127, second label from the MRI and the slab | 37 to 41 um | (a) with the links of allineate#237 | **with limits: checked by a person.** At 18 random places 8 right, 9 off by a little, 0 wrong, 1 undecided. Use the version with a margin of 0.3 mm |
+| Slab 164, second label by the same method | 41 um | (a) | **not checked by a person, do not use yet** |
+| Slab 164 of MITU01, first label | 82 um | (a) | **not usable:** a person found all 9 random border places off by a little |
+| Lines of the border drawn by a person, slabs 24, 127 and 164 | vector, mm | drawn by the project lead on 22 December 2026 | reference for the border; round 1 guided the second labels, round 2 tested those of slabs 24 and 127 |
 | Slab 164, YO: nuclei in a block of 1 mm | 2.6 um | Cellpose-SAM (b) | unchecked: places and counts seen by a model. Marked as made by a tool with non-commercial training data |
 | YO band and rim, on the curved mid-surface and not in source coordinates | 41 um | (a) | not usable until the layer is named |
 | Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | seen by a model, **not for training**: weights without a license |
@@ -430,8 +478,7 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 | Name the bands of the cortex in YO on the mid-surface of slab 127, and say where white matter starts | 4 | 20 |
 | Confirm the expansion per sample of mEhm and U01hm15x with the group that made the data | none | 10 |
 | Mark cells in YO at 2.6 um, in slabs 127 and 164 | 4 of 0.3 mm | 40 |
-| Check the border of cortex and white matter: slab 164, and the second label of slabs 24 and 127 | 36 crops | 20 |
-| Say whether the thin dark band at the inner edge of cortex in YO belongs to cortex | 1 | 2 |
+| Check the second label of cortex and white matter in slab 164 | 12 crops | 6 |
 | Check the brainstem labels, above all the ends of nigra, lemniscus and peduncle | 9 | 30 |
 | Check the HiP-CT cortex labels at fused sulci and in the insula | 6 | 20 |
 
@@ -441,5 +488,5 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 - My readings, my outlines and my judgment of overlays are not independent of each other.
 - Substantia nigra, optic tract, claustrum and hippocampus were seen in HiP-CT or light-sheet views and not labeled.
 - The expansion values rest on a nominal cut of 1 mm. For U01hm15x only the size of nuclei is known.
-- The illumination correction leaves slow brightness differences. The first labels of slabs 24, 127 and 164 use the merged version
+- The illumination correction leaves slow brightness differences. The labels of slabs 24, 127 and 164 use the merged version
   (allineate#235). The results on bands and vessels of slab 127 still use the version before the repair.

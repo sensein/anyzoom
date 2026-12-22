@@ -1,6 +1,6 @@
 # Ledger of issue #56: what was tried
 
-22 December 2026. Rows 36 to 44 follow the review of #74, rows 45 to 54 are the slabs and Cellpose-SAM, rows 55 on follow the check by a person. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
+22 December 2026. Rows 36 to 44 follow the review of #74, rows 45 to 54 are the slabs and Cellpose-SAM, rows 55 on follow the checks by a person. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
 Programs are in `scripts/structures/`. They read and write below the directory in `ANYZOOM_LABELS`.
 
 | # | Image | Attempt | Result | Kept |
@@ -66,6 +66,15 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 59 | same | fixed, with the direction of each stain given, surface rim left out | seen: follows buried folds in both slabs; dim gyri of the MRI fail in slab 127 | start of 60 |
 | 60 | same | border moved to where the slab changes: brightness in 24, graininess of YO in 127 | drawn lines at 0.13, 0.14, 0.14, 0.16 and 0.42 mm (median). Five rounds in slab 24 let it wander, so two rounds and a limit of 0.9 mm | not checked by a person |
 | 61 | slabs 24, 72, 127, 164 | graininess against brightness | graininess 0.82 to 0.96 in seven images, brightness 0.11 to 0.87 | reported |
+| 62 | slab 164 | all places judged by the person | 9 of 9 random places off by a little, cortex too thin by 0.33 mm. Over all three slabs my reading agreed at 11 of 26 and was more lenient at 15 | label withdrawn |
+| 63 | same | the first forest again without one part at a time | without the distance to the surface the offset goes from -0.33 to +0.05 mm; without the coarse features it stays at -0.28 mm | cause found |
+| 64 | slabs 24, 127, 164 | brightness and graininess across the drawn lines | the person's line lies on the steepest change of brightness | definition |
+| 65 | slab 164 | MRI, then brightness of NN alone | loses white matter where it is as bright as cortex | rejected |
+| 66 | same | MRI, then brightness with graininess, brightness alone for the last 0.35 mm; five places set by eye, one of them by the person's comment | drawn lines at 0.11 mm (median) | not checked by a person |
+| 67 | slabs 24, 127 | second labels judged by the person at new random places | 8 right, 9 off by a little, 0 wrong, 1 undecided of 18; drawn lines at 0.15 and 0.12 mm (median) | with limits |
+| 68 | slab 127 | dark band of YO, read as white matter from round 1 | **not confirmed**: in round 2 the lines run along its darkest point | statement withdrawn |
+| 69 | slab 24 | shift the whole border by the bias of round 2 | round 1 gives the opposite sign (+0.14 and -0.09 mm) | no |
+| 70 | slabs 24, 127 | border moved to all drawn lines, two places painted, one set to unknown | 1 % of the area changes | final version, not tested again |
 
 **Resources.** GPU: 1.8 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download and 0.17 to a setting that was too large. Disk: 30 GB, of which the labels take less than 10 MB.
 GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth), 34040256 (canceled), 34044847 and 34047175 (Cellpose-SAM, stopped when the runs that count were done).
