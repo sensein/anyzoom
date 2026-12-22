@@ -34,6 +34,7 @@ from ..heldout import HeldOut
 from ..pool.pins import read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
 from .augment import N_PARAMS, draw
+from .shapes import crop_shapes, draw_shape, spread
 
 # axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
 ORIENTATIONS = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}
@@ -131,6 +132,15 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
     return t, vox * np.array(region) / np.array(crop)
 
 
+def pad_to(block: np.ndarray, shape, rng: np.random.Generator) -> np.ndarray:
+    """The block with voxels without data (0) around it where it is smaller than `shape`, at a random place."""
+    short = [max(m - n, 0) for n, m in zip(block.shape, shape)]
+    if not any(short):
+        return block
+    before = [int(rng.integers(0, s + 1)) for s in short]
+    return np.pad(block, [(a, s - a) for a, s in zip(before, short)])
+
+
 def step_geometries(weights, seed: int, start: int, n: int) -> np.ndarray:
     """The geometry index of optimizer steps start..start+n: a function of the seed and the step."""
     edges = np.cumsum(np.asarray(weights, float) / np.sum(weights))
@@ -158,6 +168,7 @@ class _Crops:
         self.heldout = heldout or HeldOut.load()
         self.geom = {g.name: g for g in data.geometries}
         self.weights = np.array([g.weight for g in data.geometries], float)
+        self.packed = data.batching == "packed"
 
     def _mod(self, name: str) -> int:
         return self.modalities.index(name) if name in self.modalities else 0
@@ -173,30 +184,48 @@ class _Crops:
         if g is None or g.oriented != (meta.get("thin_axis") is not None):
             return False
         shape = [shape[i] for i in ORIENTATIONS[meta["thin_axis"] or "z"]]
+        if self.packed:  # a block down to half the smallest crop is padded
+            return all(2 * n >= m for n, m in zip(shape, g.low or g.crop)) and bool(
+                crop_shapes(g, shape, _voxel(meta), self.data.max_tokens))
         return all(n >= c for n, c in zip(shape, g.crop)) and max_zoom(shape, g.crop) >= self.data.zoom[0]
 
     def sample(self, block: np.ndarray, meta: dict, g, rng: np.random.Generator) -> tuple:
-        t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, meta["thin_axis"], self.data.zoom, rng)
+        crop, patch = g.crop, g.patch
+        if self.packed:
+            order = ORIENTATIONS[meta["thin_axis"] or "z"]
+            crop, patch = draw_shape(g, [block.shape[i] for i in order], _voxel(meta), self.data.max_tokens, rng)
+            block = pad_to(block, [crop[order.index(i)] for i in range(3)], rng)
+        t, vox = crop_block(block, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng)
         modality = meta.get("modality", "unknown")
         params = np.zeros(N_PARAMS, np.float32)
         if self.augmented:
             level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
             params = draw(t, modality, self.data.augment, rng, level, meta.get("log_stats"), self.data.normalization)
-        return t, params, vox, meta["level"], self._mod(modality), block_id(meta)
+        return t, params, vox, meta["level"], self._mod(modality), block_id(meta), patch
+
+    def collate(self, samples: list[tuple], g=None) -> dict:
+        """A batch of equal shapes; or, packed, `groups` of such batches, one per crop and patch shape."""
+        if not self.packed:
+            return self._stack(samples, g.name)
+        same: dict[tuple, list[tuple]] = {}
+        for s in samples:
+            same.setdefault((*s[0].shape, *s[-1]), []).append(s)
+        groups = [self._stack(same[k], "mixed") for k in sorted(same)]
+        return {"groups": groups, "geometry": "mixed", "block": torch.cat([b["block"] for b in groups])}
 
     @staticmethod
-    def collate(samples: list[tuple], g) -> dict:
+    def _stack(samples: list[tuple], name: str) -> dict:
         """`image` holds raw intensities in half precision (11 significant bits), because the copy to the trainer's process
         takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them."""
-        imgs, params, spacing, level, modality, ids = zip(*samples)
+        imgs, params, spacing, level, modality, ids, patches = zip(*samples)
         return {
             "image": torch.stack([x.clamp_max(65504).half() for x in imgs])[:, None],
             "augment": torch.from_numpy(np.stack(params)),
             "spacing_um": torch.tensor(np.stack(spacing), dtype=torch.float32),
             "level": torch.tensor(level, dtype=torch.float32),
             "modality": torch.tensor(modality, dtype=torch.long),
-            "patch": torch.tensor(g.patch, dtype=torch.long),
-            "geometry": g.name,
+            "patch": torch.tensor(patches[0], dtype=torch.long),
+            "geometry": name,
             "block": torch.tensor(ids, dtype=torch.long),
         }
 
@@ -260,13 +289,16 @@ class PoolBatches(_Crops, IterableDataset):
                 time.sleep(min(5.0, self.wait_s / 10))
                 waited = max(waited, 1e-9)
 
+        mixed = spread(self.weights, 1024)  # packed: the geometry of each sample, over all batches of this process
         n = wid  # workers take turns, so worker `wid` makes batches wid, wid + nw, ... of this process
         while True:
             step = self.start_step + n // self.accumulate
             g = self.data.geometries[int(step_geometries(self.weights, self.seed, step, 1)[0])]
-            buffer = buffers[g.name]
             samples = []
-            for _ in range(self.batch_size):
+            for i in range(self.batch_size):
+                if self.packed:
+                    g = self.data.geometries[mixed[(n * self.batch_size + i) % len(mixed)]]
+                buffer = buffers[g.name]
                 if len(buffer) < self.target[g.name]:
                     refill(g.name)
                 j = int(rng.integers(len(buffer)))
@@ -301,14 +333,19 @@ class PinnedBatches(_Crops, IterableDataset):
         if missing:
             raise ValueError(f"{data.shard_list} holds no usable blocks for {missing}")
         self.schedule = step_geometries(self.weights, seed, 0, steps)
+        # packed: position p of every batch belongs to geometry order[p] and is its rank[p]-th position
+        self.order = spread(self.weights, global_batch) if self.packed else []
+        self.rank_in = [self.order[:p].count(gi) for p, gi in enumerate(self.order)]
+        if self.packed and len(set(self.order)) < sum(self.weights > 0):
+            raise ValueError(f"train.global_batch {global_batch} is too small to hold every geometry")
 
     def blocks(self) -> dict[str, int]:
         return {name: len(v) for name, v in self.index.items()}
 
-    def block_for(self, gi: int, k: int, p: int) -> int:
-        """Index of the block that position p uses at the k-th step of geometry gi."""
+    def block_for(self, gi: int, k: int, p: int, width: int) -> int:
+        """Index of the block that position p of `width` uses at the k-th step of geometry gi."""
         n = len(self.index[self.data.geometries[gi].name])
-        turn, i = divmod((k + p % self.data.crops_per_block) // self.data.crops_per_block * self.global_batch + p, n)
+        turn, i = divmod((k + p % self.data.crops_per_block) // self.data.crops_per_block * width + p, n)
         key = (gi, turn)
         if key not in self._order:
             if len(self._order) > 8:
@@ -325,23 +362,34 @@ class PinnedBatches(_Crops, IterableDataset):
         part = range(wid * self.batch_size // nw, (wid + 1) * self.batch_size // nw)
         for step in range(self.start_step, self.steps):
             gi = int(self.schedule[step])
-            g, k = self.data.geometries[gi], taken[gi]
+            k = taken[gi]
             taken[gi] += 1
             for a in range(self.accumulate):
                 first = (self.rank * self.accumulate + a) * self.batch_size
                 samples = []
                 for p in (first + q for q in part):
-                    b = self.block_for(gi, k, p)
+                    if self.packed:  # every step uses every geometry
+                        gi, k = self.order[p], step
+                        b = self.block_for(gi, k, self.rank_in[p], self.order.count(gi))
+                    else:
+                        b = self.block_for(gi, k, p, self.global_batch)
+                    g = self.data.geometries[gi]
                     if held.get((gi, p), (-1,))[0] != b:
                         path, offset, size, meta = self.index[g.name][b]
                         held[(gi, p)] = b, decode_block(read_at(path, offset, size), meta), meta
                     _, block, meta = held[(gi, p)]
                     rng = np.random.default_rng([self.seed, 3, step * self.global_batch + p])
                     samples.append(self.sample(block, meta, g, rng))
-                yield self.collate(samples, g) if samples else None
+                yield self.collate(samples, self.data.geometries[gi]) if samples else None
 
     @staticmethod
     def join(parts: list[dict | None]) -> dict:
         parts = [p for p in parts if p is not None]
+        if "groups" in parts[0]:
+            same: dict[tuple, list[dict]] = {}
+            for g in (g for p in parts for g in p["groups"]):
+                same.setdefault((*g["image"].shape[2:], *g["patch"].tolist()), []).append(g)
+            groups = [PinnedBatches.join(same[k]) for k in sorted(same)]
+            return {"groups": groups, "geometry": "mixed", "block": torch.cat([g["block"] for g in groups])}
         per_sample = ("image", "augment", "spacing_um", "level", "modality", "block")
         return {k: torch.cat([p[k] for p in parts]) if k in per_sample else v for k, v in parts[0].items()}

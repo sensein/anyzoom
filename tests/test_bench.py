@@ -80,8 +80,9 @@ def test_bench_loader_and_model(served, capsys):
     assert cli.main(["bench", "model", "--size", "config", "--compile", "off", "--seconds", "0.1", "--start-batch", "2",
                      "--max-batch", "4", *c]) == 0
     recs = _records(capsys)
-    assert [r["geometry"] for r in recs] == ["plane", "slab", "mix of the config"]
-    assert min(r["samples_per_s"] for r in recs[:2]) <= recs[2]["samples_per_s"] <= max(r["samples_per_s"] for r in recs[:2])
+    assert [r["case"] for r in recs] == ["plane", "slab", "packed, groups", "packed, mask", "mix of the fixed shapes"]
+    assert min(r["samples_per_s"] for r in recs[:2]) <= recs[-1]["samples_per_s"] <= max(r["samples_per_s"] for r in recs[:2])
+    assert all(r["tokens_per_s"] > 0 for r in recs)
 
 
 def test_stage_clock():

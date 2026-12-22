@@ -70,7 +70,8 @@ def test_mae_trains_each_geometry(cond):
     sp = torch.tensor([[2.5, 3.6, 2.5], [50.0, 50.0, 50.0]])
     for crop, patch in (([1, 32, 32], [1, 8, 8]), ([8, 32, 32], [4, 8, 8]), ([16, 16, 16], [8, 8, 8])):
         x = torch.rand(2, 1, *crop)
-        loss, info = model(x, sp, torch.tensor([0.0, 3.0]), torch.tensor([1, 4]), patch)
+        loss, info = model([{"image": x, "spacing_um": sp, "level": torch.tensor([0.0, 3.0]), "modality": torch.tensor([1, 4]),
+                             "patch": patch}])
         opt.zero_grad()
         loss.backward()
         opt.step()

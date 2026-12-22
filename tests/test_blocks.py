@@ -116,6 +116,13 @@ def test_sampler_stores_every_template_and_orientation(tmp_path):
     assert all(abs(share[g.name] - g.weight) < 0.1 for g in geoms), share  # shares of blocks, not of reads
 
 
+def test_small_levels_serve_packed_crops(tmp_path):
+    """With a smallest crop, a level down to half of it in size is used; the block is then the whole level."""
+    _, s = _sampler((20, 20, 20), tmp_path, [GeometryConfig("cube", 1.0, [32, 32, 32], [8, 8, 8], [24, 24, 24], [32, 32, 32])])
+    block, meta = s.sample((0, 0, 0, 0))[0]
+    assert block.shape == (20, 20, 20) and meta["shape"] == [20, 20, 20]
+
+
 def test_sampler_refuses_an_asset_smaller_than_the_crop(tmp_path):
     _, s = _sampler((20, 20, 20), tmp_path, [GeometryConfig("plane", 1.0, [1, 32, 32], [1, 8, 8])])
     with pytest.raises(ValueError, match="room for a plane crop"):
