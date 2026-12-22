@@ -1,7 +1,8 @@
 # Label efficiency
 
 `anyzoom finetune` compares a pretrained encoder with the same architecture from random weights at 1, 5, 10, 25 and 100 % of the
-labels of an evaluation set ([evaluation-sets.md](evaluation-sets.md)). `anyzoom finetune-report DIR` makes the tables.
+labels of an evaluation set ([evaluation-sets.md](evaluation-sets.md)). `anyzoom finetune-report DIR` makes the tables. What the pilot compares, and what counts
+as a result, is fixed in [pilot-analysis.md](pilot-analysis.md).
 
 ```bash
 anyzoom finetune -c configs/pilot.yaml --set subcortical_nuclei --encoder mae=<run>/encoder.pt --out <dir> --list   # the cells
@@ -27,7 +28,8 @@ anyzoom finetune-report <dir> > report.md
 - **Scores.** Dice, IoU, recall, precision, prevalence and area under the precision-recall curve per class; mean Dice, balanced
   accuracy and Matthews correlation; F1 of objects at IoU 0.5 and the error of the density for sets of objects. Objects are cut
   at the borders of the scored crops.
-- **Intervals.** 95 % bootstrap over donors, after averaging over seeds. None with fewer than three donors.
+- **Intervals.** 95 % bootstrap over donors, after averaging over seeds. None with fewer than three donors. Paired differences also
+  get the p-value of a sign-flip test over donors, from five donors on.
 - **Files.** One JSON file per cell and two views with predictions. Weights only with `--keep-weights`.
 
 Fields of the plan are set with `--plan steps=500 crop=[16,128,128] patch=[4,8,8] level=1`.

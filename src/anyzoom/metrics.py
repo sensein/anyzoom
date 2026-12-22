@@ -116,6 +116,20 @@ def f1(matched: int, predicted: int, labeled: int) -> float | None:
     return 2 * matched / (predicted + labeled) if labeled else None
 
 
+def sign_flip(values: list[float | None], draws: int = 20000, seed: int = 0) -> float | None:
+    """Two-sided p-value of paired differences, one for each unit: how often the mean would be at least as far from 0 if every
+    difference could as well have had the other sign. Exact up to 14 units. None below five, where it cannot fall under 0.06."""
+    x = np.array([v for v in values if v is not None], float)
+    n = len(x)
+    if n < 5:
+        return None
+    if n <= 14:
+        signs = 1 - 2 * ((np.arange(2**n)[:, None] >> np.arange(n)) & 1)
+    else:
+        signs = np.vstack([np.ones((1, n)), np.random.default_rng(seed).choice([-1, 1], (draws, n))])
+    return float((np.abs(signs @ x) >= abs(x.sum()) * (1 - 1e-9)).mean())
+
+
 def interval(values: list[float | None], seed: int = 0, draws: int = 2000) -> dict:
     """Mean of the values of units and its 95 % bootstrap interval. No interval for fewer than three units, because drawing one
     or two again says nothing about others."""

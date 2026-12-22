@@ -14,7 +14,7 @@ from anyzoom import finetune as ft
 from anyzoom.config import load_config
 from anyzoom.convert import write_ome_zarr
 from anyzoom.evalsets import Case, Volume, load_sets
-from anyzoom.metrics import average_precision, components, confusion, f1, histograms, interval, match_instances, scores
+from anyzoom.metrics import average_precision, components, confusion, f1, histograms, interval, match_instances, scores, sign_flip
 from anyzoom.sources.ngff import read_pyramid
 
 SMALL = {"model": {"size": "vit_s", "dim": 48, "depth": 2, "heads": 2},
@@ -102,9 +102,17 @@ def test_equal_weights_give_a_difference_of_zero_and_the_report_says_what_it_res
     assert results[0]["test"] == results[1]["test"] and results[0]["chosen"] == results[1]["chosen"]
     assert np.mean([r["test"]["mean_dice"] for r in results]) > 0.6  # the boxes are easy to find
     text = ft.report(results)
-    assert "| a | full | 100.0% | 0.000 (0.000 to 0.000) | +0.000, +0.000, +0.000 | 3 |" in text
+    assert "| a | full | 100.0% | 0.000 (0.000 to 0.000) | none | +0.000, +0.000, +0.000 | 3 |" in text
     for words in ("the donor", "Test donors: 3", "test acquisitions: 3", "**accuracy**", "human"):
         assert words in text, words
+
+
+def test_the_sign_flip_test():
+    assert sign_flip([1, 1, 1, 1]) is None and sign_flip([0.0] * 6) == 1
+    assert sign_flip([1.0] * 12) == pytest.approx(2 / 2**12) and sign_flip([1.0] * 5 + [None]) == pytest.approx(2 / 2**5)
+    assert sign_flip([1.0] * 30) < 1e-3 and 0.3 < sign_flip([1, -1.2, 0.9, -0.5, 1.1, -0.2]) <= 1
+    rng = np.random.default_rng(0)
+    assert np.mean([sign_flip(rng.normal(0, 1, 12).tolist()) <= 0.05 for _ in range(400)]) < 0.08
 
 
 def test_a_frozen_encoder_keeps_its_weights(volumes, cfg):

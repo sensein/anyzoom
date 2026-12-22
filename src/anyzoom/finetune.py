@@ -34,7 +34,7 @@ from .data.augment import draw, render
 from .data.dataset import ORIENTATIONS
 from .evalsets import View, Volume
 from .init import initialize
-from .metrics import components, confusion, f1, histograms, interval, match_instances, scores
+from .metrics import components, confusion, f1, histograms, interval, match_instances, scores, sign_flip
 from .model import build_encoder, load_encoder
 from .model.decoder import LinearProbe, QueryDecoder, label_loss, log_probabilities
 from .model.reference import describe
@@ -639,8 +639,9 @@ def report(results: list[dict]) -> str:
                 lines.append(f"| {title[arm]} | {mode} | {f:.1%} | {'/'.join(sorted({str(r['train_units']) for r in rows}))} | "
                              f"{text(interval(v))} | {', '.join('none' if x is None else f'{x:.3f}' for x in v)} | {len(rows)} |")
     lines += ["", "## Pretrained minus random weights", "",
-              "Pairs with the same donor split, seed, mode and labels.", "",
-              "| Arm | Mode | Labels used | Difference in mean Dice | Per donor | Pairs |", "| --- |" + " --- |" * 5]
+              "Pairs with the same donor split, seed, mode and labels. p: two-sided sign-flip test over donors, not corrected "
+              "for the number of rows; none with fewer than five donors.", "",
+              "| Arm | Mode | Labels used | Difference in mean Dice | p | Per donor | Pairs |", "| --- |" + " --- |" * 6]
 
     def key(r: dict) -> tuple:
         return r["mode"], r["fraction"], r["seed"], r["test_donor"]
@@ -652,7 +653,8 @@ def report(results: list[dict]) -> str:
             if pairs:
                 v = by_donor([{**a, "gap": dice(a) - dice(b)} for a, b in pairs if None not in (dice(a), dice(b))],
                              lambda r: r["gap"])
-                lines.append(f"| {arm} | {mode} | {f:.1%} | {text(interval(v))} | "
+                p = sign_flip(v)
+                lines.append(f"| {arm} | {mode} | {f:.1%} | {text(interval(v))} | {'none' if p is None else f'{p:.4f}'} | "
                              f"{', '.join('none' if x is None else f'{x:+.3f}' for x in v)} | {len(pairs)} |")
     top, modes = max(f for _, f in cells), sorted({m for m, _ in cells})
     lines += ["", f"## Classes, with {top:.0%} of the labels", "",
