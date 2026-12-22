@@ -134,13 +134,14 @@ class ResEncoder(nn.Module):
             out.append(x)
         return out
 
-    def features(self, g: dict) -> list[tuple[torch.Tensor, torch.Tensor]]:
-        """Feature maps (b, channels, D, H, W), finest first, each with its voxel size in um (b, 3)."""
+    def features(self, g: dict, taps: list[int] | None = None) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """Feature maps (b, channels, D, H, W), finest first, each with its voxel size in um (b, 3): of the stages `taps`,
+        counted from 1, or of all."""
         out, spacing = [], g["spacing_um"]
         for x, s in zip(self(g), self.strides(g)):
             spacing = spacing * spacing.new_tensor(s)
             out.append((x, spacing))
-        return out
+        return [out[i - 1] for i in taps] if taps else out
 
 
 class ResDecoder(nn.Module):
