@@ -19,6 +19,7 @@ from .evalsets import load_sets
 from .heldout import HeldOut
 from .pool.pins import file_sha256
 from .sources.dandi import S3_BASE
+from .train.card import stability
 
 # no non-commercial, no-derivatives or share-alike terms: data, published weights and code
 FREE = ("CC0-1.0", "PDDL-1.0", "CC-BY-4.0", "Apache-2.0", "MIT", "BSD-3-Clause")
@@ -145,6 +146,7 @@ def card(rd: Path, results: list[dict], cite=citation) -> str:
                   f"This encoder was trained to have the features of a larger one, `{teacher['run']}` (SHA-256 "
                   f"`{teacher['sha256']}`), which was trained on:", "", *_training_data(cfg, teacher, cite)]
     init = run.get("init")
+    lines += stability(cfg)
     lines += ["## Initialization", "", *([init["attribution"], "", f"Source: {init['url']}, SHA-256 `{init['sha256']}`, license "
                                           f"{init['license']}. This attribution has to stay with the weights and with everything "
                                           "derived from them."] if init else ["Random. No published weights were used."]), "",

@@ -51,7 +51,8 @@ src/anyzoom/
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
   train/loop.py        restart-safe pretraining (single GPU or DDP)
-configs/               pilot.yaml (sources, budget), heldout.yaml, validation.yaml, pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
+configs/               pilot.yaml (sources, budget), heldout.yaml, validation.yaml, pilot1_vits_mae.yaml, pilot1_vits_mae_stable.yaml,
+                       pilot2_vitb_mae.yaml, smoke.yaml
 slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi, finetune, segment
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
 docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
@@ -246,6 +247,17 @@ tube masking for slabs and per-patch normalised targets. `model.conditioning=fal
 asks for. Encoder sizes with conditioning: `vit_s` 23 M, `vit_b` 90 M, `vit_l` 312 M parameters; one modulation layer
 is shared by all blocks (adaLN-single), so conditioning adds 3 to 6 %.
 
+In a run of `vit_s` the output of this modulation layer grew from about 1 to 100 within a million samples, and the loss rose for
+good ([issue 26](https://github.com/sensein/anyzoom/issues/26)). Four options are meant to prevent this. All are off by default,
+and none has been shown to help yet. `configs/pilot1_vits_mae_stable.yaml` turns on the first three for the test.
+
+| Option | Effect |
+| --- | --- |
+| `model.cond_norm=true` | the vector that enters the modulation layer gets a fixed length, about the one it has in a new model |
+| `model.mod_limit=3` | shift, scale and gate `x` of every block become `3 tanh(x / 3)`: 0.5 stays 0.5, 1.5 becomes 1.39, 2.6 becomes 2.1, and 100 becomes 3 |
+| `model.qk_norm=true` | queries and keys of every encoder head get an RMS norm with a learned scale |
+| `train.clip_grad` | the largest gradient norm, 1 by default |
+
 With `data.context_prob` above 0, a sample can hold a second crop with the same centre and voxels four times as large
 (pyramid level L+2). Both crops form one sequence: positions are micrometres from the first voxel of the finer crop, a
 learned vector marks the coarser one, and every token is modulated by the voxel size and level of its own crop. The number
@@ -360,6 +372,13 @@ with `run.json`, `starts.jsonl`, `metrics.jsonl` (loss, samples/s, data-wait fra
 checkpoints and,
 at the end, `encoder.pt`. Resubmitting a config resumes its run; a change to the model, data, run length or global
 batch starts a new one.
+
+The log also has the largest absolute shift, scale and gate over the samples of one pass and all blocks (`mod_shift`,
+`mod_scale`, `mod_gate`, before `model.mod_limit`), the mean length of the conditioning vector (`cond_length`, before
+`model.cond_norm`), and the gradient norms of the modulation layer, the conditioning, the patch embedding and the first block
+(`grad_norm_ada`, `_cond`, `_embed`, `_block0`). When `grad_norm` stays above 10 times its median for three logged steps in a row
+after warm-up, the log has a line that starts with `ALARM`, and `grad_alarm` is true for as long as that lasts. The run goes on.
+`train.keep_every=1000000` keeps a checkpoint every million samples besides the last two, unless the storage reserve is full.
 
 `train.samples` and `train.global_batch` count over all GPUs. The share per GPU follows from the GPU count, and larger
 shares than `train.max_batch_per_gpu` are accumulated, so a preempted job can resume on one, two or four GPUs.

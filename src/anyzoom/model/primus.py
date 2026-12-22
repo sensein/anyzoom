@@ -36,8 +36,8 @@ class IndexRoPE(PhysicalRoPE):
 
 
 class NormedAttention(Attention):
-    def __init__(self, dim: int, heads: int, rope: PhysicalRoPE):
-        super().__init__(dim, heads, rope)
+    def __init__(self, dim: int, heads: int, rope: PhysicalRoPE, qk_norm: bool = False):
+        super().__init__(dim, heads, rope, qk_norm)
         self.proj = nn.Sequential(nn.LayerNorm(dim, eps=EPS), nn.Linear(dim, dim))
 
 
@@ -60,7 +60,7 @@ class PrimusEncoder(ViTEncoder):
         self.rope = IndexRoPE(dim // heads)
         hidden = int(dim * 4 * 2 / 3)
         for i, blk in enumerate(self.blocks):
-            blk.attn, blk.mlp = NormedAttention(dim, heads, self.rope), SwiGLU(dim, hidden)
+            blk.attn, blk.mlp = NormedAttention(dim, heads, self.rope, kw.get("qk_norm", False)), SwiGLU(dim, hidden)
             blk.attn.apply(self._init)
             blk.mlp.apply(self._init)
             with torch.no_grad():  # as the reference: residual branches start small, and smaller with depth

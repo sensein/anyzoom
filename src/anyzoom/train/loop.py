@@ -10,8 +10,9 @@ Follows allineate's training conventions (train/README.md there):
   that divides the global batch.
 * With a pinned shard list the data depend on the seed and the sample index only (data/dataset.py), and the masks on the
   seed, the step and the split over GPUs, so an interrupted run repeats an uninterrupted one on the same hardware.
-* Checkpoints every `ckpt_every_s` seconds, fsynced then renamed; `keep_ckpts` kept; an unreadable newest checkpoint
-  falls back to the previous one. Preemption on mit_preemptable is a hard kill, so this interval bounds the loss.
+* Checkpoints every `ckpt_every_s` seconds, fsynced then renamed; `keep_ckpts` kept, and further ones every `keep_every`
+  samples; an unreadable newest checkpoint falls back to the previous one. Preemption on mit_preemptable is a hard kill,
+  so this interval bounds the loss.
 * A STOP file in the run directory (touched by the batch script on the time-limit signal) makes the trainer
   checkpoint at the next step and exit with code 3, and the script requeues the job.
 * Checkpoints and logs are checked against `storage.runs_reserve_bytes`, part of the 2 TB budget.
@@ -26,9 +27,11 @@ import json
 import math
 import os
 import socket
+import statistics
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -42,7 +45,7 @@ from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_po
 from ..heldout import HeldOut
 from ..init import initialize
 from ..model.build import build_model
-from ..model.vit import check_rope, compile_blocks, patchify, recompute_blocks
+from ..model.vit import ViTEncoder, check_rope, compile_blocks, patchify, recompute_blocks
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
@@ -102,6 +105,55 @@ def lr_at(samples: int, cfg: Config, base_lr: float) -> float:
         return base_lr * (samples + t.global_batch) / (t.warmup_samples + t.global_batch)
     progress = (samples - t.warmup_samples) / max(1, t.samples - t.warmup_samples)
     return base_lr * 0.5 * (1 + math.cos(math.pi * min(progress, 1.0)))
+
+
+def passes(step: int, global_batch: int, every: int) -> bool:
+    """Whether step number `step` reaches a multiple of `every` samples. Never with `every` 0."""
+    return every > 0 and step * global_batch // every > (step - 1) * global_batch // every
+
+
+def sizes(model: torch.nn.Module, groups: list[dict]) -> dict[str, float]:
+    """For the log, before the gradients are clipped: how large the modulation is for the samples of this pass
+    (`ViTEncoder.modulation_sizes`) and the gradient norm of parts of the encoder. Copied from the device once."""
+    enc = model.encoder
+    out = enc.modulation_sizes(groups) if isinstance(enc, ViTEncoder) and enc.conditioning else {}
+    blocks = getattr(enc, "blocks", None)
+    parts = {k: getattr(enc, k, None) for k in ("ada", "cond", "embed")} | {"block0": blocks[0] if blocks else None}
+    for k, part in parts.items():
+        grads = [p.grad for p in part.parameters() if p.grad is not None] if part is not None else []
+        if grads:
+            out[f"grad_norm_{k}"] = torch.nn.utils.get_total_norm(grads)
+    return dict(zip(out, torch.stack([v.float() for v in out.values()]).tolist())) if out else {}
+
+
+class GradAlarm:
+    """Reports a gradient norm above 10 times its median in 3 logged steps in a row, for as long as it stays there. The median
+    is that of the last 200 values that were not above this limit, so a build-up does not raise it."""
+
+    TIMES, ROWS, LEAST = 10, 3, 10
+
+    def __init__(self):
+        self.usual: deque = deque(maxlen=200)
+        self.high = 0  # logged steps above the limit until now
+
+    def __call__(self, grad_norm: float) -> bool:
+        if len(self.usual) >= self.LEAST and not grad_norm <= self.TIMES * statistics.median(self.usual):  # also not a number
+            self.high += 1
+        else:
+            self.high = 0
+            if math.isfinite(grad_norm):
+                self.usual.append(grad_norm)
+        return self.high >= self.ROWS
+
+    def replay(self, log: Path, step: int, after: int) -> None:
+        """Continue after a restart from the rows of `metrics.jsonl` up to `step`, from `after` samples on."""
+        for line in log.read_text().splitlines() if log.exists() else []:
+            try:
+                r = json.loads(line)
+            except ValueError:  # cut off when the job was killed
+                continue
+            if r["step"] <= step and r["samples"] > after:
+                self(r["grad_norm"])
 
 
 def micro_batches(loader: DataLoader):
@@ -280,7 +332,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                   "restart": os.environ.get("SLURM_RESTART_COUNT", "0"), "resumed_step": step,
                   "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
                   "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
-                  "heldout_sha256": heldout.sha256, "validation_sha256": validation_sha256(), "init": started_from}
+                  "heldout_sha256": heldout.sha256, "validation_sha256": validation_sha256(), "init": started_from,
+                  "stability": cfg.stability()}
         if cfg.student.teacher:
             record["teacher"] = teacher_record(Path(expand_env(cfg.student.teacher)))
         (rd / "run.json").write_text(json.dumps(record, indent=1))
@@ -338,7 +391,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             return
         log(f"checkpoint at step {step} in {time.monotonic() - t0:.1f} s")
         for old in checkpoint.checkpoints(rd)[: -cfg.train.keep_ckpts]:
-            checkpoint.remove(old)
+            if not passes(int(old.stem.split("-")[1]), global_batch, cfg.train.keep_every):
+                checkpoint.remove(old)
         if final:
             card = model_card(cfg, record, step * global_batch)
             checkpoint.atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
@@ -369,6 +423,9 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         validate()
     last_ckpt = time.monotonic()
     t_log, n_log, wait_log, by = time.monotonic(), 0, 0.0, LossBy()
+    alarm = GradAlarm()
+    if is_main:
+        alarm.replay(rd / "metrics.jsonl", step, cfg.train.warmup_samples)
     metrics = open(rd / "metrics.jsonl", "a") if is_main else None
     model.train()
     it = micro_batches(loader)
@@ -397,7 +454,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             total += loss.detach() / accumulate
             by.add(batch, info["each"])
             n_log += len(batch["block"])
-        gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        parts = sizes(model, groups) if logged else {}
+        gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.train.clip_grad)
         opt.step()
         if cfg.distill.on:
             model.after_step()
@@ -405,12 +463,16 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if logged:
             dt = time.monotonic() - t_log
             rec = {"step": step, "samples": step * global_batch, "loss": float(total), "lr": opt.param_groups[0]["lr"],
-                   "grad_norm": gnorm.item(), "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
+                   "grad_norm": gnorm.item(), **parts, "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
                    "geometry": batch["geometry"], "tokens": info["tokens"],
                    **{k: float(v) for k, v in info.items() if k not in ("tokens", "visible", "each")}, **reuse.summary(),
                    **by.summary(), "time": time.time()}
             if device.type == "cuda":
                 rec["max_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
+            rec["grad_alarm"] = step * global_batch > cfg.train.warmup_samples and alarm(rec["grad_norm"])
+            if rec["grad_alarm"] and alarm.high == alarm.ROWS:
+                log(f"ALARM: grad_norm {rec['grad_norm']:.3g} at step {step} has been above {alarm.TIMES} times its median, "
+                    f"{statistics.median(alarm.usual):.3g}, for {alarm.ROWS} logged steps; the run goes on")
             if metrics:
                 metrics.write(json.dumps(rec) + "\n")
                 metrics.flush()
@@ -419,13 +481,14 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             log(" ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in rec.items()
                          if k != "time" and not isinstance(v, dict)))
             t_log, n_log, wait_log = time.monotonic(), 0, 0.0
-        if every and (step == n_steps or step * global_batch // every > (step - 1) * global_batch // every):
+        if every and (step == n_steps or passes(step, global_batch, every)):
             validate()
             t_log, n_log, wait_log = time.monotonic(), 0, 0.0  # the rate is that of training
         # the stop / checkpoint decision is made on rank 0 and shared, so every rank takes the same step
         if is_main:
             want_stop = (rd / "STOP").exists()
-            want_ckpt = time.monotonic() - last_ckpt > cfg.train.ckpt_every_s
+            want_ckpt = (time.monotonic() - last_ckpt > cfg.train.ckpt_every_s
+                         or passes(step, global_batch, cfg.train.keep_every))
             stop_flag.fill_(2.0 if want_stop else (1.0 if want_ckpt else 0.0))
         if ddp:
             dist.broadcast(stop_flag, 0)

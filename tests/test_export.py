@@ -17,7 +17,9 @@ from anyzoom.export import check, export, pool_crops, run_graph
 from anyzoom.model import build_encoder, load_encoder
 
 BASE = ["configs/pilot.yaml", "configs/smoke_model.yaml"]
+STABLE = ["model.cond_norm=true", "model.mod_limit=3", "model.qk_norm=true"]
 MODELS = {"vit": ["model.dim=48", "model.depth=2", "model.heads=1"],
+          "vit with the options for stable training": ["model.dim=48", "model.depth=2", "model.heads=1", *STABLE],
           "hier": ["model.name=hier", "model.channels=[16,32]", "model.blocks=[1,1]", "model.rank_input=true"],
           "resenc_l": ["model.name=resenc_l", "model.channels=[4,8]", "model.blocks=[1,1]"]}
 
@@ -39,9 +41,12 @@ def test_graphs_agree_with_pytorch(model, tmp_path, monkeypatch):
                                              "{name: slab, weight: 1, crop: [8, 32, 32], patch: [4, 8, 8]}]"])
     enc = _encoder(cfg)
     m = export(enc, cfg, tmp_path / "out", tokens=64, log=lambda _: None)  # raises when a graph in fp32 is off by 1e-3
+    stable = "stable" in model
+    assert (m["cond_norm"], m["mod_limit"], m["qk_norm"]) == ((True, 3, True) if stable else (False, 0, False))
     assert m == json.loads((tmp_path / "out" / "manifest.json").read_text())
     nets = [g for g in m["graphs"] if g["kind"] == "network"]
     assert len(nets) == 4 and all(g["difference"] < (1e-3 if g["precision"] == "fp32" else 0.05) for g in nets)
+    assert all(("Tanh" in g["operators"]) == stable for g in nets)
     assert not {"Einsum", "ScatterND", "Loop", "If"} & {op for g in nets for op in g["operators"]}
     crops = pool_crops(cfg, 2)
     assert len(crops) == 4
