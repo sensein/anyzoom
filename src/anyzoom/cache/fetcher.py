@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ..timing import StageClock
 from . import http
-from .packstore import PackReader, PackWriter
+from .packstore import PackReader, PackWriter, intact, object_id
 from .queue import RequestQueue
 
 _MISSING = "404|"
@@ -43,6 +43,10 @@ def read_local(path: Path, byte_range: tuple | None) -> bytes | None:
             return os.pread(f.fileno(), n, size - n)
     except FileNotFoundError:
         return None
+
+
+class FetchError(RuntimeError):
+    pass
 
 
 class Fetcher:
@@ -67,7 +71,7 @@ class Fetcher:
         self.writer: PackWriter | None = None
         self.reader: PackReader | None = None
         self.queue: RequestQueue | None = None
-        self.counts = {"local": 0, "cache": 0, "fetched": 0, "missing": 0, "channel": 0, "queued": 0, "fallback": 0}
+        self.counts = {"local": 0, "cache": 0, "fetched": 0, "missing": 0, "channel": 0, "queued": 0, "fallback": 0, "reread": 0}
         self.channel = None
         self.channel_error = ""
         self._channel_down_until = 0.0
@@ -114,19 +118,20 @@ class Fetcher:
         return data
 
     def locate(self, url: str, byte_range: tuple | None) -> list | None:
-        """Writer side: where an object sits in the cache, for the queue's reply."""
+        """Writer side: where an object sits in the cache, for the queue's reply, with its length and checksum. None if the
+        source does not have it, and an empty list if the cache does not (evicted before it was asked for)."""
         key = http.cache_key(url, byte_range)
         w = self.writer
         if w is None:
             return None
-        from .packstore import object_id
         oid = object_id(key)
         with w._mutex:
             if oid in w._open_index:
                 w._open_file.flush()
-                off, length = w._open_index[oid]
-                return [w._open_name, off, length]
+                return [w._open_name, *w._open_index[oid]]
             hit = w._index.get(oid)
+        if hit is None and _MISSING + key not in w:
+            return []
         return list(hit) if hit else None
 
     # ----- public -----
@@ -177,23 +182,37 @@ class Fetcher:
         self.counts["queued"] += len(todo)
         result = self.queue.wait(rid, timeout=self.client_timeout_s)
         if result is not None:
-            locations = result.get("locations", [])
-            for i, loc in zip(todo, locations):
-                if loc is None:
-                    out[i] = None
-                    continue
-                name, off, length = loc
-                data = read_local(self.reader.packs_dir / f"{name}.dat", ("range", off, off + length)) \
-                    if length else b""
-                if data is None:  # evicted between reply and read
-                    data = self.reader.get(http.cache_key(*items[i]))
-                out[i] = data
+            if "error" in result:  # never to be taken for missing objects, which Zarr would fill with zeros
+                raise FetchError(f"the fetch daemon failed: {result['error']}")
+            for i, loc in zip(todo, result["locations"], strict=True):
+                out[i] = None if loc is None else self._located(items[i], loc)
             return
         if not self.client_fallback_direct:
             raise TimeoutError(f"fetch daemon did not answer within {self.client_timeout_s} s")
         for i in todo:
             out[i] = http.fetch(*items[i])
             self.counts["fallback"] += 1
+
+    def _located(self, item: tuple, loc: list) -> bytes | None:
+        """An object where the daemon said it is. It may have written it a moment ago, and the content can reach this node
+        after the size of the file, so a read that fails its check is repeated for a few seconds."""
+        if loc:
+            name, off, length, *crc = loc
+            for wait in (0.05, 0.2, 0.5, 1, 2, 4, 0):
+                data = read_local(self.reader.packs_dir / f"{name}.dat", ("range", off, off + length)) if length else b""
+                if data is None:  # the pack is gone
+                    break
+                if intact(data, length, crc[0] if crc else None):
+                    return data
+                self.counts["reread"] += 1
+                time.sleep(wait)
+        data = self.reader.get(http.cache_key(*item))
+        if data is None and not self.client_fallback_direct:
+            raise FetchError(f"{item[0]}: the cache did not return the object that the fetch daemon stored")
+        if data is None:
+            self.counts["fallback"] += 1
+            data = http.fetch(*item)
+        return data
 
     def close(self) -> None:
         self.requests.shutdown(wait=True, cancel_futures=True)

@@ -180,6 +180,10 @@ def coarsest_fitting_level(pyr: Pyramid, need: list[int]) -> int:
     return best
 
 
+class ReadError(RuntimeError):
+    """The voxels of a planned read could not be had. Names the asset and the region."""
+
+
 class Sampler:
     def __init__(self, cfg: Config, sets: list[SourceSet], fetcher: Fetcher, mask_root=None):
         self.cfg = cfg
@@ -397,13 +401,18 @@ class Sampler:
         """The blocks of one read. Where a block has `context`, its `voxels` are the same array for the whole read."""
         with self.clock("plan"):
             asset, (lo, hi), metas = self.plan(key)
-        with self.clock("read"):
-            x = self.read(asset, metas[0]["level"], lo, hi)
-        context = metas[0].get("context")
+        context, level, a, b = metas[0].get("context"), metas[0]["level"], lo, hi
+        try:
+            with self.clock("read"):
+                x = self.read(asset, level, a, b)
+            if context:
+                level, a = context["level"], context["origin_vox"]
+                b = [o + n for o, n in zip(a, context["shape"])]
+                with self.clock("context"):
+                    around = self.read(asset, level, a, b)
+        except Exception as exc:
+            raise ReadError(f"{asset.name} ({asset.url}), level {level}, voxels {list(a)} to {list(b)}: {exc!r}") from exc
         if context:
-            with self.clock("context"):
-                around = self.read(asset, context["level"], context["origin_vox"],
-                                   [o + n for o, n in zip(context["origin_vox"], context["shape"])])
             context = {**context, "voxels": around}
         out = []
         for m in metas:
@@ -429,12 +438,20 @@ class Filler:
         self.refresh_id = refresh_id
         self.stop = threading.Event()
         self.next_index = self.writer.next_index
+        self.retried: collections.deque = collections.deque()  # (index, error) of reads that needed a second try
         self.blocks = 0
 
     def _encoded(self, key: tuple) -> tuple[list[tuple[bytes, dict, dict]], tuple[bytes, dict] | None]:
         """The blocks of one read and their context, compressed. Runs on the reader threads, so that compression uses
         several cores."""
-        blocks = self.sampler.sample(key)
+        for last in (False, True):  # a fault on the way from the source is seldom there a second time
+            try:
+                blocks = self.sampler.sample(key)
+                break
+            except ReadError as exc:
+                if last:
+                    raise
+                self.retried.append((key[3], str(exc)))
         with self.sampler.clock("compress"):
             context = blocks[0][1].get("context")
             if context:
@@ -476,6 +493,9 @@ class Filler:
                     key = (self.cfg.pool.seed, self.refresh_id, self.worker, self.next_index)
                     self.next_index += 1
                     pending.append((key[3], pool.submit(self._encoded, key)))
+                while self.retried:
+                    i, why = self.retried.popleft()
+                    log(f"read {i} is tried again: {why}")
                 index, fut = pending.pop(0)  # in index order, so every lower index has a known outcome
                 try:
                     blocks, context = fut.result()

@@ -2,6 +2,7 @@
 
 import io
 import json
+import sys
 import tarfile
 
 import numpy as np
@@ -139,6 +140,25 @@ def test_reuse_is_counted(tmp_path):
     assert d.summary()["reuse_mean"] == 22
 
 
+def check_verify(cfg, pool_root, mp, group):
+    """`anyzoom verify` finds a chunk that the pool holds as zeros and the source does not."""
+    from anyzoom.pool import verify
+
+    mp.setattr(verify, "Sampler", sys.modules["anyzoom.pool.fill"].Sampler)
+    mp.setattr(verify, "resolve_sources", lambda cfg, log=None: [
+        SourceSet("d", "mri", 1.0, [Asset("", "a", "u/", "zarr", "u", 1)])])
+    said = []
+    r = verify.verify_blocks(cfg, None, pool_root, blocks=40, log=said.append)
+    assert r["checked"] > 20 and not said and r["fillers"] == {"w00 equal": r["checked"]}
+    assert verify.verify_blocks(cfg, None, pool_root, filler=1)["checked"] == 0
+    assert verify.verify_blocks(cfg, None, pool_root, last_shard=0)["shards"] == 1
+    old = group["0"][:]
+    group["0"][:, :128] = old[:, :128] + 1  # as if the pool had read something else there
+    r = verify.verify_blocks(cfg, None, pool_root, blocks=60, log=said.append)
+    group["0"][:] = old
+    assert 0 < r["different"] < 60 and r["different"] == len(said) and "level 0" in said[0]
+
+
 def test_a_read_stores_its_surroundings_once(tmp_path):
     """The context is centred on the read, from the level with voxels four times as large, in one shard with its blocks."""
     cfg = load_config(overrides=[f"storage.root={tmp_path}", "pool.context_share=1", "storage.pack_bytes=300kB",
@@ -169,6 +189,7 @@ def test_a_read_stores_its_surroundings_once(tmp_path):
         f = filler_module.Filler(cfg, None, tmp_path / "pool")
         f.run(max_blocks=60, log=lambda m: None)
         f.close()
+        check_verify(cfg, tmp_path / "pool", mp, g)
 
     def position(m, shape):  # the intensity expected at the centre of a box
         c = [o / 10 + (n - 1) / 2 * v / 10 for o, n, v in zip(m["origin_um"], shape, m["voxel_um"])]
