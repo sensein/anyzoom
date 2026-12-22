@@ -13,6 +13,7 @@ import json
 import os
 import tarfile
 import time
+from collections import Counter
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -32,13 +33,15 @@ def pinned_names(pool_root: str | os.PathLike) -> set[str]:
 
 
 def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: bool = False, workers: int = 0,
-              log=print, data=None, crops: int = 2000, exclude: list[str] | None = None) -> Path:
+              log=print, data=None, crops: int = 2000, exclude: list[str] | None = None,
+              tissue_scale: dict[str, list[float]] | None = None) -> Path:
     """Pin the newest `shards` sealed shards of the pool (0: all). A list is never changed once written.
 
     With `check`, every block is read, and those without the data that their tissue mask promises (`faults.py`) are named in
     the list and left out of training. With `data`, the section of the config, the list also names `crops` validation crops
     (`validation.py`). Blocks of assets that match a pattern in `exclude` are named as left out, for data that are to stay in the
-    pool but not in this list.
+    pool but not in this list. `tissue_scale` says by what factors (z, y, x) the tissue of matching assets was expanded, for
+    blocks that were stored before this was known; the loader then divides their voxel sizes.
     """
     root = Path(pool_root)
     out = pins_dir(root) / f"{name}.json"
@@ -54,13 +57,14 @@ def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: b
     if not found:
         raise ValueError(f"no sealed shards in {root}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    held = out.with_name(f"{name}.checking.json") if check or data or exclude else out  # keeps the shards in the pool meanwhile
+    more = check or data or exclude or tissue_scale
+    held = out.with_name(f"{name}.checking.json") if more else out  # keeps the shards in the pool meanwhile
     atomic_write_json(held, {"version": 1, "created": time.time(), "shards": found})
     gone = [s["path"] for s in found if not (root / s["path"]).exists()]
     if gone:  # evicted between reading the manifest and writing the list
         held.unlink()
         raise RuntimeError(f"{len(gone)} shards were evicted meanwhile; run the command again")
-    if check or data or exclude:
+    if more:
         from ..validation import choose
         from .faults import find_blank
         pin = {"version": 1, "created": time.time(), "shards": found}
@@ -70,26 +74,50 @@ def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: b
                 pin["left_out"], pin["check"] = find_blank(root, index, workers, log)
             if exclude:
                 pin["excluded"] = _exclude(index, exclude, pin.setdefault("left_out", {}))
-            if data:
+            if tissue_scale:
+                pin["tissue_scale"] = {p: [float(f) for f in v] for p, v in tissue_scale.items()}
+                pin["rescaled"] = _matches(index, tissue_scale)
+            if data:  # regions are set apart by the positions that the source states, so the scale comes afterwards
                 pin["validation"], pin["validation_summary"] = choose(index, pin.get("left_out", {}), data, crops)
+                for c in pin["validation"]:
+                    c["meta"] = rescaled(c["meta"], pin.get("tissue_scale", {}))
             atomic_write_json(out, pin)
         finally:
             held.unlink()
     return out
 
 
+def rescaled(meta: dict, scales: dict[str, list[float]]) -> dict:
+    """The metadata of a block with the voxel sizes and positions of the original tissue. Of several patterns that match,
+    the longest holds."""
+    hits = [p for p in scales if fnmatchcase(meta.get("asset", ""), p)]
+    if not hits:
+        return meta
+    f = scales[max(hits, key=len)]
+
+    def divided(m: dict) -> dict:
+        return {**m, **{k: [x / s for x, s in zip(m[k], f)] for k in ("voxel_um", "origin_um") if k in m}}
+    out = {**divided(meta), "tissue_scale": [a * b for a, b in zip(meta.get("tissue_scale", (1, 1, 1)), f)]}
+    return {**out, "context": divided(meta["context"])} if meta.get("context") else out
+
+
+def _matches(index: list[list], patterns) -> dict[str, int]:
+    """The number of blocks of matching assets for each pattern; none is an error."""
+    names = Counter(b[3].get("asset", "") for b in index)
+    count = {p: sum(n for a, n in names.items() if fnmatchcase(a, p)) for p in patterns}
+    if missing := [p for p, n in count.items() if not n]:
+        raise ValueError(f"no block matches {missing}; assets are named like {index[0][3].get('asset')!r}")
+    return count
+
+
 def _exclude(index: list[list], patterns: list[str], left_out: dict[str, list[int]]) -> dict[str, int]:
     """Add the blocks of matching assets to `left_out`. Returns the number of matching blocks per pattern; none is an error."""
-    count = dict.fromkeys(patterns, 0)
+    count = _matches(index, patterns)
     named = {(p, o) for p, v in left_out.items() for o in v}
     for path, offset, _, meta in index:
         hits = [p for p in patterns if fnmatchcase(meta.get("asset", ""), p)]
-        for p in hits:
-            count[p] += 1
         if hits and (path, offset) not in named:
             left_out.setdefault(path, []).append(offset)
-    if missing := [p for p, n in count.items() if not n]:
-        raise ValueError(f"no block matches {missing}; assets are named like {index[0][3].get('asset')!r}")
     return count
 
 
@@ -165,10 +193,11 @@ def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usab
         except OSError:
             pass  # a list in a read-only place; the next start scans again
     out: dict[str, list[tuple]] = {}
-    left_out = {(p, o) for p, v in json.loads(shard_list.read_text()).get("left_out", {}).items() for o in v}
+    pin = json.loads(shard_list.read_text())
+    left_out, scales = {(p, o) for p, v in pin.get("left_out", {}).items() for o in v}, pin.get("tissue_scale", {})
     for path, offset, size, meta in blocks:
         if (path, offset) not in left_out and usable(meta["shape"], meta):
-            out.setdefault(meta["geometry"], []).append((str(root / path), offset, size, meta))
+            out.setdefault(meta["geometry"], []).append((str(root / path), offset, size, rescaled(meta, scales)))
     return out
 
 
