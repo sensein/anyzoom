@@ -5,12 +5,13 @@
 # More pool throughput: a second filler in its own pool slot, sharing the pool cap (the cache stays with job 0):
 #   sbatch ... slurm/dtn_fetchd.sbatch configs/pilot.yaml --fill --worker 0 --workers 2
 #   sbatch ... slurm/fill.sbatch      configs/pilot.yaml        --worker 1 --workers 2
+# QOS limit: at most 8 CPUs per job on this partition (measured 2026-12-21, job 33988418 pended with QOSMaxCpuPerJobLimit at 16).
 # Requeues itself before the time limit and resumes the same block sequence. Trainers and fillers submit it themselves
 # (anyzoom ensure-fetchd) when none is running or queued, so starting it by hand is optional.
 #SBATCH -J anyzoom-fetchd
 #SBATCH -p mit_data_transfer
 #SBATCH -t 24:00:00
-#SBATCH -c 16
+#SBATCH -c 8
 #SBATCH --mem=64G
 #SBATCH --requeue
 #SBATCH --signal=B:USR1@180

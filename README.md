@@ -206,9 +206,14 @@ Once per user (see the orcd-remote skill for ssh, uv and the allocation guard):
 git clone git@github.com:sensein/anyzoom.git ~/anyzoom && cd ~/anyzoom
 mkdir -p ~/.config/anyzoom
 echo 'export ANYZOOM_ROOT=/orcd/scratch/bcs/<NNN>/$USER/anyzoom' > ~/.config/anyzoom/env.sh   # orcd_storage.py lists <NNN>
+# if personal scratch is near its file limit, also set ANYZOOM_ENV and UV_CACHE_DIR to directories on group scratch
+# (the environment is about 5.5 GB; it counts toward the 2 TB project limit, see docs/orcd-bringup.md)
 mkdir -p ~/.orcd-jobs && cp <orcd-remote skill>/scripts/orcd_alloc_guard.py ~/.orcd-jobs/
 scripts/orcd.sh env          # uv sync --locked --extra train on a compute node
 ```
+
+Measured limits, partitions and test results from the first run: [docs/orcd-bringup.md](docs/orcd-bringup.md). The
+transfer partition caps a job at 8 CPUs.
 
 Pilot:
 
@@ -218,7 +223,8 @@ scripts/orcd.sh fetch        # transfer-node job: fetch cache + pool filler (tra
 scripts/orcd.sh status       # budget, pool, jobs
 sbatch -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/channel_check.sbatch configs/pilot.yaml   # channel reachable from compute?
 # plan placement first: orcd_submit.py --plan --gpus 1 --gpu-type l40s --cpus 16 --mem 96G --time 6:00:00
-scripts/orcd.sh train configs/pilot1_vits_mae.yaml
+scripts/orcd.sh train configs/pilot1_vits_mae.yaml   # waits at most data.pool_wait_s (900 s) for data.min_pool_shards
+#   (2,400 in configs/pilot.yaml), then exits with code 4: fill the pool first (or pin a shard list)
 SBATCH_FLAGS="-p <owned partition> --gres=gpu:h100:1" scripts/orcd.sh train configs/pilot1_vits_mae.yaml model.conditioning=false
 sbatch --gres=gpu:h100:4 -o "$ANYZOOM_ROOT/logs/%x-%j.out" slurm/train_multi.sbatch configs/pilot.yaml configs/pilot2_vitb_mae.yaml
 scripts/orcd.sh stop

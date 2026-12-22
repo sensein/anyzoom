@@ -20,6 +20,7 @@ Follows allineate's training conventions (train/README.md there):
 from __future__ import annotations
 
 import contextlib
+import datetime
 import hashlib
 import json
 import math
@@ -45,6 +46,27 @@ from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
 
 EXIT_REQUEUE = 3
+EXIT_NO_POOL = 4  # the pool stayed below data.min_pool_shards for data.pool_wait_s; no requeue, the GPU would only idle
+
+
+def pool_ready(pool_root, min_shards: int, timeout_s: float, ddp: bool, is_main: bool, log=print,
+               wait=wait_for_pool) -> bool:
+    """Rank 0 waits for the pool and broadcasts the result, so that all ranks continue or all give up (a rank that
+    timed out alone would leave the others hanging in their first collective call). The broadcast uses a gloo
+    group whose timeout exceeds the wait, because the default group's 10 minute timeout is shorter than 900 s."""
+    ok = 1
+    if not ddp or is_main:
+        try:
+            wait(pool_root, min_shards, timeout_s=timeout_s, log=log)
+        except TimeoutError as exc:
+            log(str(exc))
+            ok = 0
+    if ddp:
+        group = dist.new_group(backend="gloo", timeout=datetime.timedelta(seconds=timeout_s + 600))
+        flag = torch.tensor([ok])
+        dist.broadcast(flag, src=0, group=group)
+        ok = int(flag.item())
+    return bool(ok)
 
 
 def run_dir(cfg: Config) -> Path:
@@ -231,7 +253,11 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             dist.barrier()
         log(f"pinned shard list {pinned.name}: blocks {ds.blocks()}")
     else:
-        wait_for_pool(lay.pool, cfg.data.min_pool_shards, log=log)
+        if not pool_ready(lay.pool, cfg.data.min_pool_shards, cfg.data.pool_wait_s, ddp, is_main, log=log):
+            log(f"exiting {EXIT_NO_POOL} so the GPU is released (start the fetch daemon, then resubmit)")
+            if ddp:
+                dist.destroy_process_group()
+            return EXIT_NO_POOL
         ds = PoolBatches(lay.pool, cfg.data, cfg.model.modalities, micro, **common)
     loader = DataLoader(ds, batch_size=None, num_workers=cfg.train.num_workers, pin_memory=device.type == "cuda",
                         persistent_workers=cfg.train.num_workers > 0,

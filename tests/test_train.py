@@ -102,3 +102,41 @@ def test_blocks_outside_the_license_rule_are_skipped(tmp_path):
     it = iter(ds)
     for _ in range(5):
         assert (next(it)["image"] == 7).all()  # every crop is from the CC-BY block, none from the NC one
+
+
+def _rank_wait(rank, world, port, timeouts, q):
+    import os
+    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port))
+    torch.distributed.init_process_group("gloo", rank=rank, world_size=world)
+
+    def fake_wait(pool, n, timeout_s=0, log=print):
+        if timeouts:  # only rank 0 calls this; a rank that waited on its own would have disagreed
+            raise TimeoutError("short pool")
+
+    q.put((rank, loop.pool_ready("p", 1, 1.0, True, rank == 0, wait=fake_wait, log=lambda *a: None)))
+    torch.distributed.destroy_process_group()
+
+
+@pytest.mark.parametrize("timeouts", [True, False])
+def test_pool_ready_all_ranks_agree(timeouts):
+    import socket
+
+    import torch.multiprocessing as mp
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    ctx = mp.get_context("spawn")
+    q = ctx.Queue()
+    procs = [ctx.Process(target=_rank_wait, args=(r, 2, port, timeouts, q)) for r in range(2)]
+    for p in procs:
+        p.start()
+    got = dict(q.get(timeout=120) for _ in procs)
+    for p in procs:
+        p.join(30)
+    assert got == {0: not timeouts, 1: not timeouts}
+
+
+def test_pool_ready_single_rank_timeout():
+    def fake_wait(pool, n, timeout_s=0, log=print):
+        raise TimeoutError("short pool")
+    assert loop.pool_ready("p", 1, 1.0, False, True, wait=fake_wait, log=lambda *a: None) is False
