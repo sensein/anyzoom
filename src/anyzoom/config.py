@@ -237,6 +237,7 @@ class ModelConfig:
     # How samples with different token counts share a pass. groups: one list of tokens, and attention once per count. mask:
     # rows of about pack_tokens tokens with a block-diagonal attention mask. The result is the same, the speed is not
     # (anyzoom bench model).
+    attention: str = "groups"
     pack_tokens: int = 1024
     # With a context crop, the share of the visible tokens per level is drawn from a Dirichlet distribution with this
     # concentration: 1 is uniform, large values split the tokens in proportion to the crops.
