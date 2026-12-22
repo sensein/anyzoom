@@ -45,12 +45,14 @@ src/anyzoom/
     tissue.py          tissue masks from a coarse level, cached in ANYZOOM_ROOT/masks
     pins.py            pinned shard lists for runs that are to be compared
     shards.py          tar shards of compressed blocks, sealed at pack_bytes, evicted oldest first
+  segment.py           labels of a whole volume as an OME-Zarr label image
+  release.py           license check of finished runs and model cards
   fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
   data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
   train/loop.py        restart-safe pretraining (single GPU or DDP)
 configs/               pilot.yaml (sources, budget), heldout.yaml, validation.yaml, pilot1_vits_mae.yaml, pilot2_vitb_mae.yaml, smoke.yaml
-slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi
+slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi, finetune, segment
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
 docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
 docs/structure-visibility.md  which structures are visible at which voxel size and window, and which labels can be trained on
@@ -142,6 +144,12 @@ The same rule applies to pretrained weights: nothing is initialised from, or dis
 ND terms. No pretrained weights are used at present. The OpenMind checkpoints (CC-BY-4.0) are planned only as an
 initialisation ablation; share-alike checkpoints such as nnFoundation (CC-BY-SA-4.0) would require the derived
 weights to carry the same license and are not planned.
+
+Before weights are released, `anyzoom licenses <run> <results of finetune> --out licenses.json` lists the licenses of all data,
+labels, and weights that went into them, from the records of the runs. It ends with exit code 1 if one is not free of
+non-commercial, no-derivatives, and share-alike terms or not stated. `anyzoom card <run> --results <directory> --out MODEL_CARD.md`
+writes the model card: training data with citations, held-out specimens, results with intervals, and limits. It refuses a run that
+fails the license check, and results of another encoder.
 
 ## Slabs
 
@@ -241,6 +249,11 @@ and, from the fine crop alone, for the mean of the teacher's tokens at the same 
 are matched by position in micrometers, with a tolerance of two coarse voxels. The log has `teacher_entropy`,
 `prototype_use` and `feature_rank` to detect collapse. With both weights at zero the model is the MAE. The teacher is saved as
 `teacher.pt`.
+
+`configs/student.yaml` trains a small encoder to have the features of a finished large one (`src/anyzoom/model/student.py`), for
+use in a browser: `student.teacher=<run>/encoder.pt`. Both see the same whole crops, and the loss is 1 minus the cosine of their
+features at four depths. The student has to have the modalities and markers of the teacher, and may be a ViT, the hierarchical
+encoder, or a CNN. The run records what the teacher was trained on, because the license check and the model card need it.
 
 `model.name: primus_m` selects a transformer with the block structure of Primus-M (`src/anyzoom/model/primus.py`, 157 M
 parameters with conditioning). It can start from the OpenMind weights, which were trained on head and neck MRI:
@@ -365,6 +378,20 @@ node scripts/webgpu_timing/run.mjs /tmp/vit_s --deps /tmp/web --out timing.json 
 Labeled sets for evaluation are listed in [docs/evaluation-sets.md](docs/evaluation-sets.md) and read by `anyzoom evalset`.
 `anyzoom finetune` compares a pretrained encoder with the same architecture from random weights at several label fractions
 ([docs/label-efficiency.md](docs/label-efficiency.md)).
+
+`anyzoom segment` labels a whole volume with a decoder that `anyzoom finetune --keep-weights` has trained:
+
+```bash
+"$PY" -m anyzoom.cli segment -c configs/pilot.yaml --encoder <run>/encoder.pt --decoder <directory>/NAME.pt \
+    --source dandi:000108/<path without _chunk-n> --out labels.ome.zarr               # lists the levels; add --level N to run
+```
+
+The source is a DANDI asset, a slab of strips, or any OME-Zarr image. The result is an OME-Zarr label image at the place of the
+source, with the class names, ontology terms, and the checksums of the weights in its metadata, so Neuroglancer shows it over the
+image. Overlapping crops are averaged. A class gets an outline if the voxel size allows it or the decoder was scored on it at
+about this voxel size; countable classes that are too small get a density per mm^3 under `density/`. `slurm/segment.sbatch`
+spreads the blocks of a volume over an array of jobs. The output counts toward `storage.runs_reserve_bytes`; keep finished
+volumes on other storage.
 
 NIfTI images are sampled after `anyzoom convert` has written them as OME-Zarr under `$ANYZOOM_ROOT/converted` (extra
 `nifti`). It takes the NIfTI assets that the datasets of a config select, and never a held-out one. Voxel sizes come from the

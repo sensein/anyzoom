@@ -17,10 +17,12 @@ Two loaders:
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import math
 import random
+import re
 import time
 from pathlib import Path
 
@@ -441,6 +443,20 @@ class PinnedBatches(_Crops, IterableDataset):
 
     def blocks(self) -> dict[str, int]:
         return {name: len(v) for name, v in self.index.items()}
+
+    def sources(self) -> dict[str, dict]:
+        """What the blocks of the list come from, per dataset: number, licenses, specimens, and the number of each asset."""
+        out: dict[str, dict] = {}
+        for blocks in self.index.values():
+            for _, _, _, m in blocks:
+                d = out.setdefault(m.get("dataset", ""), {"modality": m.get("modality", ""), "blocks": 0, "licenses": set(),
+                                                          "specimens": set(), "assets": collections.Counter()})
+                d["blocks"] += 1
+                d["licenses"].update(x for x in str(m.get("license", "")).split(",") if x)
+                d["specimens"].update(re.findall(r"(?:^|/)(sub-[^/_]+)/", m.get("asset", "")))
+                d["assets"][m.get("asset", "")] += 1
+        return {k: {**d, "licenses": sorted(d["licenses"]), "specimens": sorted(d["specimens"]),
+                    "assets": dict(sorted(d["assets"].items()))} for k, d in sorted(out.items())}
 
     def block_for(self, gi: int, k: int, p: int, width: int) -> int:
         """Index of the block that position p of `width` uses at the k-th step of geometry gi."""

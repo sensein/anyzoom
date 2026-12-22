@@ -40,6 +40,7 @@ from .model.decoder import LinearProbe, QueryDecoder, label_loss, log_probabilit
 from .model.reference import describe
 from .ontology import BACKGROUND, UNKNOWN, Ontology, density
 from .pool.fill import orient_shape
+from .pool.pins import file_sha256
 
 FRACTIONS = (0.01, 0.05, 0.1, 0.25, 1.0)
 LEARNING_RATES = (1e-3, 3e-4, 1e-4)
@@ -465,6 +466,7 @@ def run_one(volumes: list[Volume], arm: str, encoder: Callable[[int], tuple[nn.M
     shown = dict(zip(views.ontology.names, views.ontology.shown(voxel, plan.crop)))
     return {"set": s.id, "arm": arm, "mode": mode, "fraction": fraction, "true_fraction": true, "seed": seed,
             "reference": describe(cfg.model.name), "init": getattr(first, "started_from", None),
+            "encoder_sha256": getattr(first, "file_sha256", ""),
             "test_donor": split[0], "train_donors": split[1],
             "validation": split[2] or f"{len(held)} of {len(held) + round(len(train) / true)} units of {split[1][0]}",
             "unit": plan.unit, "train_units": len(train), "provenance": s.provenance, "report_as": s.report_as,
@@ -487,7 +489,13 @@ def encoder_from(path: str | None, cfg: Config) -> Callable[[int], tuple[nn.Modu
     """The encoder of a finished run (`encoder.pt`); with no path, the encoder of `cfg` as `fresh` makes it."""
     if path is None:
         return lambda seed: (fresh(cfg, seed), cfg)
-    return lambda seed: load_encoder(path, trainable=True)
+    sha = file_sha256(path)
+
+    def load(seed: int) -> tuple[nn.Module, Config]:
+        encoder, trained = load_encoder(path, trainable=True)
+        encoder.file_sha256 = sha
+        return encoder, trained
+    return load
 
 
 def random_weights(cfg: Config) -> Callable[[int], tuple[nn.Module, Config]]:
@@ -527,6 +535,32 @@ def plan_from(items: list[str]) -> Plan:
     return plan
 
 
+def restore(weights: Path, encoder: str | Path, device) -> tuple[Segmenter, Config, Plan, Ontology, dict]:
+    """The model of a run made with --keep-weights (NAME.pt, beside NAME.json), its config, plan and classes, and the record of
+    the run. `encoder` is the encoder.pt that gives the architecture."""
+    from .evalsets import load_sets
+    r = json.loads(Path(weights).with_suffix(".json").read_text())
+    s = load_sets()[r["set"]]
+    plan = Plan(**{k: tuple(v) if isinstance(v, list) else v for k, v in r["plan"].items()})
+    net, cfg = load_encoder(encoder)
+    g = plain_input([np.ones(plan.crop, np.float32)], r["voxel_um"], plan.patch, cfg.model.modalities.index(s.modality), device)
+    model = build(net.to(device), cfg, plan, len(s.ontology), True, 0, g)
+    model.load_state_dict(torch.load(weights, map_location=device, weights_only=True))
+    return model.eval(), cfg, plan, s.ontology, {**r, "modality": s.modality}
+
+
+def plain_input(crops: list[np.ndarray], voxel_um, patch, modality: int, device, level: int = 0, stats=None,
+                normalization: str = "window", kind: str = "unknown") -> dict:
+    """Raw crops of one size, thin axis first, as the input of a model, displayed as in `score`."""
+    x = torch.from_numpy(np.stack([np.ascontiguousarray(c).astype(np.float32) for c in crops]))
+    p = np.stack([draw(c, kind, PLAIN, np.random.default_rng(0), level, stats, normalization) for c in x])
+    n = len(x)
+    return {"image": render(x.to(device), torch.from_numpy(p))[:, None], "patch": list(patch),
+            "spacing_um": torch.tensor([list(voxel_um)] * n, dtype=torch.float32, device=device),
+            "level": torch.full((n,), level, dtype=torch.long, device=device),
+            "modality": torch.full((n,), modality, dtype=torch.long, device=device)}
+
+
 def eval_model():
     """The model of a finished run as an `EvalModel` of sensein/allineate, for the checks without labels in `hwseg.evaluate`
     (neighboring levels, monotone intensity maps, empty views): `--model python:anyzoom.finetune:eval_model`.
@@ -536,32 +570,18 @@ def eval_model():
     """
     from hwseg.evaluate.models import EvalModel
 
-    from .evalsets import load_sets
     weights = Path(os.environ["ANYZOOM_FINETUNED"])
-    r = json.loads(weights.with_suffix(".json").read_text())
-    ontology = load_sets()[r["set"]].ontology
-    plan = Plan(**{k: tuple(v) if isinstance(v, list) else v for k, v in r["plan"].items()})
-    encoder, cfg = load_encoder(os.environ["ANYZOOM_ENCODER"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    modality = cfg.model.modalities.index(load_sets()[r["set"]].modality)
-
-    def group(volume: np.ndarray, voxel_um) -> dict:
-        x = torch.from_numpy(volume)
-        p = draw(x, "unknown", PLAIN, np.random.default_rng(0))
-        return {"image": render(x[None], torch.from_numpy(p)[None])[:, None].to(device), "patch": list(plan.patch),
-                "spacing_um": torch.tensor([list(voxel_um)], dtype=torch.float32, device=device),
-                "level": torch.zeros(1, dtype=torch.long, device=device), "modality": torch.tensor([modality], device=device)}
-
-    model = build(encoder.to(device), cfg, plan, len(ontology), True, 0, group(np.ones(plan.crop, np.float32), r["voxel_um"]))
-    model.load_state_dict(torch.load(weights, map_location=device, weights_only=True))
-    model.eval()
+    model, cfg, plan, ontology, r = restore(weights, os.environ["ANYZOOM_ENCODER"], device)
+    modality = cfg.model.modalities.index(r["modality"])
 
     @torch.no_grad()
     def predict(volume: np.ndarray, voxel_um) -> np.ndarray:
         shape = volume.shape
         size = [max(p * math.ceil(n / p), p) for n, p in zip(shape, plan.patch)]
         padded = np.pad(volume, [(0, s - n) for s, n in zip(size, shape)])
-        p = log_probabilities(model(group(padded, voxel_um))["mask"], ontology).exp()[0].cpu().numpy()
+        mask = model(plain_input([padded], voxel_um, plan.patch, modality, device))["mask"]
+        p = log_probabilities(mask, ontology).exp()[0].cpu().numpy()
         return predicted_labels(p, ontology)[tuple(slice(n) for n in shape)].astype(np.int32)
 
     return EvalModel(predict, ["background", *ontology.names], name=weights.stem,

@@ -10,13 +10,14 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from ..config import Config, config_from_dict
+from ..config import Config, config_from_dict, expand_env
 from . import hier, primus, reference, resenc
 from .distill import Distill
 from .mae import MAE
 from .masked import DenseMIM
 from .primus import PrimusEncoder
 from .resenc import ResDecoder, ResEncoder
+from .student import Student
 from .vit import build_encoder as build_vit
 
 
@@ -40,11 +41,19 @@ def build_encoder(cfg, patches: list) -> nn.Module:
     return ResEncoder(cfg.channels or resenc.CHANNELS, cfg.blocks or resenc.BLOCKS, *common)
 
 
-def build_model(cfg, patches: list, distill=None) -> nn.Module:
-    """The encoder with its decoder and pretraining task. `distill` is the section of that name of the config."""
+def build_model(cfg, patches: list, distill=None, student=None) -> nn.Module:
+    """The encoder with its decoder and pretraining task. `distill` and `student` are the sections of these names of the
+    config."""
     if cfg.name in reference.NAMES:
         raise ValueError(f"{cfg.name} is a reference for `anyzoom finetune` and has no pretraining here")
     encoder = build_encoder(cfg, patches)
+    if student and student.teacher:
+        if distill and distill.on:
+            raise ValueError("a run has a teacher (student.teacher) or self-distillation, not both")
+        teacher, theirs = load_encoder(expand_env(student.teacher))
+        if theirs.model.modalities != cfg.modalities or list(theirs.model.markers) != list(cfg.markers):
+            raise ValueError("teacher and student need the same model.modalities and model.markers, in the same order")
+        return Student(encoder, student, teacher)
     if cfg.name in ("vit", "primus_m"):
         mae = MAE(encoder, patches, cfg.decoder_dim, cfg.decoder_depth, cfg.mask_ratio, cfg.norm_pix_loss,
                   cfg.context_concentration)

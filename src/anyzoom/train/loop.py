@@ -83,7 +83,7 @@ def run_dir(cfg: Config) -> Path:
     return resolve_path(cfg.run.root) / f"{cfg.run.name}-{suffix}"
 
 
-def _git_commit() -> dict:
+def git_commit() -> dict:
     here = Path(__file__).resolve().parent
     try:
         commit = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True, text=True,
@@ -144,6 +144,13 @@ class LossBy:
                                      for n in np.unique(names) for at in [(names == n) & ok] if at.any()}
         self.__init__()
         return out
+
+
+def teacher_record(file: Path) -> dict:
+    """What a run keeps of its teacher: its file and what that was made of, because the student inherits it."""
+    known = json.loads((file.parent / "run.json").read_text()) if (file.parent / "run.json").is_file() else {}
+    return {"run": file.parent.name, "file": file.name, "sha256": file_sha256(file),
+            **{k: known[k] for k in ("commit", "config_hash", "data", "init", "teacher") if k in known}}
 
 
 def inputs(batch: dict, device) -> list[dict]:
@@ -221,7 +228,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     torch.manual_seed(cfg.train.seed)
     patches = [g.patch for g in cfg.data.geometries]
-    model = build_model(cfg.model, patches, cfg.distill).to(device)
+    model = build_model(cfg.model, patches, cfg.distill, cfg.student).to(device)
     encoder = model.encoder
     if cfg.model.name == "vit":
         for problem in check_rope(encoder.rope, cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um):
@@ -254,7 +261,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     if cfg.train.recompute:
         recompute_blocks(model)
     if cfg.train.compile:
-        if cfg.model.name in ("vit", "primus_m") and (
+        if cfg.student.teacher:
+            compile_blocks(model)
+            compile_blocks(model.teacher)
+        elif cfg.model.name in ("vit", "primus_m") and (
                 cfg.data.batching == "packed" or cfg.data.context_prob or cfg.distill.on):
             compile_blocks(model)  # several token counts per batch
         else:
@@ -262,7 +272,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     heldout = HeldOut.load()
     if is_main:
-        record = {**identity, **_git_commit(), "encoder_params": n_params, "world_size": world,
+        record = {**identity, **git_commit(), "encoder_params": n_params, "world_size": world,
                   "samples": cfg.train.samples, "global_batch": global_batch, "batch_per_gpu": micro,
                   "accumulate": accumulate, "sampling": "reproducible from the seed and the shard list" if pinned else
                   "not reproducible: depends on which shards the pool held", "pool_at_start": pool_digest(lay.pool),
@@ -271,6 +281,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                   "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
                   "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
                   "heldout_sha256": heldout.sha256, "validation_sha256": validation_sha256(), "init": started_from}
+        if cfg.student.teacher:
+            record["teacher"] = teacher_record(Path(expand_env(cfg.student.teacher)))
         (rd / "run.json").write_text(json.dumps(record, indent=1))
         with open(rd / "starts.jsonl", "a") as f:
             f.write(json.dumps({**record, "time": time.time()}) + "\n")
@@ -287,6 +299,11 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if ddp and is_main:
             dist.barrier()
         log(f"pinned shard list {pinned.name}: blocks {ds.blocks()}")
+        if is_main:  # what the weights are made of, for the license check and the model card
+            data = ds.sources()
+            (rd / "data.json").write_text(json.dumps(data, indent=1))
+            record["data"] = {k: {**d, "assets": len(d["assets"])} for k, d in data.items()}
+            (rd / "run.json").write_text(json.dumps(record, indent=1))
         chosen = json.loads(pinned.read_text()).get("validation", [])
         if cfg.train.val_every and chosen:
             fixed = FixedCrops(lay.pool, chosen, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses,

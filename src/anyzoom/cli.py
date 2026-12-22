@@ -201,6 +201,34 @@ def cmd_finetune(args) -> int:
     return 0
 
 
+def cmd_segment(args) -> int:
+    from pathlib import Path
+
+    import torch
+
+    from . import segment as sg
+    from .fetchd import make_fetcher
+    from .finetune import restore
+    from .train.loop import git_commit
+    cfg = _cfg(args)
+    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    model, trained, plan, ontology, run = restore(Path(args.decoder), args.encoder, device)
+    source = sg.open_source(args.source, make_fetcher(cfg))
+    levels = source.pyramid.levels
+    if args.level is None:
+        print(f"trained with voxels of {[round(v, 3) for v in run['voxel_um']]} um (thin axis first); the levels are")
+        for lv in levels:
+            print(f"  {lv.index}: {[round(v, 3) for v in lv.voxel_um]} um, {list(source.pyramid.spatial_shape(lv.index))} voxels")
+        return 0
+    box = [[int(x) for x in part.split(",")] for part in args.box] if args.box else None
+    job = sg.Labeler(model, trained, plan, ontology, run["modality"], source, args.level, device, args.thin, args.overlap,
+                     args.batch, box, sg.scored(run, levels[args.level].voxel_um))
+    record = sg.record_of(Path(args.decoder), Path(args.encoder), run, args.source, git_commit())
+    done = sg.segment(job, Path(args.out), record, args.task, args.of)
+    print("complete" if done else "the blocks of the other tasks are not done yet")
+    return 0
+
+
 def cmd_finetune_report(args) -> int:
     from pathlib import Path
 
@@ -281,6 +309,28 @@ def cmd_check_pool(args) -> int:
 def cmd_train(args) -> int:
     from .train.loop import main as train_main
     return train_main(args.config, args.overrides, print_run_dir=args.run_dir, print_config=args.print_config)
+
+
+def cmd_licenses(args) -> int:
+    from pathlib import Path
+
+    from .release import check
+    result = check([Path(p) for p in args.dirs])
+    text = json.dumps(result, indent=1) + "\n"
+    if args.out:
+        Path(args.out).write_text(text)
+    print(text, end="")
+    return 1 if result["problems"] else 0
+
+
+def cmd_card(args) -> int:
+    from pathlib import Path
+
+    from .release import card
+    results = [json.loads(p.read_text()) for d in args.results for p in sorted(Path(d).glob("*.json"))]
+    Path(args.out).write_text(card(Path(args.run), results))
+    print(f"wrote {args.out}")
+    return 0
 
 
 def cmd_report(args) -> int:
@@ -437,6 +487,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--ratio", type=float, default=0.75, help="mask ratio of the reconstructions")
     s.add_argument("--examples", type=int, default=2, help="crops shown for each dataset and geometry")
     s.set_defaults(fn=cmd_report)
+    s = sub.add_parser("licenses", help="the licenses of all data, labels and weights that went into runs; exit code 1 if one is "
+                       "not free of non-commercial, no-derivatives and share-alike terms, or not stated")
+    s.add_argument("dirs", nargs="+", help="run directories, or directories of anyzoom finetune")
+    s.add_argument("--out", help="JSON file to write, to be committed with a release")
+    s.set_defaults(fn=cmd_licenses)
+    s = sub.add_parser("card", help="the model card of a finished run, from its records")
+    s.add_argument("run", help="directory of the run")
+    s.add_argument("--results", nargs="*", default=[], help="directories of anyzoom finetune with its encoder")
+    s.add_argument("--out", required=True, help="Markdown file to write")
+    s.set_defaults(fn=cmd_card)
     bench = sub.add_parser("bench").add_subparsers(dest="what", required=True)
     s = add("fill", cmd_bench_fill, bench, help="blocks/s and time per stage for each dataset")
     s.add_argument("--dataset", action="append", default=[], help="only this dataset; repeat for several")
@@ -482,6 +542,19 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--of", type=int, default=1)
     s.add_argument("--list", action="store_true", help="print the cells of this part and stop")
     s.add_argument("--keep-weights", action="store_true", help="about 0.4 GB per run for a ViT-B")
+    s.add_argument("--device", default="")
+    s = add("segment", cmd_segment, help="label a whole volume with a decoder of anyzoom finetune, as an OME-Zarr label image")
+    s.add_argument("--encoder", required=True, help="encoder.pt that the decoder was trained on")
+    s.add_argument("--decoder", required=True, help="NAME.pt of anyzoom finetune --keep-weights, with NAME.json beside it")
+    s.add_argument("--source", required=True, help="dandi:<dandiset>/<path>, or the address or directory of an OME-Zarr image")
+    s.add_argument("--out", required=True, help="directory of the result, e.g. labels.ome.zarr")
+    s.add_argument("--level", type=int, help="pyramid level to label; without it the levels are listed")
+    s.add_argument("--box", nargs=2, metavar=("START", "END"), help="only this part of the level, as z,y,x z,y,x in its voxels")
+    s.add_argument("--thin", choices=["z", "y", "x"], default="z", help="the thin axis of crops that are not cubes")
+    s.add_argument("--overlap", type=float, default=0.25, help="share of a crop that overlaps the next one")
+    s.add_argument("--batch", type=int, default=8)
+    s.add_argument("--task", type=int, default=0, help="label only the blocks of this part of --of parts (a Slurm array)")
+    s.add_argument("--of", type=int, default=1)
     s.add_argument("--device", default="")
     s = sub.add_parser("finetune-report", help="tables of all results in a directory of anyzoom finetune")
     s.add_argument("dir")

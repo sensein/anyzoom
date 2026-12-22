@@ -153,7 +153,11 @@ def test_a_run_scores_the_crops_and_logs_the_loss_of_each_dataset(tmp_path):
     for row in log:
         assert sum(n for _, n in row["loss_by_dataset"].values()) == sum(n for _, n in row["loss_by_level"].values()) == 32
         assert row["loss_by_geometry"].keys() <= {"plane", "slab"}
-    assert json.loads((rd / "run.json").read_text())["validation_sha256"] == validation.sha256()
+    record, data = (json.loads((rd / n).read_text()) for n in ("run.json", "data.json"))
+    assert record["validation_sha256"] == validation.sha256() and record["data"].keys() == data.keys() == {"ls", "mri"}
+    for name, d in data.items():  # what the weights were trained on
+        assert d["licenses"] == ["spdx:CC-BY-4.0"] and d["blocks"] == sum(d["assets"].values()) > 0
+        assert record["data"][name] == {**d, "assets": len(d["assets"])} and d["specimens"]
 
     # scoring does not change the training
     over = ["train.val_every=0", f"run.root={tmp_path}/other"]
