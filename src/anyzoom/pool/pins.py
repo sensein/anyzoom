@@ -6,6 +6,7 @@ that directory, and pinned shards count toward the pool cap. A run with `data.sh
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import json
@@ -29,8 +30,13 @@ def pinned_names(pool_root: str | os.PathLike) -> set[str]:
     return out
 
 
-def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0) -> Path:
-    """Pin the newest `shards` sealed shards of the pool (0: all). A list is never changed once written."""
+def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: bool = False, workers: int = 0,
+              log=print) -> Path:
+    """Pin the newest `shards` sealed shards of the pool (0: all). A list is never changed once written.
+
+    With `check`, every block is read, and those without the data that their tissue mask promises (`faults.py`) are named in
+    the list and left out of training.
+    """
     root = Path(pool_root)
     out = pins_dir(root) / f"{name}.json"
     if out.exists():
@@ -45,12 +51,33 @@ def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0) -> Path:
     if not found:
         raise ValueError(f"no sealed shards in {root}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(out, {"version": 1, "created": time.time(), "shards": found})
+    held = out.with_name(f"{name}.checking.json") if check else out  # keeps the shards in the pool meanwhile
+    atomic_write_json(held, {"version": 1, "created": time.time(), "shards": found})
     gone = [s["path"] for s in found if not (root / s["path"]).exists()]
     if gone:  # evicted between reading the manifest and writing the list
-        out.unlink()
+        held.unlink()
         raise RuntimeError(f"{len(gone)} shards were evicted meanwhile; run the command again")
+    if check:
+        from .faults import find_blank
+        try:
+            blank, summary = find_blank(root, _scan(root, held), workers, log)
+            atomic_write_json(out, {"version": 1, "created": time.time(), "shards": found, "left_out": blank, "check": summary})
+        finally:
+            held.unlink()
     return out
+
+
+def check_pool(pool_root: str | os.PathLike, shards: int = 0, workers: int = 0, log=print) -> dict:
+    """What `write_pin(check=True)` would leave out of the newest `shards` shards (0: all), without writing a list."""
+    from .faults import find_blank
+    from .shards import list_shards
+    root = Path(pool_root)
+    found = [p.relative_to(root).as_posix() for p in list_shards(root)][-shards:]
+    index: list[list] = []
+    for path in found:
+        with contextlib.suppress(FileNotFoundError):  # evicted meanwhile
+            index += _scan_shard(root, path)
+    return {"shards": len(found), **find_blank(root, index, workers, log)[1]}
 
 
 def file_sha256(path: str | os.PathLike) -> str:
@@ -60,32 +87,34 @@ def file_sha256(path: str | os.PathLike) -> str:
 def _scan(root: Path, shard_list: Path) -> list[list]:
     """[shard path, data offset, data bytes, metadata] of every block, in list order. The metadata of a context gets the
     place of its data as `at`."""
-    out = []
-    for s in json.loads(shard_list.read_text())["shards"]:
-        with tarfile.open(root / s["path"], "r:") as tar:
-            data: dict[str, tuple[int, int]] = {}
-            around: dict[str, tuple[int, int]] = {}
-            found = []
-            for m in tar:
-                stem, ext = m.name.rsplit(".", 1)
-                if ext == "bin":
-                    data[stem] = (m.offset_data, m.size)
-                elif ext == "json" and stem in data:
-                    found.append([s["path"], *data[stem], json.loads(tar.extractfile(m).read())])
-                elif ext == "ctx":
-                    around[m.name] = (m.offset_data, m.size)
-            for block in found:
-                if block[3].get("context"):
-                    block[3]["context"]["at"] = around[block[3]["context"]["member"]]
-            out += found
-    return out
+    return [b for s in json.loads(shard_list.read_text())["shards"] for b in _scan_shard(root, s["path"])]
+
+
+def _scan_shard(root: Path, path: str) -> list[list]:
+    with tarfile.open(root / path, "r:") as tar:
+        data: dict[str, tuple[int, int]] = {}
+        around: dict[str, tuple[int, int]] = {}
+        found = []
+        for m in tar:
+            stem, ext = m.name.rsplit(".", 1)
+            if ext == "bin":
+                data[stem] = (m.offset_data, m.size)
+            elif ext == "json" and stem in data:
+                found.append([path, *data[stem], json.loads(tar.extractfile(m).read())])
+            elif ext == "ctx":
+                around[m.name] = (m.offset_data, m.size)
+        for block in found:
+            if block[3].get("context"):
+                block[3]["context"]["at"] = around[block[3]["context"]["member"]]
+    return found
 
 
 def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usable) -> dict[str, list[tuple]]:
     """Where each usable block is: geometry -> [(shard path, data offset, data bytes, metadata)], in list order.
 
-    `usable(shape, meta)` decides whether training may use a block. The scan of all shards is kept next to the list, so
-    that restarts and other processes do not repeat it; the rules are applied to the metadata every time.
+    `usable(shape, meta)` decides whether training may use a block; blocks that the list leaves out are not used either.
+    The scan of all shards is kept next to the list, so that restarts and other processes do not repeat it; the rules are
+    applied to the metadata every time.
     """
     root, shard_list = Path(pool_root), Path(shard_list)
     missing = [s["path"] for s in json.loads(shard_list.read_text())["shards"] if not (root / s["path"]).exists()]
@@ -106,8 +135,9 @@ def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usab
         except OSError:
             pass  # a list in a read-only place; the next start scans again
     out: dict[str, list[tuple]] = {}
+    left_out = {(p, o) for p, v in json.loads(shard_list.read_text()).get("left_out", {}).items() for o in v}
     for path, offset, size, meta in blocks:
-        if usable(meta["shape"], meta):
+        if (path, offset) not in left_out and usable(meta["shape"], meta):
             out.setdefault(meta["geometry"], []).append((str(root / path), offset, size, meta))
     return out
 

@@ -44,6 +44,7 @@ packages = ["src/anyzoom"]
 "configs/heldout.yaml" = "anyzoom/heldout.yaml"
 "configs/ontology.yaml" = "anyzoom/ontology.yaml"
 "configs/weights.yaml" = "anyzoom/weights.yaml"
+"configs/faults.yaml" = "anyzoom/faults.yaml"
 "configs/eval" = "anyzoom/eval"
 
 [tool.ruff]

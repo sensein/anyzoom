@@ -31,6 +31,7 @@ from torch.utils.data import IterableDataset, get_worker_info
 
 from ..config import DataConfig
 from ..heldout import HeldOut
+from ..pool.faults import data_share, lacks_data, misplaced
 from ..pool.pins import read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
 from .augment import N_PARAMS, draw
@@ -197,6 +198,8 @@ class _Crops:
             return False  # a block from a source outside the license rule never reaches the model
         if self.heldout.find_name(meta.get("asset", "")):
             return False  # nor does held-out tissue in a pool filled before it was listed
+        if misplaced(meta):
+            return False  # nor strips joined at the wrong place
         g = self.geom.get(meta.get("geometry"))
         if g is None or g.oriented != (meta.get("thin_axis") is not None):
             return False
@@ -329,7 +332,8 @@ class PoolBatches(_Crops, IterableDataset):
                     for block, meta in read_shard(path, context=self.data.context_prob > 0):
                         g = meta.get("geometry")
                         # a pool whose shares differ from this run's must not fill memory with the other geometries
-                        if g in buffers and len(buffers[g]) < 4 * self.target[g] and self.usable(block.shape, meta):
+                        if g in buffers and len(buffers[g]) < 4 * self.target[g] and self.usable(block.shape, meta) \
+                                and not lacks_data(data_share(block), meta):
                             buffers[g].append([block, meta, self.data.crops_per_block])
                     if len(buffers[name]) >= self.target[name]:
                         return

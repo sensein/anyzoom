@@ -249,15 +249,23 @@ def cmd_verify(args) -> int:
 def cmd_pin(args) -> int:
     from .pool.pins import file_sha256, write_pin
     from .storage import Layout
-    path = write_pin(Layout.from_config(_cfg(args)).pool, args.name, args.shards)
-    shards = json.loads(path.read_text())["shards"]
+    path = write_pin(Layout.from_config(_cfg(args)).pool, args.name, args.shards, args.check, args.workers)
+    pin = json.loads(path.read_text())
+    shards = pin["shards"]
     per: dict[str, int] = {}
     for s in shards:
         for g, n in s["geometries"].items():
             per[g] = per.get(g, 0) + n
     print(json.dumps({"shard_list": str(path), "sha256": file_sha256(path), "shards": len(shards),
                       "bytes": sum(s["bytes"] for s in shards), "blocks": sum(s["blocks"] for s in shards),
-                      "blocks_per_geometry": per}, indent=1))
+                      "blocks_per_geometry": per, "check": pin.get("check", "not made")}, indent=1))
+    return 0
+
+
+def cmd_check_pool(args) -> int:
+    from .pool.pins import check_pool
+    from .storage import Layout
+    print(json.dumps(check_pool(Layout.from_config(_cfg(args)).pool, args.shards, args.workers), indent=1))
     return 0
 
 
@@ -394,6 +402,12 @@ def main(argv: list[str] | None = None) -> int:
     s = add("pin", cmd_pin)
     s.add_argument("--name", required=True, help="name of the list, written to <root>/pool/pins/<name>.json")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to pin (default: all)")
+    s.add_argument("--check", action="store_true",
+                   help="read every block and leave those out that lack the data their tissue mask promises")
+    s.add_argument("--workers", type=int, default=0, help="processes for --check (default: all allotted cores)")
+    s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
+    s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")
+    s.add_argument("--workers", type=int, default=0, help="processes (default: all allotted cores)")
     s = add("train", cmd_train)
     s.add_argument("--run-dir", action="store_true", help="print the run directory and exit")
     s.add_argument("--print-config", action="store_true")
