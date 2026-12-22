@@ -35,6 +35,7 @@ import torch.distributed as dist
 from torch.utils.data import DataLoader
 
 from ..config import Config, load_config, resolve_path
+from ..data.augment import render
 from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
 from ..model.mae import MAE
@@ -263,7 +264,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             batch = next(it)
             wait_log += time.monotonic() - t0
             reuse.add(batch["block"])
-            x = batch["image"].to(device, non_blocking=True)
+            x = render(batch["image"][:, 0].to(device, non_blocking=True), batch["augment"])[:, None]
             sp = batch["spacing_um"].to(device, non_blocking=True)
             lv = batch["level"].to(device, non_blocking=True)
             md = batch["modality"].to(device, non_blocking=True)

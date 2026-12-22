@@ -51,13 +51,12 @@ def test_dandi_urls_must_name_their_dandiset():
         fill.resolve_sources(cfg)
 
 
-def test_a_block_from_slab_155_is_never_cropped(tmp_path, monkeypatch):
+def test_a_block_from_slab_155_is_never_cropped(tmp_path):
     pytest.importorskip("torch")
     from anyzoom.config import DataConfig, GeometryConfig
     from anyzoom.data.dataset import PoolBatches
     from anyzoom.pool.shards import ShardWriter
 
-    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, *_: t)
     w = ShardWriter(tmp_path / "pool" / "w00", max_bytes=10**9, shard_bytes=10**9)
     for value, slab in ((155, "155"), (7, "154")):
         w.add(np.full((8, 32, 32), value, np.uint16),

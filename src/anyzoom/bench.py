@@ -128,7 +128,8 @@ def bench_loader(cfg: Config, workers: list[int], seconds: float = 10.0, batch_s
                  geometries: list[str] | None = None) -> list[dict]:
     """Crops per second against the number of workers, per geometry, with and without augmentation. CPU only.
 
-    `crops_per_s` counts cropping, resampling, augmentation and transport to the main process, for blocks that are in
+    `crops_per_s` counts cropping, resampling, the parameters of the augmentation (which itself runs in the trainer, see
+    `bench model`) and transport to the main process, for blocks that are in
     memory. `read_s_per_block` is the time to read and decompress a block, on one thread. `with_reads` combines the two
     for `data.crops_per_block` uses of each block; the loader also decompresses blocks it then has no room for, which is
     not in it.
@@ -244,7 +245,8 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
             tried = []
             batch = start_batch
             while batch <= max_batch:
-                r = _time_steps(net, model, opt, g, batch, len(model_cfg.modalities), device, amp, seconds)
+                r = _time_steps(net, model, opt, g, batch, len(model_cfg.modalities), cfg.data.augment, device,
+                                amp, seconds)
                 if r is None:
                     tried.append({"batch": batch, "error": "out of memory"})
                     break
@@ -270,12 +272,18 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
     return out
 
 
-def _time_steps(net, model, opt, g, batch: int, n_modalities: int, device, amp: bool, seconds: float) -> dict | None:
-    """Training steps for `seconds` after three warm-up steps. None if the batch does not fit in memory."""
+def _time_steps(net, model, opt, g, batch: int, n_modalities: int, augment_cfg: dict, device, amp: bool,
+                seconds: float) -> dict | None:
+    """Training steps for `seconds` after three warm-up steps, with the augmentation that runs on the device and its share
+    of the time. None if the batch does not fit in memory."""
     import torch
+
+    from .data.augment import draw, render
     cuda = device.type == "cuda"
     try:
-        x = torch.rand(batch, 1, *g.crop, device=device)
+        raw = 100 + 1000 * torch.rand(batch, *g.crop, device=device)
+        rng = np.random.default_rng(0)
+        params = torch.from_numpy(np.stack([draw(raw[0].cpu(), "lightsheet", augment_cfg, rng) for _ in range(batch)]))
         spacing = torch.full((batch, 3), 10.0, device=device)
         level = torch.ones(batch, device=device)
         modality = torch.randint(0, n_modalities, (batch,), device=device)
@@ -289,7 +297,7 @@ def _time_steps(net, model, opt, g, batch: int, n_modalities: int, device, amp: 
                 t = time.perf_counter()
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                loss, _ = net(x, spacing, level, modality, list(g.patch))
+                loss, _ = net(render(raw, params)[:, None], spacing, level, modality, list(g.patch))
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
@@ -298,8 +306,14 @@ def _time_steps(net, model, opt, g, batch: int, n_modalities: int, device, amp: 
                 torch.cuda.synchronize()  # the clock must not run ahead of the device
         if cuda:
             torch.cuda.synchronize()
-        dt = time.perf_counter() - t
-        return {"batch": batch, "samples_per_s": round(n * batch / dt, 1),
+        dt = (time.perf_counter() - t) / n
+        t = time.perf_counter()
+        for _ in range(5):
+            render(raw, params)
+        if cuda:
+            torch.cuda.synchronize()
+        share = (time.perf_counter() - t) / 5 / dt
+        return {"batch": batch, "samples_per_s": round(batch / dt, 1), "augment_share": round(share, 3),
                 **({"peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2)} if cuda else {})}
     except torch.cuda.OutOfMemoryError:
         opt.zero_grad(set_to_none=True)

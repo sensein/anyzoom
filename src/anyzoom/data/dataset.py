@@ -33,7 +33,7 @@ from ..config import DataConfig
 from ..heldout import HeldOut
 from ..pool.pins import read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
-from .augment import augment
+from .augment import N_PARAMS, draw
 
 # axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
 ORIENTATIONS = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}
@@ -123,11 +123,10 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
     sub = x[tuple(slice(o, o + r) for o, r in zip(origin, region))]
     t = torch.from_numpy(np.ascontiguousarray(sub).astype(np.float32))
     if list(t.shape) != list(crop):
-        data = (t != 0).float()
-        full = bool(data.all())
+        full = np.count_nonzero(sub) == sub.size
+        share = None if full else _resample((t != 0).float(), crop)
         t = _resample(t, crop)
         if not full:  # do not mix no-data (0) into its neighbours
-            share = _resample(data, crop)
             t = torch.where(share > 0.5, t / share.clamp_min(0.5), torch.zeros_like(t))
     return t, vox * np.array(region) / np.array(crop)
 
@@ -179,16 +178,20 @@ class _Crops:
     def sample(self, block: np.ndarray, meta: dict, g, rng: np.random.Generator) -> tuple:
         t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, meta["thin_axis"], self.data.zoom, rng)
         modality = meta.get("modality", "unknown")
+        params = np.zeros(N_PARAMS, np.float32)
         if self.augmented:
             level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
-            t = augment(t, modality, self.data.augment, rng, level, meta.get("log_stats"), self.data.normalization)
-        return t, vox, meta["level"], self._mod(modality), block_id(meta)
+            params = draw(t, modality, self.data.augment, rng, level, meta.get("log_stats"), self.data.normalization)
+        return t, params, vox, meta["level"], self._mod(modality), block_id(meta)
 
     @staticmethod
     def collate(samples: list[tuple], g) -> dict:
-        imgs, spacing, level, modality, ids = zip(*samples)
+        """`image` holds raw intensities in half precision (11 significant bits), because the copy to the trainer's process
+        takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them."""
+        imgs, params, spacing, level, modality, ids = zip(*samples)
         return {
-            "image": torch.stack(imgs)[:, None],
+            "image": torch.stack([x.clamp_max(65504).half() for x in imgs])[:, None],
+            "augment": torch.from_numpy(np.stack(params)),
             "spacing_um": torch.tensor(np.stack(spacing), dtype=torch.float32),
             "level": torch.tensor(level, dtype=torch.float32),
             "modality": torch.tensor(modality, dtype=torch.long),
@@ -340,5 +343,5 @@ class PinnedBatches(_Crops, IterableDataset):
     @staticmethod
     def join(parts: list[dict | None]) -> dict:
         parts = [p for p in parts if p is not None]
-        return {k: torch.cat([p[k] for p in parts]) if k in ("image", "spacing_um", "level", "modality", "block") else v
-                for k, v in parts[0].items()}
+        per_sample = ("image", "augment", "spacing_um", "level", "modality", "block")
+        return {k: torch.cat([p[k] for p in parts]) if k in per_sample else v for k, v in parts[0].items()}
