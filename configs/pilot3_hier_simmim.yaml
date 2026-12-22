@@ -1,0 +1,14 @@
+# Pilot 3b: small hierarchical transformer, SimMIM-style: hidden patches are blanked and replaced by a learned token in the
+# first stage. Mask, target, augmentation and samples as in pilot 1.
+model:
+  name: hier
+  mask_ratio: 0.75
+train:
+  samples: 30_000_000
+  global_batch: 256         # over all GPUs
+  max_batch_per_gpu: 64     # an estimate for 80 GB; `anyzoom bench model --size hier` measures it
+  lr: 1.5e-4
+  warmup_samples: 500_000
+  ckpt_every_s: 600
+run:
+  name: pilot3-hier-simmim

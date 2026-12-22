@@ -220,9 +220,10 @@ class DataConfig:
 
 @dataclass
 class ModelConfig:
-    name: str = "vit"  # vit | resenc_l: residual encoder U-Net (model/build.py)
-    channels: list[int] = field(default_factory=list)  # resenc_l: per stage; empty for the published configuration
-    blocks: list[int] = field(default_factory=list)  # resenc_l: residual blocks per stage
+    name: str = "vit"  # vit | resenc_l: residual encoder U-Net | hier: small hierarchical transformer (model/build.py)
+    channels: list[int] = field(default_factory=list)  # resenc_l, hier: per stage; empty for the full model
+    blocks: list[int] = field(default_factory=list)  # resenc_l, hier: blocks per stage
+    rank_input: bool = False  # hier: replace each intensity by its rank in the crop
     # The rest of this section is for the vit, except modalities, modality_dropout, conditioning, mask_ratio and norm_pix_loss.
     size: str = "vit_s"  # vit_s | vit_b | vit_l
     dim: int = 0  # 0: from size
@@ -252,8 +253,8 @@ class ModelConfig:
     norm_pix_loss: bool = True
 
     def validate(self) -> None:
-        if self.name not in ("vit", "resenc_l"):
-            raise ValueError(f"model.name must be vit or resenc_l, not {self.name!r}")
+        if self.name not in ("vit", "resenc_l", "hier"):
+            raise ValueError(f"model.name must be vit, resenc_l or hier, not {self.name!r}")
         if len(self.channels) != len(self.blocks):
             raise ValueError("model.channels and model.blocks need one value per stage")
 
