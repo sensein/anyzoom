@@ -227,8 +227,9 @@ class DataConfig:
 
 @dataclass
 class ModelConfig:
-    name: str = "vit"  # vit | primus_m | resenc_l: residual encoder U-Net | hier: small hierarchical transformer (model/build.py)
-    # primus_m: start from published weights, by their name in configs/weights.yaml, and where the downloaded file is.
+    name: str = "vit"  # vit | primus_m | resenc_l: residual encoder U-Net | hier: small hierarchical transformer
+    # (model/build.py). References for `anyzoom finetune` only (model/reference.py): dinov2_l | swin_unetr
+    # primus_m, dinov2_l: start from published weights, by their name in configs/weights.yaml, and where the downloaded file is.
     init: str = ""
     init_file: str = ""
     channels: list[int] = field(default_factory=list)  # resenc_l, hier: per stage; empty for the full model
@@ -263,10 +264,12 @@ class ModelConfig:
     norm_pix_loss: bool = True
 
     def validate(self) -> None:
-        if self.name not in ("vit", "primus_m", "resenc_l", "hier"):
-            raise ValueError(f"model.name must be vit, primus_m, resenc_l or hier, not {self.name!r}")
-        if self.init and (self.name != "primus_m" or not self.init_file):
-            raise ValueError("model.init needs model.name=primus_m and model.init_file")
+        if self.name not in ("vit", "primus_m", "resenc_l", "hier", "dinov2_l", "swin_unetr"):
+            raise ValueError(f"model.name must be vit, primus_m, resenc_l, hier, dinov2_l or swin_unetr, not {self.name!r}")
+        if self.init and (self.name not in ("primus_m", "dinov2_l") or not self.init_file):
+            raise ValueError("model.init needs model.name=primus_m or dinov2_l, and model.init_file")
+        if self.name == "dinov2_l" and not self.init:
+            raise ValueError("dinov2_l is used with its published weights only: set model.init and model.init_file")
         if self.name == "primus_m" and not self.conditioning:
             raise ValueError("primus_m keeps parts of its blocks in the conditioning and has no version without it")
         if len(self.channels) != len(self.blocks):

@@ -29,13 +29,15 @@ import torch
 import yaml
 from torch import nn
 
-from .config import Config
+from .config import Config, expand_env
 from .data.augment import draw, render
 from .data.dataset import ORIENTATIONS
 from .evalsets import View, Volume
+from .init import initialize
 from .metrics import components, confusion, f1, histograms, interval, match_instances, scores
 from .model import build_encoder, load_encoder
 from .model.decoder import LinearProbe, QueryDecoder, label_loss, log_probabilities
+from .model.reference import describe
 from .ontology import BACKGROUND, UNKNOWN, Ontology, density
 from .pool.fill import orient_shape
 
@@ -437,9 +439,12 @@ def fit(make: Callable[[], Segmenter], views: Views, chosen: list[int], held: li
 
 
 def fresh(cfg: Config, seed: int) -> nn.Module:
-    """The architecture of a config with new weights."""
+    """The architecture of a config with new weights, or with those of `model.init`."""
     torch.manual_seed(_seed("encoder", seed))
-    return build_encoder(cfg.model, [g.patch for g in cfg.data.geometries])
+    encoder = build_encoder(cfg.model, [g.patch for g in cfg.data.geometries])
+    if cfg.model.init:
+        encoder.started_from = initialize(encoder, cfg.model.init, expand_env(cfg.model.init_file))
+    return encoder
 
 
 def run_one(volumes: list[Volume], arm: str, encoder: Callable[[int], tuple[nn.Module, Config]], split, fraction: float,
@@ -459,6 +464,7 @@ def run_one(volumes: list[Volume], arm: str, encoder: Callable[[int], tuple[nn.M
     voxel = sample["spacing_um"][0].tolist()
     shown = dict(zip(views.ontology.names, views.ontology.shown(voxel, plan.crop)))
     return {"set": s.id, "arm": arm, "mode": mode, "fraction": fraction, "true_fraction": true, "seed": seed,
+            "reference": describe(cfg.model.name), "init": getattr(first, "started_from", None),
             "test_donor": split[0], "train_donors": split[1],
             "validation": split[2] or f"{len(held)} of {len(held) + round(len(train) / true)} units of {split[1][0]}",
             "unit": plan.unit, "train_units": len(train), "provenance": s.provenance, "report_as": s.report_as,
@@ -478,16 +484,32 @@ def write_run(out: Path, name: str, result: dict, kept: list[dict], model: Segme
 
 
 def encoder_from(path: str | None, cfg: Config) -> Callable[[int], tuple[nn.Module, Config]]:
-    """The encoder of a finished run (`encoder.pt`); with no path, `cfg`'s architecture from random weights."""
+    """The encoder of a finished run (`encoder.pt`); with no path, the encoder of `cfg` as `fresh` makes it."""
     if path is None:
         return lambda seed: (fresh(cfg, seed), cfg)
     return lambda seed: load_encoder(path, trainable=True)
 
 
+def random_weights(cfg: Config) -> Callable[[int], tuple[nn.Module, Config]]:
+    """The architecture of a config from random weights, also if the config names published ones."""
+    cfg = copy.deepcopy(cfg)
+    cfg.model.init = cfg.model.init_file = ""
+    return encoder_from(None, cfg)
+
+
 def scratch_of(path: str) -> Callable[[int], tuple[nn.Module, Config]]:
     """The architecture of a finished run from random weights."""
-    cfg = load_encoder(path)[1]
-    return encoder_from(None, cfg)
+    return random_weights(load_encoder(path)[1])
+
+
+def arms_of(cfg: Config) -> dict[str, Callable[[int], tuple[nn.Module, Config]]]:
+    """The arms of a config without a finished run: a reference; published weights and their counterpart; or random weights."""
+    m = cfg.model
+    if describe(m.name):
+        return {m.name: encoder_from(None, cfg)}
+    if m.init:
+        return {m.init: encoder_from(None, cfg), f"{m.init}-scratch": random_weights(cfg)}
+    return {"scratch": encoder_from(None, cfg)}
 
 
 def plan_from(items: list[str]) -> Plan:
@@ -583,6 +605,10 @@ def report(results: list[dict]) -> str:
 
     cells = sorted({(r["mode"], r["true_fraction"]) for r in results})
     arms = sorted({r["arm"] for r in results})
+    about = {r["arm"]: r["reference"] for r in results if r.get("reference")}
+    title = {a: f"{a} (reference)" if a in about else a for a in arms}
+    if about:
+        lines += ["References, not candidates: " + "; ".join(f"`{a}`: {t}" for a, t in sorted(about.items())) + ".", ""]
     lines += ["## Mean Dice", "", "| Arm | Mode | Labels used | Training units | Mean Dice | Per donor | Runs |",
               "| --- |" + " --- |" * 6]
     for arm in arms:
@@ -590,7 +616,7 @@ def report(results: list[dict]) -> str:
             rows = [r for r in results if (r["arm"], r["mode"], r["true_fraction"]) == (arm, mode, f)]
             if rows:
                 v = by_donor(rows, dice)
-                lines.append(f"| {arm} | {mode} | {f:.1%} | {'/'.join(sorted({str(r['train_units']) for r in rows}))} | "
+                lines.append(f"| {title[arm]} | {mode} | {f:.1%} | {'/'.join(sorted({str(r['train_units']) for r in rows}))} | "
                              f"{text(interval(v))} | {', '.join('none' if x is None else f'{x:.3f}' for x in v)} | {len(rows)} |")
     lines += ["", "## Pretrained minus random weights", "",
               "Pairs with the same donor split, seed, mode and labels.", "",
@@ -611,7 +637,7 @@ def report(results: list[dict]) -> str:
     top, modes = max(f for _, f in cells), sorted({m for m, _ in cells})
     lines += ["", f"## Classes, with {top:.0%} of the labels", "",
               "`Rule` is what the ontology expects of a view with this voxel size (outline, density, none).", "",
-              "| Class | Rule | Prevalence | " + " | ".join(f"{a}, {m}" for a in arms for m in modes) + " |",
+              "| Class | Rule | Prevalence | " + " | ".join(f"{title[a]}, {m}" for a in arms for m in modes) + " |",
               "| --- |" + " --- |" * (2 + len(arms) * len(modes))]
     for name, how in r0["rule_for_view"].items():
         def of(r: dict, what: str, name: str = name) -> float | None:

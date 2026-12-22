@@ -11,7 +11,7 @@ import torch
 from torch import nn
 
 from ..config import Config, config_from_dict
-from . import hier, primus, resenc
+from . import hier, primus, reference, resenc
 from .mae import MAE
 from .masked import DenseMIM
 from .primus import PrimusEncoder
@@ -27,6 +27,10 @@ def build_encoder(cfg, patches: list) -> nn.Module:
         return PrimusEncoder(cfg.dim or primus.DIM, cfg.depth or primus.DEPTH, cfg.heads or primus.HEADS, patches,
                              n_modalities=len(cfg.modalities), modality_dropout=cfg.modality_dropout,
                              patch_embed=cfg.patch_embed, attention=cfg.attention, pack_tokens=cfg.pack_tokens)
+    if cfg.name == "dinov2_l":
+        return reference.PlaneEncoder(cfg.dim or 1024, cfg.depth or 24, cfg.heads or 16)
+    if cfg.name == "swin_unetr":
+        return reference.SwinUNETR(cfg.dim or 48)
     common = len(cfg.modalities), cfg.conditioning, cfg.modality_dropout
     if cfg.name == "hier":
         return hier.HierEncoder(cfg.channels or hier.CHANNELS, cfg.blocks or hier.BLOCKS, *common, cfg.rope_min_um,
@@ -36,6 +40,8 @@ def build_encoder(cfg, patches: list) -> nn.Module:
 
 def build_model(cfg, patches: list) -> nn.Module:
     """The encoder with its decoder and pretraining task."""
+    if cfg.name in reference.NAMES:
+        raise ValueError(f"{cfg.name} is a reference for `anyzoom finetune` and has no pretraining here")
     encoder = build_encoder(cfg, patches)
     if cfg.name in ("vit", "primus_m"):
         return MAE(encoder, patches, cfg.decoder_dim, cfg.decoder_depth, cfg.mask_ratio, cfg.norm_pix_loss,

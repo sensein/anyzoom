@@ -149,6 +149,7 @@ def cmd_finetune(args) -> int:
     from . import finetune as ft
     from .evalsets import load_sets
     from .fetchd import make_fetcher
+    from .model.reference import MODES
     from .storage import Layout
     cfg, plan = _cfg(args), ft.plan_from(args.plan)
     s = load_sets()[args.set]
@@ -161,8 +162,11 @@ def cmd_finetune(args) -> int:
         arms[name] = ft.encoder_from(path, cfg)
         arms[name + "-scratch"] = ft.scratch_of(path)
     if not arms:
-        arms["scratch"] = ft.encoder_from(None, cfg)
-    grid = [(arm, mode, f, seed, split) for f in args.fractions for seed in args.seeds for mode in args.modes
+        arms = ft.arms_of(cfg)
+    modes = [m for m in args.modes if m in MODES.get(cfg.model.name, args.modes) or args.encoder]
+    if not modes:
+        raise SystemExit(f"{cfg.model.name} runs in the modes {MODES[cfg.model.name]} only")
+    grid = [(arm, mode, f, seed, split) for f in args.fractions for seed in args.seeds for mode in modes
             for split in ft.donor_splits([c.specimen for c in s.cases]) for arm in arms]
     mine = grid[args.task::args.of]
     out = Path(args.out)
@@ -427,7 +431,8 @@ def main(argv: list[str] | None = None) -> int:
     s = add("finetune", cmd_finetune, help="label efficiency of encoders against the same architecture from random weights")
     s.add_argument("--set", required=True, help="an evaluation set (anyzoom evalset)")
     s.add_argument("--encoder", action="append", default=[], metavar="NAME=PATH",
-                   help="encoder.pt of a finished run; without any, only the architecture of the config from random weights")
+                   help="encoder.pt of a finished run; without any, the model of the config: a reference, or random weights, "
+                        "or published ones (model.init) and random ones")
     s.add_argument("--out", required=True, help="directory for the results; finished cells are skipped")
     s.add_argument("--fractions", type=float, nargs="+", default=[0.01, 0.05, 0.1, 0.25, 1.0])
     s.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
