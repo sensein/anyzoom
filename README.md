@@ -227,8 +227,8 @@ the loss, each image counts only for the structures that its source annotates, u
 label (cortex) says nothing about the finer ones inside it (layers). `anyzoom.model.load_encoder(path)` loads a trained
 encoder, and `encoder.features(group, taps)` returns its maps after chosen blocks or stages.
 
-Not yet implemented from the plan: cross-level iBOT for the scale-up, OpenMind initialisation, NIfTI sources
-(DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
+Not yet implemented from the plan: cross-level iBOT for the scale-up, OpenMind initialisation, and the evaluation
+harness.
 
 ## Running on ORCD
 
@@ -297,6 +297,12 @@ uv run anyzoom export -c configs/pilot.yaml -c configs/pilot1_vits_mae.yaml --ou
 npm install --prefix /tmp/web onnxruntime-web@1.31.1 playwright && npx --prefix /tmp/web playwright install chromium
 node scripts/webgpu_timing/run.mjs /tmp/vit_s --deps /tmp/web --out timing.json     # --node: WASM without a browser
 ```
+
+NIfTI images are sampled after `anyzoom convert` has written them as OME-Zarr under `$ANYZOOM_ROOT/converted` (extra
+`nifti`). It takes the NIfTI assets that the datasets of a config select, and never a held-out one. Voxel sizes come from the
+affine, axes are turned to z, y, x without resampling, and level 0 keeps the values of the file. The converted copies count
+toward `storage.runs_reserve_bytes`. `--file scan.nii.gz --out scan.ome.zarr` converts a single file, with `--labels` for a
+label map. The filler reports assets that it leaves out because of their type.
 
 Benchmarks print one JSON object per case, with host, job id, CPU count and commit:
 

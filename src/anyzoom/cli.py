@@ -173,6 +173,44 @@ def cmd_bench_loader(args) -> int:
     return 0
 
 
+def cmd_convert(args) -> int:
+    from pathlib import Path
+
+    from .convert import convert, convert_asset, is_nifti
+    from .fetchd import make_fetcher
+    from .heldout import HeldOut
+    from .pool.fill import check_license
+    from .sources.dandi import dandiset_license, list_assets, select
+    from .storage import Layout, reserve_bytes
+    if bool(args.file) == bool(args.config) or bool(args.file) != bool(args.out):
+        raise SystemExit("give either --config, or --file and --out")
+    if args.file:
+        print(convert(Path(args.file), Path(args.out), labels=args.labels))
+        return 0
+    cfg = _cfg(args)
+    lay, heldout = Layout.from_config(cfg), HeldOut.load()
+    reserve = cfg.storage.sizes()["runs_reserve_bytes"]
+    fetcher = make_fetcher(cfg)
+    try:
+        for ds in cfg.sources.datasets:
+            name = ds.name or ds.dandiset
+            if not ds.dandiset or (args.dataset and name not in args.dataset):
+                continue
+            check_license(name, dandiset_license(ds.dandiset, ds.version, cfg.sources.s3_base), cfg.sources.allowed_licenses)
+            assets = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude)
+            assets, removed = heldout.split([a for a in assets if is_nifti(a.path)])
+            for entry, n in removed.items():
+                print(f"{name}: {n} assets not converted, held out ({entry})")
+            for a in assets:
+                if reserve_bytes(lay) > 0.9 * reserve:
+                    print(f"stopping: runs, logs, masks and converted data use over 90 % of {reserve / 1e9:.0f} GB")
+                    return 1
+                print(f"{a.name} -> {convert_asset(a, lay.converted, fetcher)}", flush=True)
+    finally:
+        fetcher.close()
+    return 0
+
+
 def cmd_export(args) -> int:
     import json
     from pathlib import Path
@@ -266,6 +304,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--start-batch", type=int, default=16)
     s.add_argument("--max-batch", type=int, default=4096)
     s.add_argument("--compile", choices=["both", "on", "off"], default="both")
+    s = sub.add_parser("convert", help="NIfTI assets as OME-Zarr, so that they can be sampled; needs the extra `nifti`")
+    s.add_argument("--config", "-c", action="append", default=[], help="convert the NIfTI assets that its datasets select")
+    s.add_argument("--dataset", action="append", default=[], help="only this dataset; repeat for several")
+    s.add_argument("--file", help="convert this file instead")
+    s.add_argument("--out", help="with --file: the store to write")
+    s.add_argument("--labels", action="store_true", help="with --file: a label map, reduced without averaging")
+    s.add_argument("overrides", nargs="*", help="key.sub=value")
+    s.set_defaults(fn=cmd_convert)
     s = add("export", cmd_export, help="write an encoder as ONNX graphs for a browser and check them; needs the extra `export`")
     s.add_argument("--encoder", help="encoder.pt of a finished run; without it, random weights for the model in the config")
     s.add_argument("--out", required=True, help="directory for the graphs, a manifest and test cases")

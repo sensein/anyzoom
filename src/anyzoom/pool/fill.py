@@ -25,6 +25,8 @@ pool manifest, because shards that were evicted no longer show how far the seque
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import math
 import random
 import signal
@@ -32,13 +34,17 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import numpy as np
 import zarr
 
 from ..cache.fetcher import Fetcher
 from ..cache.zarrstore import CachedHTTPStore
-from ..config import Config
+from ..config import Config, resolve_path
+from ..convert import converted_path, is_nifti
 from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
@@ -81,9 +87,28 @@ def check_license(name: str, declared: list[str], allowed: list[str]) -> str:
     return ",".join(declared)
 
 
+def _readable(assets: list[Asset], converted: Path | None, name: str, log) -> list[Asset]:
+    """The Zarr assets and the NIfTI assets that `anyzoom convert` has converted. Says what is left out."""
+    out, skipped = [], collections.Counter()
+    for a in assets:
+        if a.kind == "zarr":
+            out.append(a)
+        elif is_nifti(a.path) and converted and (local := converted_path(converted, a) / "zarr.json").exists():
+            out.append(dataclasses.replace(a, kind="converted", url=local.parent.as_uri() + "/"))
+        else:
+            skipped["NIfTI, not converted yet (anyzoom convert)" if is_nifti(a.path) else "." + a.path.split(".", 1)[-1]] += 1
+    for kind, n in skipped.items():
+        log(f"{name}: {n} assets left out because of their type: {kind}")
+    return out
+
+
 def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> list[SourceSet]:
     """The assets each dataset selects, without held-out tissue (configs/heldout.yaml), after the license check."""
     heldout = heldout or HeldOut.load()
+    try:
+        converted = resolve_path(cfg.storage.root) / "converted"
+    except KeyError:  # ANYZOOM_ROOT is not set: listing the sources works without it
+        converted = None
     out = []
     for ds in cfg.sources.datasets:
         name = ds.name or ds.dandiset
@@ -93,7 +118,8 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
                 raise LicenseError(f"dataset {name!r}: config says {ds.license}, DANDI says {declared}")
             lic = check_license(name, declared, cfg.sources.allowed_licenses)
             assets = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude)
-            assets, removed = heldout.split([a for a in assets if a.kind == "zarr"])
+            assets, removed = heldout.split(assets)
+            assets = _readable(assets, converted, name, log)
             empty = [a for a in assets if a.size == 0]  # an upload that has not finished
             if empty:
                 log(f"{name}: {len(empty)} assets of size 0 left out, e.g. {empty[0].path}")
@@ -111,7 +137,7 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
                 raise ValueError(f"dataset {name!r}: name DANDI assets by dandiset, so that the held-out list applies")
             assets = [Asset("", u, u.rstrip("/") + "/", "zarr", u, 1) for u in ds.urls]
         if not assets:
-            raise ValueError(f"dataset {name!r} selects no Zarr assets")
+            raise ValueError(f"dataset {name!r} selects no assets that can be read")
         out.append(SourceSet(name, ds.modality, ds.weight, assets, lic))
     return out
 
@@ -197,7 +223,9 @@ class Sampler:
                                 missing=len(asset.strips) - len(strips) + len(asset.absent))
                     hit = (slab, slab.pyramid)
                 else:
-                    g = zarr.open_group(store=CachedHTTPStore(asset.url, self.fetcher), mode="r")
+                    local = asset.url.startswith("file://")
+                    g = zarr.open_group(store=url2pathname(urlparse(asset.url).path) if local else
+                                        CachedHTTPStore(asset.url, self.fetcher), mode="r")
                     hit = (g, read_pyramid(g, asset.url))
             with self._lock:
                 self._pyramids[asset.url] = hit
