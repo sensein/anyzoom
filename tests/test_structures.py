@@ -168,5 +168,6 @@ def test_visibility_table():
         assert 0 <= r["confidence"] <= 1
         lo, hi = r["voxel_um"]
         assert 0 < lo <= hi
-        assert r["verdict"] in ("usable", "with limits", "not usable")
+        assert r["verdict"] in ("usable", "with limits", "unchecked", "not usable")
+        assert r["verdict"] not in ("usable", "with limits") or r.get("human_truth") or r["structure"] == "white_matter"
         assert r.get("why")
