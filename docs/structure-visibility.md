@@ -233,6 +233,40 @@ The lines that the person drew lie a median of 0.3 to 0.7 mm from my border. Wha
 - **A tear in white matter was taken for the surface of the brain** (24-5), so the tissue beside it became cortex.
 - **Smooth borders are shifted** by 0.3 to 0.7 mm (24-6, 24-8).
 
+### The border done again
+
+![First and second label at four places that a person judged](figures/structures-border-redo.jpg)
+
+*Top: first label. Bottom: second label. **The second label is not checked by a person: do not use it yet.***
+
+1. **The MRI of the same brain gives the course.** Its image (not its labels) is carried to the slab by the links of allineate#237 and
+   fitted again, within the plane and through it, by local correlation. The border of the MRI alone was still 0.1 to 0.9 mm from the
+   lines that the person drew.
+2. **The slab gives the exact place.** In slab 24 by the local brightness of NN and LEC, at most 0.9 mm from the MRI border. In slab 127 by how
+   grainy YO is.
+3. **Checked at the zoom of the review** over the whole border, with some places set by eye (`border_by_eye.py`).
+
+The new border lies a median of 0.13 to 0.16 mm from four of the five lines that the person drew, and 0.42 mm from the fifth (127-7). There the person
+left the thin dark band at the inner edge of cortex outside, and the new border leaves it inside. Which is right is an open question. These
+lines guided the work, so they do not test it. New random places were drawn after the labels were frozen, at least 3 mm away from the
+judged ones.
+
+**Graininess separates cortex from white matter where brightness does not.** Cells make cortex grainy at 40 um, and fibers are smooth. The
+chance that a voxel of cortex has the higher value, in masks of the MRI at least 1 mm from the border:
+
+| Slab, stain | Graininess | Brightness |
+| --- | --- | --- |
+| 24 YO | 0.91 | 0.11 |
+| 72 YO | 0.82 | 0.57 |
+| 127 YO | 0.96 | 0.50 |
+| 164 YO | 0.95 | 0.75 |
+| 24 NN | 0.90 | 0.11 |
+| 72 NN | 0.83 | 0.52 |
+| 164 NN | 0.91 | 0.87 |
+
+Graininess has the same sign in all seven images, while brightness flips. For a model, input that keeps detail at 40 um or finer should matter more here than the
+window.
+
 ### The sign of the contrast
 
 Is white matter brighter or darker than cortex? All YO and NN acquisitions of MITU01 were measured (issue #92). White matter and cortex
@@ -351,7 +385,8 @@ label images in the coordinates of their source, except where the table says oth
 | Brainstem: 17 labels of 9 structures | 200 um | (a) | unchecked: one specimen; colliculus and lemniscus not usable |
 | HiP-CT midbrain: red nucleus, crus, mammillary body, oculomotor nerve | 76 um | (a) | unchecked: cut by the field of view |
 | Slabs 24 and 127 of MITU01: cortex, white matter, three planes around the middle of the slab | 73 to 82 um | (a) | **not usable:** [a person found](#check-by-a-person) 10 of 14 random border places off or wrong |
-| Slab 164 of MITU01: the same | 82 um | (a) | **not checked by a person, do not use yet** |
+| Slabs 24 and 127, second label from the MRI and the slab | 37 to 41 um | (a) with the links of allineate#237 | **not checked by a person, do not use yet** |
+| Slab 164 of MITU01, first label | 82 um | (a) | **not checked by a person, do not use yet** |
 | Slab 164, YO: nuclei in a block of 1 mm | 2.6 um | Cellpose-SAM (b) | unchecked: places and counts seen by a model. Marked as made by a tool with non-commercial training data |
 | YO band and rim, on the curved mid-surface and not in source coordinates | 41 um | (a) | not usable until the layer is named |
 | Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | seen by a model, **not for training**: weights without a license |
@@ -395,7 +430,8 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 | Name the bands of the cortex in YO on the mid-surface of slab 127, and say where white matter starts | 4 | 20 |
 | Confirm the expansion per sample of mEhm and U01hm15x with the group that made the data | none | 10 |
 | Mark cells in YO at 2.6 um, in slabs 127 and 164 | 4 of 0.3 mm | 40 |
-| Check the border of cortex and white matter in slab 164 | 12 crops | 7 |
+| Check the border of cortex and white matter: slab 164, and the second label of slabs 24 and 127 | 36 crops | 20 |
+| Say whether the thin dark band at the inner edge of cortex in YO belongs to cortex | 1 | 2 |
 | Check the brainstem labels, above all the ends of nigra, lemniscus and peduncle | 9 | 30 |
 | Check the HiP-CT cortex labels at fused sulci and in the insula | 6 | 20 |
 

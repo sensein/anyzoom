@@ -61,6 +61,11 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 54 | slabs 24, 127, 164 | gain of the correction in the labeled planes, and corrected against stored images, after the warning in allineate#240 | gain 0.63 to 1.73 times its median; no structure that is not in the stored image | labels kept |
 | 55 | slabs 24, 127 | a person judged random places of the border at a zoom of 7 mm | 4 right, 4 off by a little, 6 wrong of 14; doubtful places 4 of 4 wrong. My own reading of the same places agreed at 7 of 14 and was more lenient at the rest | labels withdrawn |
 | 56 | MITU01, NN and YO | sign of the contrast in 180 acquisitions, white matter from the MRI | changes in blocks in NN and between sessions of one slab; not with voxel size | reported |
+| 57 | slab 24, 127 | MRI border by the affine link alone | drawn lines at 0.12 to 0.86 mm (median) | start |
+| 58 | same | fit by local correlation, first versions | **wrong**: a constant in a denominator made uniform tissue look correlated, and buried folds moved away. Seen in the overlay, not in the score | rejected |
+| 59 | same | fixed, with the direction of each stain given, surface rim left out | seen: follows buried folds in both slabs; dim gyri of the MRI fail in slab 127 | start of 60 |
+| 60 | same | border moved to where the slab changes: brightness in 24, graininess of YO in 127 | drawn lines at 0.13, 0.14, 0.14, 0.16 and 0.42 mm (median). Five rounds in slab 24 let it wander, so two rounds and a limit of 0.9 mm | not checked by a person |
+| 61 | slabs 24, 72, 127, 164 | graininess against brightness | graininess 0.82 to 0.96 in seven images, brightness 0.11 to 0.87 | reported |
 
 **Resources.** GPU: 1.8 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download and 0.17 to a setting that was too large. Disk: 30 GB, of which the labels take less than 10 MB.
 GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth), 34040256 (canceled), 34044847 and 34047175 (Cellpose-SAM, stopped when the runs that count were done).

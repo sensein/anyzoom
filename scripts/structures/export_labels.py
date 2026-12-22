@@ -382,4 +382,57 @@ put(
     unknown_note="Unlabeled does not mean background.",
     training_use="with limits: places and counts, not outlines; made by a tool with non-commercial training data",
 )
+# round 2 of slabs 24 and 127: border from the MRI, then from the slab itself, on the grid of level 4
+from scipy import ndimage as _nd
+
+for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO")):
+    d = np.load(f"{W}redo/new_{n}.npz")
+    L = d["L"]
+    sp = d["sp"]
+    r = json.load(open(f"{W}slabs/out/sub-MITU01_{n}_{st}.json"))
+    f = json.load(open(f"{W}slabs/out/sub-MITU01_{n}_{st}_field.json"))
+    mid = (np.array(f["top_um"]) + np.array(f["bottom_um"])) / 2
+    s5 = np.array(f["spacing_um"])[1:]
+    yy, xx = np.meshgrid(
+        (np.arange(L.shape[0]) + 0.5) * sp[1] / s5[0] - 0.5, (np.arange(L.shape[1]) + 0.5) * sp[2] / s5[1] - 0.5, indexing="ij"
+    )
+    k = np.round(_nd.map_coordinates(mid, [yy, xx], order=1, mode="nearest") / sp[0] - 0.5).astype(int)
+    y, x = np.nonzero(L)
+    V = np.zeros((int(k[y, x].max()) + 3, *L.shape), np.uint8)
+    for o in (-1, 0, 1):
+        V[np.clip(k[y, x] + o, 0, len(V) - 1), y, x] = L[y, x]
+    src = (
+        f"dandi:000108/sub-MITU01/ses-{r['session']}/micr/sub-MITU01_ses-{r['session']}_sample-{n}_stain-{st}_run-1_SPIM.ome.zarr"
+    )
+    put(
+        f"000108-MITU01-{n}_L4_cortex_round2",
+        V,
+        sp,
+        d["origin"],
+        {1: "white_matter", 2: "cortex"},
+        source_image=src,
+        source_license="CC-BY-4.0",
+        source_strips=r["assets"],
+        method=f"border of gray and white matter in the MRI of the same brain, fitted to the slab within and through the plane (squared or signed local correlation), then moved to where {used} changes: "
+        + ("graininess of YO" if n == 127 else "local brightness, by at most 0.9 mm")
+        + "; a few places set by eye",
+        tool="scripts/structures/border_*.py",
+        derived_from=[
+            "dandi:000026 derivatives/EPIC/sub-KC001 flip-2 image (no labels), CC-BY-4.0",
+            "sensein/allineate#237 links of slab, photo and MRI",
+        ],
+        settings=dict(
+            correction=r["correction"],
+            warnings=r["warnings"],
+            positions=r["positions"],
+            label_sha256=hashlib.sha256(L.tobytes()).hexdigest(),
+        ),
+        input_level=4,
+        confidence=dict(cortex=0.8, white_matter=0.8),
+        known_faults="The thin dark band at the inner edge of cortex in YO is counted as cortex. A bright slit without layers near x 86, y 32 mm and x 51, y 45 mm in slab 127 is labeled as cortex and is probably not"
+        if n == 127
+        else "thin tips of white matter near x 67, y 10 mm and x 50, y 13 mm are uncertain",
+        unknown_note="Labeled are three planes of level 4 around the surface halfway between the two faces of the slab. Everything above and below is unknown.",
+        training_use="with limits",
+    )
 json.dump(rows, open(O + "manifest.json", "w"), indent=1)
