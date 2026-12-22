@@ -193,6 +193,10 @@ as the mean and the number of samples since the last line.
 and draws two figures: the losses, and validation crops with the hidden patches as the newest checkpoint predicts them. It needs the
 shards of the list, but no GPU, and it can be used while the run goes on.
 
+`anyzoom overfit RUN_DIR` shows whether a run learns its blocks by heart: it scores the newest checkpoint on 2,000 crops of blocks
+that the run trains on, without augmentation, against the validation crops. The training loss in the log cannot show this, because
+it is measured on augmented crops. The run can go on meanwhile.
+
 At the end, `anyzoom transfer` scores finished runs on tissue that no run has seen: the donor SChmi53 (light-sheet) and the specimen
 Hb1 (HiP-CT). The blocks are read once, on a node with network access, and kept under `runs/transfer`, apart from the pool:
 

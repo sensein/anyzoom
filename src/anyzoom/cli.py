@@ -388,6 +388,21 @@ def cmd_transfer(args) -> int:
     return 0
 
 
+def cmd_overfit(args) -> int:
+    from pathlib import Path
+
+    import torch
+
+    from .transfer import score_training, table
+    results = []
+    for run in map(Path, args.runs):
+        results.append(score_training(run, args.device or ("cuda" if torch.cuda.is_available() else "cpu"), args.crops))
+        with open(run / "overfit.jsonl", "a") as f:
+            f.write(json.dumps(results[-1]) + "\n")
+    print(table(results, name="training"))
+    return 0
+
+
 def cmd_pin(args) -> int:
     from .pool.pins import file_sha256, write_pin
     from .storage import Layout
@@ -599,6 +614,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("runs", nargs="+", help="run directories; each gets a transfer.json")
     s.add_argument("--device", default="", help="cuda or cpu (default: cuda if there is one)")
     s.set_defaults(fn=cmd_transfer)
+    s = sub.add_parser("overfit", help="loss of the newest checkpoint on blocks it trains on, against the validation crops, both "
+                       "without augmentation; can be used while the run goes on")
+    s.add_argument("runs", nargs="+", help="run directories; each gets a line in overfit.jsonl")
+    s.add_argument("--crops", type=int, default=2000, help="number of training blocks to score, one crop from each")
+    s.add_argument("--device", default="", help="cuda or cpu (default: cuda if there is one)")
+    s.set_defaults(fn=cmd_overfit)
     s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")
     s.add_argument("--workers", type=int, default=0, help="processes (default: all allotted cores)")
