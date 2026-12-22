@@ -1,0 +1,300 @@
+"""Write the label sets as OME-Zarr label images with provenance, and a manifest."""
+
+import json, os, hashlib, subprocess, numpy as np, nibabel as nib
+from anyzoom.structures.io import write_labels, allowed
+from anyzoom.sources.dandi import Asset
+
+W = os.environ["ANYZOOM_LABELS"] + "/"
+O = W + "labels/"
+commit = subprocess.run(["git", "-C", W + "repo", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+rows = []
+
+
+def sha(p):
+    h = hashlib.sha256()
+    for r, _, f in sorted(os.walk(p)):
+        for q in sorted(f):
+            h.update(open(os.path.join(r, q), "rb").read())
+    return h.hexdigest()
+
+
+def put(name, lab, vox, org, names, **p):
+    d, path = p["source_image"].split("/", 1) if p["source_image"].startswith("dandi:") else ("", "")
+    if d:
+        allowed(Asset(d[6:], path, "", "zarr", "", 0))
+    p.setdefault("job", "interactive session on a compute node")
+    p.setdefault("kind", "model visual reading, not ground truth")
+    p = (
+        dict(
+            tool_version="anyzoom " + commit[:12],
+            license="Apache-2.0 (code of this repository); the labels follow the image license",
+            **p,
+        )
+        if "tool_version" not in p
+        else p
+    )
+    f = write_labels(O + name + ".ome.zarr", lab, vox, org, names, p, levels=3)
+    rows.append(
+        dict(
+            name=name,
+            source=p["source_image"],
+            voxel_um=list(map(float, vox)),
+            level=p["input_level"],
+            training_use=p["training_use"],
+            sha256=sha(f),
+            voxels=json.load(open(O + name + ".ome.json"))["voxels"],
+        )
+    )
+    print(name, rows[-1]["voxels"], flush=True)
+
+
+R = json.load(open(W + "mri/rec_b.json"))
+L = np.load(W + "mri/cand_b.npy")
+keep = {r["value"]: n for n, r in R.items()}
+put(
+    "000243-S01_L2_brainstem",
+    L,
+    (200.0,) * 3,
+    (75.0,) * 3,
+    keep,
+    source_image="dandi:000243/sub-S01/anat/sub-S01_T2w.ome.zarr",
+    source_id="zarr 7723d02f-1f71-4553-a7b0-47bda1ae8b42",
+    method="outlines on 3 to 10 axial planes read at 200 um, joined by signed distance, border moved by at most 0.4 to 0.7 mm to the local intensity change; inferior olive: bright ribbon inside the outline",
+    tool="anyzoom.structures.outline",
+    settings=dict(records=R),
+    input_level=2,
+    confidence=dict(
+        red_nucleus=0.97,
+        substantia_nigra=0.9,
+        periaqueductal_gray=0.95,
+        inferior_olive=0.95,
+        pyramid=0.95,
+        mammillary_body=0.9,
+        inferior_colliculus=0.75,
+        superior_cerebellar_peduncle=0.8,
+        medial_lemniscus=0.7,
+    ),
+    unknown_note="Structures end at the first and last outlined plane, not at their anatomical end. Everything unlabeled is unknown.",
+    training_use="with limits",
+)
+# whole ex vivo brain: back to the voxel grid of the NIfTI file
+f = W + "exv/sub-EXC004_synthesized_FLASH25_reorient_crop_downsample_500um.nii.gz"
+im = nib.load(f)
+q = np.load(W + "exv/fit2.npy")[::-1].transpose(2, 1, 0)
+q = np.where(np.isin(q, (9, 10, 11, 12)), 0, q)  # cerebellum, brainstem, ventral diencephalon were not checked well enough
+o = nib.orientations.ornt_transform(nib.orientations.axcodes2ornt("RAS"), nib.io_orientation(im.affine))
+q = nib.orientations.apply_orientation(q, o)
+assert q.shape == im.shape
+N = {
+    1: "white_matter",
+    2: "cortex",
+    3: "ventricle",
+    4: "caudate_nucleus",
+    5: "putamen",
+    6: "globus_pallidus",
+    7: "thalamus",
+    8: "hippocampus_and_amygdala",
+}
+put(
+    "ds002179-EXC004_500um_brain",
+    q.transpose(2, 1, 0),
+    (500.0,) * 3,
+    (0.0,) * 3,
+    N,
+    source_image="openneuro:ds002179 v1.1.0/derivatives/sub-EXC004/processed_data/downsampled_data/" + os.path.basename(f),
+    source_sha256="e2511e9a77aa6fac0d0be750f8227c9b445bdc64ab188ede75288e7b70f8a7a6",
+    source_license="CC0",
+    kind="cortex and white matter: fitted by a program, checked by eye on every 10th plane in three directions. Other classes: tool output, checked by eye on some planes",
+    method="cortex and white matter: one shared gain field anchored to the cortical rim (scripts/structures/brain_fit.py), then the callosum set by region and intensity for this brain; other classes: SynthSeg 2.0 robust, unchanged",
+    tool="anyzoom.structures.classes.gray_and_white; SynthSeg-robust 2.0 (mri_synthseg)",
+    known_faults="SynthSeg classes: ventral striatum split by a straight line, part of the pallidum missed near coronal plane 205, upper caudate missed near planes 235 to 245. Fit: the occipital pole of one hemisphere (left by the affine of the file, last 8 to 10 mm) is unknown; gray matter below the septum and in the basal forebrain is counted as cortex. Corrected on 2026-12-22: the back of the callosum, the fornix and the septum were labeled cortex (4 mL), a band under the pallidum white matter (0.9 mL)",
+    tool_version="FreeSurfer 8.0.0-1 (build 20250203-0f2bd3a)",
+    license="SynthSeg Apache-2.0; FreeSurfer license",
+    tool_training_data="label maps of public and restricted-access MRI sets; no image data. Terms of the label maps were not checked one by one",
+    settings=dict(array_order="z,y,x of the NIfTI voxel grid (i=x)", affine=im.affine.tolist()),
+    input_level="500 um file",
+    confidence=dict(
+        cortex=0.93,
+        white_matter=0.93,
+        caudate_nucleus=0.8,
+        putamen=0.8,
+        globus_pallidus=0.75,
+        thalamus=0.8,
+        ventricle=0.85,
+        hippocampus_and_amygdala=0.7,
+    ),
+    training_use="cortex and white matter: yes, with a one-voxel band of unknown at borders; other classes: with limits",
+)
+# HiP-CT
+q = np.load(W + "hiplab/hemi_4_clean.npy")
+common = dict(
+    method="tissue, gray and white matter from intensities read off the image, with their drift followed locally",
+    tool="anyzoom.structures.classes",
+)
+put(
+    "001278-Hb2_hemi_L4_cortex",
+    q,
+    (251.712,) * 3,
+    (125.856 - 7.866,) * 3,
+    {1: "white_matter", 2: "cortex"},
+    source_image="dandi:001278/sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_XPCT.ome.zarr",
+    source_id="zarr 2b5428c6-b667-40c6-a257-61973cff5005",
+    settings=dict(
+        medium=27500,
+        gray=28500,
+        white=29300,
+        smooth_um=300,
+        drift_um=6000,
+        split=0.5,
+        unknown="planes z<215 (cerebellum, brainstem, inferior temporal lobe), brainstem region to z=250, two ellipsoids around the deep nuclei, ventricles, and layers of cortex thinner than 1.5 mm",
+    ),
+    input_level=4,
+    confidence=dict(cortex=0.9, white_matter=0.93),
+    training_use="with limits: this program has not been scored on any human labels in HiP-CT",
+    **common,
+)
+from scipy import ndimage as ndi
+
+q = np.load(W + "hiplab/slab_3.npy")
+d = ndi.distance_transform_edt(q > 0)
+rim = (q == 2) & (d <= 3)
+i = ndi.distance_transform_edt(~(d > 3), return_distances=False, return_indices=True)
+q = np.where(rim & (q[tuple(i)] == 1), 0, q)  # cut faces: a thin rim that looks gray beside white matter
+q[:, :, :][
+    np.broadcast_to(
+        (
+            ((np.ogrid[: q.shape[0], : q.shape[1], : q.shape[2]][1] - 140) / 45) ** 2
+            + ((np.ogrid[: q.shape[0], : q.shape[1], : q.shape[2]][2] - 170) / 50) ** 2
+            < 1
+        ),
+        q.shape,
+    )
+    & (np.arange(q.shape[0])[:, None, None] > 200)
+] = 0
+put(
+    "001278-Hb2_posteriorslab_L3_cortex",
+    q,
+    (188.864,) * 3,
+    (94.432 - 11.804,) * 3,
+    {1: "white_matter", 2: "cortex"},
+    source_image="dandi:001278/derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi+posteriorSlab_acq-overview_desc-masked_XPCT.ome.zarr",
+    source_id="zarr d412b664-ebbb-43b8-9721-0819c9e893da",
+    settings=dict(
+        medium=22450,
+        gray=23750,
+        white=24450,
+        smooth_um=350,
+        drift_um=6000,
+        split=0.5,
+        unknown="rim of the cut faces and the thalamus",
+    ),
+    input_level=3,
+    confidence=dict(cortex=0.9, white_matter=0.92),
+    training_use="with limits (cut faces)",
+    **common,
+)
+R = json.load(open(W + "hiplab/zoom1_5.json"))
+q = np.load(W + "hiplab/zoom1_5.npy")
+put(
+    "001278-Hb2_zoom1_L5_midbrain",
+    q,
+    (75.936,) * 3,
+    (37.968 - 1.187,) * 3,
+    {r["value"]: n for n, r in R.items()},
+    source_image="dandi:001278/sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-zoom1_XPCT.ome.zarr",
+    source_id="zarr 715f7747-f166-4204-958f-051e0413ad80",
+    method="outlines on 4 to 6 planes, joined by signed distance; border moved to the local intensity change, except mostly the red nucleus, which differs by texture and not by intensity",
+    tool="anyzoom.structures.outline",
+    settings=dict(records=R),
+    input_level=5,
+    confidence=dict(red_nucleus=0.9, cerebral_peduncle_crus=0.95, mammillary_body=0.85, oculomotor_nerve=0.7),
+    unknown_note="The field of view cuts all structures; ends are not anatomical.",
+    training_use="with limits",
+)
+# light-sheet, inside one strip
+for st, f, n, c in (("YO", "lab0_YO.npz", "nucleus_soma", 0.5), ("LEC", "lab_LEC.npz", "vessel_segment", 0.6)):
+    l = 0 if st == "YO" else 1
+    e = np.load(f"{W}lsm/m127a_{st}_L{l}.npz")
+    m = (np.load(W + "lsm/" + f)["m"] > 0).astype(np.uint8)
+    x = e["vox"]
+    put(
+        f"000108-MITU01-127_{st}_L{l}_crop",
+        m,
+        x,
+        [a * b for a, b in zip(e["lo"], x)],
+        {1: n},
+        source_image="dandi:000108/" + str(e["path"]),
+        method="bright blobs (Laplacian of a Gaussian)"
+        if st == "YO"
+        else "bright ridges with hysteresis after removing the slow glow",
+        tool="anyzoom.structures.blobs" if st == "YO" else "scripts/structures/lsm_vessels.py",
+        settings=dict(crop_first_voxel=e["lo"].tolist(), intensity="before strip and illumination correction"),
+        input_level=l,
+        confidence={n: c},
+        unknown_note="Unlabeled does not mean background: many cells and faint vessels are missed.",
+        training_use="no",
+    )
+json.dump(rows, open(O + "manifest.json", "w"), indent=1)
+L = np.load(W + "lsm/slab/lines_127_YO_L4.npy")
+J = json.load(open(W + "lsm/slab/lines.json"))
+os.makedirs(W + "labels_other_space", exist_ok=True)
+np.savez_compressed(W + "labels_other_space/000108-MITU01-127_YO_L4_midsurface_bands.npz", labels=L, voxel_um=(58.0, 41.024))
+json.dump(
+    dict(
+        names={1: "bright mid-cortical band, probably layer IV", 2: "dark rim, probably near white matter"},
+        space="the curved surface halfway between the two faces of the slab, (y, x). NOT the coordinates of the source image",
+        source="dandi:000108 sub-MITU01 sample-127 YO, level 4",
+        correction="sensein/allineate branch issue-233-illum, commit 9592b404 (being repaired, allineate#235)",
+        training_use="no",
+        tool="scripts/structures/lsm_lines.py",
+        paths=J,
+    ),
+    open(W + "labels_other_space/000108-MITU01-127_YO_L4_midsurface_bands.json", "w"),
+)
+H = hashlib.sha256(open(W + "tools/VesSynth/models/weights/HiPCT_model50_epoch_490", "rb").read()).hexdigest()
+T2 = hashlib.sha256(open(W + "tools/VesSynth/models/weights/T2star_model23_epoch465", "rb").read()).hexdigest()
+for n, f, vx, c, t0, src, h, lv in (
+    (
+        "001278-Hb2_zoom1_L3_vessels",
+        "zoom1_L3",
+        18.984,
+        (340, 300, 300),
+        9.492 - 1.187,
+        "dandi:001278/sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-zoom1_XPCT.ome.zarr",
+        H,
+        3,
+    ),
+    (
+        "001278-Hb2_STNblock_L2_vessels",
+        "stn_L2",
+        31.54,
+        (700, 500, 650),
+        11.8,
+        "dandi:001278/sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi+STNblock_acq-overview_XPCT.ome.zarr",
+        H,
+        2,
+    ),
+    ("000243-S01_L1_vessels", "S01_L1", 100.0, (60, 80, 280), 25.0, "dandi:000243/sub-S01/anat/sub-S01_T2w.ome.zarr", T2, 1),
+):
+    m = (nib.load(W + f"tools/out/ves/ves_{f}_vessels_binary_th_0.3.nii.gz").get_fdata() > 0).astype(np.uint8)
+    put(
+        n,
+        m,
+        (vx,) * 3,
+        [a * vx + t0 for a in c],
+        {1: "vessel_segment"},
+        kind="tool output, checked by eye on one plane",
+        source_image=src,
+        method="VesSynth, " + ("T2star" if h == T2 else "HiPCT") + " model, threshold 0.3",
+        tool="VesSynth",
+        tool_version="1f02f40b6d25ec062d730812073152e5f23dfc8f",
+        weights_sha256=h,
+        license="code MIT; no license stated for the weights",
+        job="34022200",
+        settings=dict(crop_first_voxel=c, voxel_um=vx),
+        input_level=lv,
+        confidence=dict(vessel_segment=0.85 if f != "stn_L2" else 0.6),
+        unknown_note="Bright vessels are missed." if f == "stn_L2" else "Unlabeled is unknown.",
+        training_use="no: weights without a license",
+    )
+json.dump(rows, open(O + "manifest.json", "w"), indent=1)

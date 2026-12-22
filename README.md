@@ -55,6 +55,7 @@ configs/               pilot.yaml (sources, budget), heldout.yaml, validation.ya
 slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi, finetune, segment
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
 docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
+docs/structure-visibility.md  which structures are visible at which voxel size and window, and which labels can be trained on
 ```
 
 ## Data path on ORCD
