@@ -138,6 +138,25 @@ def test_blocks_from_a_slab_cross_strips(tmp_path):
     assert len(list((tmp_path / "masks").glob("*.npz"))) == 1  # one mask for the slab
 
 
+def test_verify_tells_rounding_from_a_difference(tmp_path, monkeypatch):
+    from anyzoom.pool import verify
+
+    slab = Slab(_open(_strip(_truth(), 0), _strip(_truth(), 64)))["0"][:]
+    m = {"asset": "a", "level": 0, "origin_vox": [0, 0, 0], "seams_y": [[64, 96]]}
+    monkeypatch.setattr(verify, "Sampler", lambda *a, **k: type("S", (), {
+        "sets": [SourceSet("d", "mri", 1.0, [Asset("", "a", "u/", "zarr", "u", 1)])],
+        "read": lambda self, asset, level, lo, hi: slab})())
+    monkeypatch.setattr(verify, "resolve_sources", lambda cfg, log=None: [])
+    monkeypatch.setattr(verify, "list_shards", lambda root: [tmp_path / "w00" / "shard-000000.tar"])
+    for off, seams, kind in ((0, [[64, 96]], "equal"), (1, [[64, 96]], "rounding"), (2, [[64, 96]], "different"),
+                             (1, None, "different")):
+        have = slab.copy()
+        have[0, 70, 5] += off
+        monkeypatch.setattr(verify, "read_shard", lambda p, context, x=have, s=seams: [(x, {**m, "seams_y": s})])
+        r = verify.verify_blocks(load_config(), None, tmp_path, blocks=1, log=lambda _: None)
+        assert r["fillers"] == {f"w00 {kind}": 1} and r["checked"] == 1 and len(r["examples"]) == (kind == "different")
+
+
 def test_reads_follow_the_chunks_of_the_strip():
     v = _truth()
     s = Slab(_open(_strip(v, 0), _strip(v, 60), _strip(v, 124)))  # chunk boundaries at 60, 76, ... in the second strip

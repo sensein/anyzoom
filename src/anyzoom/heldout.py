@@ -15,6 +15,7 @@ import yaml
 
 _REPO = Path(__file__).resolve().parents[2] / "configs" / "heldout.yaml"
 _WHEEL = Path(__file__).resolve().parent / "heldout.yaml"  # placed there when a wheel is built
+_WIDE = {"MITU01"}  # a training donor of which only some slabs are held out
 _NAME = re.compile(r"^dandi:(\d{6})/(.*)$")
 
 
@@ -52,9 +53,14 @@ class HeldOut:
         return next((e for e in self.entries if e.matches(dandiset, path)), None)
 
     def find_name(self, name: str) -> Entry | None:
-        """The entry that holds out an asset named `dandi:<dandiset>/<path>`, as pool blocks record it."""
+        """The entry that holds out an asset named `dandi:<dandiset>/<path>`, or by its URL, as pool blocks record it."""
         m = _NAME.match(name or "")
-        return self.find(m.group(1), m.group(2)) if m else None
+        return self.find(m.group(1), m.group(2)) if m else self.find_url(name) if "://" in (name or "") else None
+
+    def find_url(self, url: str) -> Entry | None:
+        """The entry whose specimen is a directory in a URL outside DANDI, such as `.../I58/brain-hemi/...`."""
+        parts = {p.removeprefix("sub-") for p in url.split("/")}
+        return next((e for e in self.entries if parts & {s.removeprefix("sub-") for s in e.subjects} - _WIDE), None)
 
     def split(self, assets: list) -> tuple[list, dict[str, int]]:
         """Assets that may be used, and the number removed per entry (entries of the assets' dandisets only)."""

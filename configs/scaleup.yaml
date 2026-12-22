@@ -1,0 +1,102 @@
+# Data for the scale-up (issue 30): the pilot sources and those of docs/data-sources.md. Nothing is trained on it before gate A.
+# Merge it with a model config, as configs/pilot.yaml. All sources are CC-BY-4.0.
+#
+# Donors and specimens: DANDI:000108 (3 human donors), 000026 (I45, I57, and MRI of eight), 001769 (I65, I80), Human Organ Atlas (6
+# donors), 001278 (Hb2), 000874 (SP002); macaques MF282, MF283, MF284; mice of 002051, 001412 and the Allen Institute.
+storage:
+  root: ${ANYZOOM_ROOT}
+  max_bytes: 1.99TB
+  cache_bytes: 300GB
+  pool_bytes: 1.49TB
+  runs_reserve_bytes: 200GB  # also holds the converted MRI volumes (52 GB as NIfTI)
+  pack_bytes: 512MiB
+
+sources:
+  fetch_mode: writer
+  use_mirror: auto
+  channel: http
+  datasets:
+    - name: dandi-000108
+      dandiset: "000108"
+      include: ["sub-*/ses-*/micr/*_SPIM.ome.zarr"]
+      modality: lightsheet
+      stitch: slab
+      marker: "path:_stain-([^_]+)"
+    - name: dandi-000026-spim  # human area 44/45, 3.6 um, three stains
+      dandiset: "000026"
+      include: ["sub-*/ses-SPIM/micr/*_SPIM.ome.zarr"]
+      modality: lightsheet
+      marker: "path:_stain-([^_]+)"
+    - name: linc-001769-spim  # human slices, 1 um, four wavelengths
+      dandiset: "001769"
+      include: ["derivatives/sub-I65/stitched/*.ome.zarr", "derivatives/sub-I80/stitched/sub-I80-sample-slice015.ome.zarr"]
+      modality: lightsheet
+    - name: linc-001412-macaque  # macaque slices, 1 um, four wavelengths
+      dandiset: "001412"
+      include: ["derivatives/*/stitched/sub-MF28[34]-sample-slice*-acq-[456][0-9][0-9].ome.zarr"]
+      modality: lightsheet
+    - name: linc-001412-macaque-fine  # one macaque slice, 0.26 to 0.40 um, four channels in separate images
+      dandiset: "001412"
+      include: ["derivatives/sub-MF282/stitched/sub-MF282-ch[1-4].ome.zarr"]
+      modality: lightsheet
+    - name: linc-001412-mouse
+      dandiset: "001412"
+      include: ["derivatives/sub-mouse202[56]/stitched/*.ome.zarr"]
+      modality: lightsheet
+    - name: dandi-002051-mouse
+      dandiset: "002051"
+      include: ["*_SPIM.ome.zarr"]
+      modality: lightsheet
+      channels: {0: "", 1: ""}
+    - name: hoa-brains  # Human Organ Atlas; donor I58 is held out
+      urls:
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/I74/brain-internalCapsule/0.857um_VOI-1_bm05.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/I74/brain-internalCapsule/0.857um_VOI-2_bm05.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/I74/brain-internalCapsule/0.857um_VOI-3_bm05.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/I74/brain-internalCapsule/10.072um_overview_bm05.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/I74/brain-left_hemisphere/2.201um_VOI-2_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/I74/brain-left_hemisphere/20.07um_overview_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/I74/brain-left_hemisphere/4.257um_VOI-1_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/LADAF-2021-17/brain/14.79um_overview_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/LADAF-2021-17/brain/16.548um_complete-organ_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/LADAF-2021-17/brain/19.28um_overview_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/LADAF-2021-17/brain/20.176um_complete-organ_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/LADAF-2021-17/brain/7.72um_complete-organ_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/LADAF-2021-64/brain/42.34um_complete-organ-formalin_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/S-20-29/brain/6.54um_VOI-03_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/S-21-33/brain/19.57um_complete-organ_bm18.ome.zarr/
+        - https://storage.googleapis.com/ucl-hip-ct-35a68e99feaae8932b1d44da0358940b/S-22-16/brain/19.59um_complete-organ_bm18.ome.zarr/
+      url_bytes: 15TB  # estimate
+      weight: 2  # the only other X-ray source is one hemisphere
+      license: "spdx:CC-BY-4.0"
+      modality: xray
+    - name: exaspim  # Allen Institute for Neural Dynamics, eight mouse brains, expanded three times
+      urls:
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_665082_2026-06-22_18-14-20_processed_2026-08-03_10-52-19/fusion/fused.zarr/
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_709220_2026-06-09_18-28-35_processed_2026-08-04_08-36-44/fusion/fused.zarr/
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_734738_2026-06-12_18-02-14_processed_2026-07-28_16-37-19/fusion/fused.zarr/
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_744782_2026-06-02_16-26-41_processed_2026-06-17_08-22-50/fusion/fused.zarr/
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_791116_2026-06-09_16-31-33_processed_2026-06-16_12-28-34/fusion/fused.zarr/
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_819682_2026-06-23_17-01-50_processed_2026-07-04_11-12-09/fusion/fused.zarr/
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_823508_2026-06-16_17-14-14_processed_2026-07-02_15-22-37/fusion/fused.zarr/
+        - https://aind-open-data.s3.amazonaws.com/exaSPIM_851474_2026-07-10_15-23-22_processed_2026-07-21_13-59-36/fusion/fused.zarr/
+      url_bytes: 100TB  # estimate
+      license: "spdx:CC-BY-4.0"
+      modality: lightsheet
+      tissue_scale: [3, 3, 3]
+    - name: linc-001278-hipct
+      dandiset: "001278"
+      include: ["sourcedata/raw/sub-Hb2/micr/*_XPCT.ome.zarr"]
+      modality: xray
+    - name: dandi-000243
+      dandiset: "000243"
+      include: ["sub-*/anat/*.ome.zarr"]
+      modality: mri
+    - name: dandi-000026-mri  # FLASH images of eight hemispheres at two flip angles; run `anyzoom convert` first
+      dandiset: "000026"
+      include: ["derivatives/EPIC/sub-*/ses-MRI/anat/*_flip-[13]_VFA.nii.gz"]
+      modality: mri
+    - name: dandi-000874-oct
+      dandiset: "000874"
+      include: ["sub-SP002/ses-OCT/micr/*_OCT.ome.zarr"]
+      modality: oct
