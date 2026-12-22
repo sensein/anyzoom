@@ -1,6 +1,6 @@
 # Ledger of issue #56: what was tried
 
-22 December 2026. Rows 36 to 44 follow the review of #74. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
+22 December 2026. Rows 36 to 44 follow the review of #74, rows 45 to 53 are the slabs and Cellpose-SAM. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
 Programs are in `scripts/structures/`. They read and write below the directory in `ANYZOOM_LABELS`.
 
 | # | Image | Attempt | Result | Kept |
@@ -49,6 +49,15 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 42 | mEhm, U01hm15x | thickness of all slabs from single strips | mEhm 2.0 to 3.2 mm, different per sample; U01hm15x is cut by the scan | replaces the single factor |
 | 43 | ds002179 brain | cortex inside the callosum mask set to white matter where seen, else unknown. Reason: the review found the back of the callosum labeled cortex | 4.0 mL before, 0 after. Seen on coronal 100 to 260, with every 4th plane from 120 to 148, axial 105 to 123 and sagittal 118 to 142: callosum and fornix are white matter, cingulate cortex is intact | yes |
 | 44 | same | dark band under the pallidum, called white matter, set to unknown | seen in the views of row 43; 0.9 mL | yes |
+| 45 | slabs 24, 72, 127, 164 | correction of allineate `46095360`, 12 acquisitions | 11 fitted, 1 refused (127 NN), 1 warning (72 LEC) | 7 used, 1 as a check |
+| 46 | same | outlines of the tissue compared between stains, strip by strip | 72 YO 0.4 to 1.3 mm off in five strips and 72 LEC 19 to 42 mm off in six (rough), without a warning that says so | both excluded |
+| 47 | same | strokes and a random forest within each slab, round 1 | borders follow the image in 24, 127 and 164. Three of my strokes crossed a border | replaced |
+| 48 | same | round 2: strokes corrected, ventricle and cut faces unknown | seen: better in 24, 127 and 164. Unseen strokes right: white 0.82 to 0.91, cortex 0.85 to 0.95. Slab 72: 0.74 and 0.89, ragged | 24, 127, 164 |
+| 49 | slabs 24 and 164 | the same strokes on YO alone | border 0.59 and 0.23 mm from the labels (median) | check only |
+| 50 | CellSeg3D | Cellpose-SAM at 30 pixels per nucleus in three directions | stopped after 10 minutes without a result: 1.6 billion voxels per volume | no |
+| 51 | CellSeg3D | Cellpose-SAM: voxels as they are; enlarged to 15 pixels; plane by plane at 30 pixels | centroid F1 0.75, 0.35, 0.32; blobs 0.91 | no |
+| 52 | YO, slabs 127 and 164 | Cellpose-SAM, voxels as they are | 164: agrees with the blobs both ways (0.91, 0.92). 127: 0.43 and large merged objects | 164 at 2.6 um |
+| 53 | NN, slabs 24, 72, 127, 164 | same | follows bright cells in 72, finds few in the others | no |
 
-**Resources.** GPU: 0.37 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download. Disk: 30 GB, of which the labels take less than 10 MB.
-GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth).
+**Resources.** GPU: 1.8 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download and 0.17 to a setting that was too large. Disk: 30 GB, of which the labels take less than 10 MB.
+GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth), 34040256 (canceled), 34044847 and 34047175 (Cellpose-SAM, stopped when the runs that count were done).
