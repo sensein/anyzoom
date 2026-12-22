@@ -35,6 +35,8 @@ def test_stop_rules():
 def test_run_table(tmp_path):
     run = tmp_path / "sw-demo-0123456789"
     run.mkdir()
-    (run / "validation.jsonl").write_text("\n".join(json.dumps(val(n, l)) for n, l in ((500_000, 0.9), (1_000_000, 0.8))) + "\n")
-    out = subprocess.run([sys.executable, str(TOOLS / "run_table.py"), str(tmp_path)], capture_output=True, text=True, check=True).stdout
+    rows = [json.dumps(val(n, loss)) for n, loss in ((500_000, 0.9), (1_000_000, 0.8))]
+    (run / "validation.jsonl").write_text("\n".join(rows) + "\n")
+    cmd = [sys.executable, str(TOOLS / "run_table.py"), str(tmp_path)]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
     assert "sw-demo" in out and "0.8000" in out and "1,000,000" in out
