@@ -1,6 +1,6 @@
 # Ledger of issue #56: what was tried
 
-22 December 2026. Rows 36 to 44 follow the review of #74, rows 45 to 53 are the slabs and Cellpose-SAM. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
+22 December 2026. Rows 36 to 44 follow the review of #74, rows 45 to 54 are the slabs and Cellpose-SAM. "Seen" means that a model looked at the overlay. Scores are against human labels where the entry says so.
 Programs are in `scripts/structures/`. They read and write below the directory in `ANYZOOM_LABELS`.
 
 | # | Image | Attempt | Result | Kept |
@@ -58,6 +58,7 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 51 | CellSeg3D | Cellpose-SAM: voxels as they are; enlarged to 15 pixels; plane by plane at 30 pixels | centroid F1 0.75, 0.35, 0.32; blobs 0.91 | no |
 | 52 | YO, slabs 127 and 164 | Cellpose-SAM, voxels as they are | 164: agrees with the blobs both ways (0.91, 0.92). 127: 0.43 and large merged objects | 164 at 2.6 um |
 | 53 | NN, slabs 24, 72, 127, 164 | same | follows bright cells in 72, finds few in the others | no |
+| 54 | slabs 24, 127, 164 | gain of the correction in the labeled planes, and corrected against stored images, after the warning in allineate#240 | gain 0.63 to 1.73 times its median; no structure that is not in the stored image | labels kept |
 
 **Resources.** GPU: 1.8 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download and 0.17 to a setting that was too large. Disk: 30 GB, of which the labels take less than 10 MB.
 GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth), 34040256 (canceled), 34044847 and 34047175 (Cellpose-SAM, stopped when the runs that count were done).

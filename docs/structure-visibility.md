@@ -195,6 +195,23 @@ What the correction said, and what it did not say:
 `estimate` compares neighboring strips only, so it cannot see a shift that several strips share. Comparing the outline of the tissue
 between two stains of the same slab finds it (`slab_stain_shift.py`).
 
+**Does the correction make structures here? No.** The review of allineate#240 found accepted slabs with false bright structures, where
+tissue is torn or missing and the depth gain jumps (known: 64 LEC and 104 LEC of MITU01). None of them is used here. In every slab
+that I labeled, the gain in the three labeled planes stays between 0.63 and 1.73 times its median (`slab_gain.py`), well below the
+3 times that marks a jump. The gain maps show strips and smooth changes with depth, and the borders I labeled are also there in the
+stored images.
+
+| Slab, stain | Highest gain over median | Lowest | Correlation with the stored image (log) |
+| --- | --- | --- | --- |
+| 24 NN | 1.19 | 0.87 | 0.98 |
+| 24 LEC | 1.73 | 0.79 | 0.89 |
+| 24 YO | 1.38 | 0.68 | 0.99 |
+| 127 YO | 1.51 | 0.63 | 0.93 |
+| 127 LEC | 1.16 | 0.66 | 0.94 |
+| 164 NN | 1.16 | 0.77 | 0.92 |
+| 164 YO | 1.47 | 0.69 | 0.98 |
+| 164 LEC | 1.13 | 0.76 | 0.95 |
+
 ### Cells
 
 Cellpose-SAM (`cpsam_v2`) against the blob detector. CellSeg3D has human labels; YO and NN have none, so there I can only compare

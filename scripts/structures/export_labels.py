@@ -325,6 +325,11 @@ for n, st, used in ((164, "NN", "NN"), (24, "NN", "NN and LEC"), (127, "YO", "YO
             positions=r["positions"],
             missing_strips=r["missing_files"],
             seam_spread=r["record"]["seam_spread"],
+            gain_over_median={
+                k: dict(max=round(v["max_over_median"], 2), min=round(v["min_over_median"], 2))
+                for k, v in json.load(open(W + "slabs/gain.json")).items()
+                if k.split()[0] == str(n) and k.split()[1] in used
+            },
         ),
         input_level=5,
         confidence=dict(cortex=0.85, white_matter=0.85),
