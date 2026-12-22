@@ -22,3 +22,17 @@ openmind-primus-m-mae:
     by the Division of Medical Image Computing, German Cancer Research Center (DKFZ), under CC BY 4.0. The weights were changed:
     conditioning on voxel size, level and instrument was added, the patch embedding was adapted to further patch shapes, and
     training continued on other data.
+
+# Frozen reference for `anyzoom finetune` (model/reference.py). The images are normalized as the model expects.
+dinov2-large:
+  model: dinov2_l
+  repository: facebook/dinov2-large
+  url: https://huggingface.co/facebook/dinov2-large
+  commit: 47b73eefe95e8d44ec3623f8890bd894b6ea2d6c
+  file: model.safetensors
+  bytes: 1217522888
+  sha256: 399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23
+  license: Apache-2.0
+  attribution: >-
+    Uses DINOv2 ViT-L (Oquab et al., "DINOv2: Learning Robust Visual Features without Supervision", arXiv 2304.07193), published
+    by Meta AI under the Apache License 2.0, unchanged.

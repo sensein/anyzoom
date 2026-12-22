@@ -1,0 +1,6 @@
+# Reference, not a candidate: SwinUNETR-v2 of MONAI from random weights, at a fixed crop whose sides are multiples of 32, for
+#   anyzoom finetune -c configs/pilot.yaml -c configs/reference_swinunetr.yaml --set subcortical_nuclei --out <dir> \
+#       --plan crop=[96,96,96]
+# Needs the extra `references`. Every arm that it is compared with needs the same crop.
+model:
+  name: swin_unetr

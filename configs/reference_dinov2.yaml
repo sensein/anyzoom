@@ -1,0 +1,7 @@
+# Reference, not a candidate: DINOv2 ViT-L of photographs, frozen, plane by plane (src/anyzoom/model/reference.py), for
+#   anyzoom finetune -c configs/pilot.yaml -c configs/reference_dinov2.yaml --set subcortical_nuclei --out <dir>
+# Needs the extra `references`, and the file listed in configs/weights.yaml (1.2 GB) at this place.
+model:
+  name: dinov2_l
+  init: dinov2-large
+  init_file: ${ANYZOOM_ROOT}/runs/weights/dinov2-large/model.safetensors

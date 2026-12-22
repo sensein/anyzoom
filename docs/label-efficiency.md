@@ -32,6 +32,23 @@ anyzoom finetune-report <dir> > report.md
 
 Fields of the plan are set with `--plan steps=500 crop=[16,128,128] patch=[4,8,8] level=1`.
 
+## References
+
+Two published models give a scale for the results. They are not candidates, and the report marks them as references.
+
+| Config | Model | Mode | Crop |
+| --- | --- | --- | --- |
+| `configs/reference_dinov2.yaml` | DINOv2 ViT-L of photographs, applied to every plane by itself | `frozen` only | any; the planes lie across the first axis of the crop |
+| `configs/reference_swinunetr.yaml` | SwinUNETR-v2 of MONAI from random weights | `full` only | sides that are multiples of 32 |
+
+In cubes and in all scored views the first axis is z of the volume. For slabs the training crops are cut across all three axes.
+Both models use the decoder, the crops and the labels of the other arms. A crop that suits all arms, for example
+`--plan crop=[96,96,96]`, is needed to compare them, and the same `--out` puts them into one report. Install the packages with
+`uv sync --extra train --extra references`, on ORCD with `ANYZOOM_EXTRAS=references` for `slurm/setup_env.sbatch`.
+
+Without `--encoder`, a config with `model.init` compares the published weights with random ones, for example OpenMind without
+further pretraining.
+
 ## Checks without labels
 
 `hwseg.evaluate` of sensein/allineate measures agreement between neighboring levels, stability under monotone intensity maps, and

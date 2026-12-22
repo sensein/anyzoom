@@ -15,6 +15,7 @@ import yaml
 from torch import nn
 
 from .model.primus import PrimusEncoder, offset
+from .model.reference import PlaneEncoder
 from .model.vit import BASE, SharedPatch
 from .pool.pins import file_sha256
 
@@ -110,15 +111,22 @@ def load_primus(encoder: PrimusEncoder, weights: dict[str, torch.Tensor], mean: 
 def initialize(encoder: nn.Module, name: str, file: str | Path, log=print) -> dict:
     """Start `encoder` from an entry of `configs/weights.yaml`. Returns what `run.json` records."""
     e, file = entry(name), Path(file)
-    if not isinstance(encoder, PrimusEncoder) or e["model"] != "primus_m":
+    if not isinstance(encoder, {"primus_m": PrimusEncoder, "dinov2_l": PlaneEncoder}[e["model"]]):
         raise ValueError(f"model.init {name!r} needs model.name={e['model']}")
     if not file.is_file():
         raise FileNotFoundError(f"model.init_file {file}: first download {e['file']} of {e['repository']}, commit {e['commit']}")
     sha = file_sha256(file)
     if sha != e["sha256"]:
         raise ValueError(f"{file} has the SHA-256 {sha}, not {e['sha256']} as in configs/weights.yaml")
-    saved = torch.load(file, map_location="cpu", weights_only=True)
-    summary = load_primus(encoder, saved.get("network_weights", saved), e["mean"], e["std"])
+    if file.suffix == ".safetensors":
+        from safetensors.torch import load_file
+        saved = load_file(file)
+    else:
+        saved = torch.load(file, map_location="cpu", weights_only=True)
+    if isinstance(encoder, PlaneEncoder):
+        summary = encoder.load(saved)
+    else:
+        summary = load_primus(encoder, saved.get("network_weights", saved), e["mean"], e["std"])
     log(f"started from {e['repository']} at {e['commit'][:7]} ({e['license']}): {summary['loaded']} tensors, "
         f"{summary['parameters_loaded'] / 1e6:.1f} M parameters; not in the encoder: {len(summary['left_out'])}; "
         f"new here: {len(summary['new'])} tensors")
