@@ -4,6 +4,7 @@
     <root>/queue/     fetch requests from compute jobs to the transfer-node job
     <root>/pool/      sampled blocks for training, cap storage.pool_bytes, split among fillers
     <root>/mirror/    mirror-check reports
+    <root>/converted/ NIfTI sources as OME-Zarr (anyzoom convert), counted with runs and logs
     <root>/masks/     tissue masks of the source assets, counted with runs and logs
     <root>/runs/      checkpoints and logs, checked against storage.runs_reserve_bytes
     <root>/logs/      Slurm output
@@ -52,6 +53,10 @@ class Layout:
         return self.root / "masks"
 
     @property
+    def converted(self) -> Path:
+        return self.root / "converted"
+
+    @property
     def runs(self) -> Path:
         return self.root / "runs"
 
@@ -81,8 +86,8 @@ def dir_bytes(path: Path) -> int:
 
 
 def reserve_bytes(lay: Layout) -> int:
-    """Everything charged to `runs_reserve_bytes`: checkpoints, logs and tissue masks."""
-    return sum(dir_bytes(p) for p in (lay.runs, lay.logs, lay.masks) if p.exists())
+    """Everything charged to `runs_reserve_bytes`: checkpoints, logs, tissue masks and converted sources."""
+    return sum(dir_bytes(p) for p in (lay.runs, lay.logs, lay.masks, lay.converted) if p.exists())
 
 
 def usage(cfg: Config) -> dict:
@@ -97,6 +102,8 @@ def usage(cfg: Config) -> dict:
         "cache": {"bytes": c["bytes"] or 0, "cap": sizes["cache_bytes"], "packs": c["packs"]},
         "pool": {"bytes": p["bytes"], "cap": sizes["pool_bytes"], "shards": p["shards"], "blocks": p["blocks"],
                  "blocks_per_dataset": p["blocks_per_dataset"]},
-        "runs_logs": {"bytes": reserved, "reserve": sizes["runs_reserve_bytes"]},
+        "runs_logs": {"bytes": reserved,
+                      "converted_bytes": dir_bytes(lay.converted) if lay.converted.exists() else 0,
+                      "reserve": sizes["runs_reserve_bytes"]},
         "over_budget": total > sizes["max_bytes"] or reserved > sizes["runs_reserve_bytes"],
     }
