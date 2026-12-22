@@ -31,6 +31,23 @@ def test_background_is_not_tissue():
     assert not tissue_mask(np.zeros((8, 8, 8), np.uint16), "mri").any()
 
 
+def test_scattered_light_around_a_slab_is_not_tissue():
+    """Background near 10, tissue near 900, and between them a zone that decays from 90 to 30, as in DANDI:000108."""
+    z, _, x = np.mgrid[:40, :60, :80]
+    tissue = (abs(z - 20) < 5) & (x > 12) & (x < 68)
+    v = np.where((x > 12) & (x < 68), 12 + 80 * np.exp(-np.maximum(abs(z - 20) - 5, 0) / 9), 10.0)
+    v = np.where(tissue, 900, v) * np.exp(RNG.normal(0, 0.15, v.shape))
+    m = tissue_mask(v.astype(np.uint16), "lightsheet")
+    assert (m & tissue).sum() > 0.95 * tissue.sum() and (m & ~tissue).sum() < 0.25 * tissue.sum()
+
+
+def test_uneven_tissue_is_kept_whole():
+    """Tissue whose intensity varies by a factor of two has no second class."""
+    v = _volume((40, 40, 80), start=20)
+    v[:, :20, 20:] = v[:, :20, 20:] // 2
+    assert tissue_fraction(tissue_mask(v, "lightsheet"), [0, 0, 24], [40, 40, 56], v.shape) > 0.98
+
+
 def test_volume_without_background_is_all_tissue():
     v = RNG.normal(20000, 1500, (40, 40, 40))
     yy, xx = np.mgrid[:40, :40] - 19.5

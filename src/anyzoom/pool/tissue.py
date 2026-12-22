@@ -9,6 +9,9 @@ threshold over the voxels that hold data, then a morphological opening. Two thin
 * Otsu always splits, also when an image has no background. An X-ray or MRI volume whose histogram has no second class
   is taken as all tissue (local tomography inside the sample). A light-sheet strip whose two classes differ by less
   than a factor of two is taken as empty: strips always include camera background, so one class means no tissue.
+* In light-sheet slabs, light scattered out of the tissue brightens a wide zone above and below it, ten times weaker than
+  the tissue and ten times stronger than the background. One threshold puts this zone with the tissue. If the voxels above
+  it fall into two clear classes again, the threshold between those is used.
 
 Masks are stored under `<root>/masks/`, packed to one bit per voxel, and count toward the runs reserve.
 """
@@ -27,13 +30,14 @@ import zarr
 
 from ..sources.ngff import Pyramid
 
-VERSION = 2  # part of the file name; raise it when the rule changes
+VERSION = 3  # part of the file name; raise it when the rule changes
 TARGET_UM = 100.0
 MAX_READ_VOXELS = 200_000_000
 MAX_MASK_VOXELS = 25_000_000
 # Otsu's separability (between-class over total variance) is 0.64 for one normal distribution.
 MIN_SEPARABILITY = 0.70
 MIN_CONTRAST = np.log(2.0)
+MIN_HALO_SEPARABILITY, MIN_HALO_CONTRAST = 0.72, np.log(2.5)  # for a second threshold, in light-sheet only
 
 
 def mask_level(pyr: Pyramid) -> int:
@@ -98,6 +102,11 @@ def tissue_mask(v: np.ndarray, modality: str) -> np.ndarray:
     if modality == "lightsheet":
         if contrast < MIN_CONTRAST:
             return np.zeros(v.shape, bool)
+        upper = s[present & (s > t)]
+        if upper.size >= 8:
+            t2, separability, contrast = otsu(upper)
+            if separability >= MIN_HALO_SEPARABILITY and contrast >= MIN_HALO_CONTRAST:
+                t = t2
     elif separability < MIN_SEPARABILITY:
         return present
     return opening(present & (s > t))
