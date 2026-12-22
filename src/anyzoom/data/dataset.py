@@ -166,6 +166,17 @@ def step_geometries(weights, seed: int, start: int, n: int) -> np.ndarray:
     return np.minimum(np.searchsorted(edges, u, side="right"), len(edges) - 1)
 
 
+def _same(fn, volumes: list[np.ndarray], *args, rng: np.random.Generator) -> list:
+    """fn(volume, *args, rng) for the channels of one block, with the same random numbers for each of them."""
+    state = rng.bit_generator.state
+    out = [fn(volumes[0], *args, rng)]
+    for v in volumes[1:]:
+        again = np.random.default_rng()
+        again.bit_generator.state = state
+        out.append(fn(v, *args, again))
+    return out
+
+
 def _voxel(meta: dict) -> list[float]:
     """A block's voxel size with the thin axis first."""
     return [meta["voxel_um"][i] for i in ORIENTATIONS[meta["thin_axis"] or "z"]]
@@ -174,6 +185,7 @@ def _voxel(meta: dict) -> list[float]:
 class _Crops:
     """What both loaders share: which blocks may be used, and how a block becomes a sample."""
 
+    markers: list[str] = []  # names with an embedding of their own (model.markers)
     second_view = False  # also draw another display of each crop, for self-distillation
     augmented = True  # off only to measure what the augmentation costs (anyzoom bench loader)
 
@@ -191,8 +203,13 @@ class _Crops:
     def _mod(self, name: str) -> int:
         return self.modalities.index(name) if name in self.modalities else 0
 
+    def _marker(self, names, i: int = 0) -> int:
+        """The embedding of the i-th channel: 0 for unknown, or 1 + its place in `markers`."""
+        return self.markers.index(names[i]) + 1 if names and names[i] in self.markers else 0
+
     def usable(self, shape, meta: dict) -> bool:
         """Whether a block may serve its geometry. Blocks of older pools name no geometry and are left out."""
+        shape = shape[-3:]  # without channels
         lic = [x for x in str(meta.get("license", "")).split(",") if x]
         if self.allowed_licenses and not (lic and all(x in self.allowed_licenses for x in lic)):
             return False  # a block from a source outside the license rule never reaches the model
@@ -211,32 +228,56 @@ class _Crops:
 
     def sample(self, block: np.ndarray, meta: dict, g, rng: np.random.Generator) -> tuple:
         crop, patch = g.crop, g.patch
+        use = [0]
+        if block.ndim == 4:  # some of the channels, at least one, in random order
+            use = [int(c) for c in rng.permutation(len(block))]
+            use = use[:1] + [c for c in use[1:] if rng.random() >= self.data.channel_dropout]
+        volumes = [block[c] for c in use] if block.ndim == 4 else [block]
         if self.packed:
             order = ORIENTATIONS[meta["thin_axis"] or "z"]
-            crop, patch = draw_shape(g, [block.shape[i] for i in order], _voxel(meta), self.data.max_tokens, rng)
-            block, before = pad_to(block, [crop[order.index(i)] for i in range(3)], rng)
+            crop, patch = draw_shape(g, [volumes[0].shape[i] for i in order], _voxel(meta), self.data.max_tokens, rng)
+            padded = _same(pad_to, volumes, [crop[order.index(i)] for i in range(3)], rng=rng)
+            volumes, before = [v for v, _ in padded], padded[0][1]
         else:
             before = [0, 0, 0]
-        t, vox, corner = crop_block(block, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng)
+        crops = _same(crop_block, volumes, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng=rng)
+        t, vox, corner = crops[0]
+        # the scale of expanded or shrunken tissue is known to about 10 %
+        jitter = math.exp(rng.uniform(-1, 1) * math.log(1.1)) if any(s != 1 for s in meta.get("tissue_scale", ())) else 1.0
         modality = meta.get("modality", "unknown")
         context = meta.get("context") if self.data.context_prob and rng.random() < self.data.context_prob else None
         seed = int(rng.integers(2**63))
         level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
-        out = t, self._params(t, modality, level, meta, seed), vox, meta["level"], self._mod(modality), block_id(meta), patch
+        whole = meta
+        if use[0]:  # the statistics of the acquisition are those of its first channel
+            meta = {**meta, "log_stats": None}
+        others = {**meta, "log_stats": None}
+        out = (t, self._params(t, modality, level, meta, seed), vox * jitter, meta["level"], self._mod(modality), block_id(whole),
+               patch)
         # from a generator of its own, so that all other numbers stay the same
-        again = self._params(t, modality, level, meta, [seed, 1]) if self.second_view else None
+        names = meta.get("markers")
+        more = {"marker": self._marker(names, use[0]),
+                "again": self._params(t, modality, level, meta, [seed, 1]) if self.second_view else None,
+                "channels": [(x, self._params(x, modality, level, others, [seed, 2, c]), self._marker(names, c))
+                             for c, (x, *_) in zip(use[1:], crops[1:])]}
         if not context:
-            return *out, None, again
+            return *out, None, more
         order = list(ORIENTATIONS[meta["thin_axis"] or "z"])
         # corner of the crop, in the frame in which the store gives the centres of voxels
         corner = (np.array(meta["origin_um"]) - (np.array(before) + 0.5) * meta["voxel_um"])[order] + corner
         centre = np.empty(3)
         centre[order] = corner + vox * crop / 2
-        c, c_vox, c_corner = crop_context(context, g.crop, meta["thin_axis"], centre)
+        around = context["voxels"]
+        coarse = [crop_context({**context, "voxels": around[c] if around.ndim == 4 else around}, g.crop, meta["thin_axis"],
+                               centre) for c in use]
+        c, c_vox, c_corner = coarse[0]
         c_patch = patch_for(c_vox, g.crop[0]) if self.packed else g.patch
         # the same seed, so that both crops are shown alike: the same window, polarity and defects
-        around = c, self._params(c, modality, context["level"], meta, seed), c_vox, context["level"], c_corner - corner, c_patch
-        return *out, around, again
+        more["context"] = [(x, self._params(x, modality, context["level"], others, [seed, 2, i])) for i, (x, *_) in
+                           zip(use[1:], coarse[1:])]
+        around = (c, self._params(c, modality, context["level"], meta, seed), c_vox * jitter, context["level"],
+                  (c_corner - corner) * jitter, c_patch)
+        return *out, around, more
 
     def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed) -> np.ndarray:
         if not self.augmented:
@@ -247,11 +288,12 @@ class _Crops:
     def collate(self, samples: list[tuple], g=None) -> dict:
         """A batch of equal shapes; or, for packed batches and with contexts, `groups` of such batches, one per shape of
         crop, patch and context."""
-        if not self.packed and not self.data.context_prob:
+        if not self.packed and not self.data.context_prob and not any(len(s) > 8 and s[8]["channels"] for s in samples):
             return self._stack(samples, g.name)
         same: dict[tuple, list[tuple]] = {}
         for s in samples:
-            same.setdefault((*s[0].shape, *s[6], *((*s[7][0].shape, *s[7][5]) if s[7] else ())), []).append(s)
+            key = (*s[0].shape, *s[6], *((*s[7][0].shape, *s[7][5]) if s[7] else ()), len(s[8]["channels"]) if len(s) > 8 else 0)
+            same.setdefault(key, []).append(s)
         name = "mixed" if self.packed else g.name
         groups = [self._stack(same[k], name) for k in sorted(same)]
         return {"groups": groups, "geometry": name, "block": torch.cat([b["block"] for b in groups])}
@@ -260,8 +302,19 @@ class _Crops:
     def _stack(samples: list[tuple], name: str) -> dict:
         """`image` holds raw intensities in half precision (11 significant bits), because the copy to the trainer's process
         takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them."""
-        imgs, params, spacing, level, modality, ids, patches, around, *again = zip(*samples)
-        context = {}
+        imgs, params, spacing, level, modality, ids, patches, around, *more = zip(*samples)
+        more, context = more[0] if more else ({},) * len(samples), {}
+        if any(m.get("marker") for m in more):
+            context["marker"] = torch.tensor([m["marker"] for m in more], dtype=torch.long)
+
+        def further(name: str, of) -> list[dict]:
+            """The other channels: for each its images and parameters, and the markers where they are given."""
+            return [{"image": torch.stack([m[name][i][0].clamp_max(65504).half() for m in more])[:, None],
+                     "augment": torch.from_numpy(np.stack([m[name][i][1] for m in more])), **of(i)}
+                    for i in range(len(more[0].get(name, ())))]
+        if more[0].get("channels"):
+            context["channels"] = further("channels", lambda i: {
+                "marker": torch.tensor([m["channels"][i][2] for m in more], dtype=torch.long)})
         if around[0]:
             c, c_params, c_spacing, c_level, offset, c_patch = zip(*around)
             context["context"] = {
@@ -271,8 +324,10 @@ class _Crops:
                 "level": torch.tensor(c_level, dtype=torch.float32),
                 "offset_um": torch.tensor(np.stack(offset), dtype=torch.float32),  # its corner from that of the crop
                 "patch": torch.tensor(c_patch[0], dtype=torch.long)}
-        if again and again[0][0] is not None:
-            context["augment_local"] = torch.from_numpy(np.stack(again[0]))
+            if more[0].get("context"):
+                context["context"]["channels"] = further("context", lambda i: {})
+        if more[0].get("again") is not None:
+            context["augment_local"] = torch.from_numpy(np.stack([m["again"] for m in more]))
         return {
             **context,
             "image": torch.stack([x.clamp_max(65504).half() for x in imgs])[:, None],
@@ -450,11 +505,14 @@ class PinnedBatches(_Crops, IterableDataset):
             same: dict[tuple, list[dict]] = {}
             for g in (g for p in parts for g in p["groups"]):
                 key = [n for x in (g, g.get("context")) if x for n in (*x["image"].shape[2:], *x["patch"].tolist())]
+                key += [len(g.get("channels", ())), "marker" in g]
                 same.setdefault(tuple(key), []).append(g)
             groups = [PinnedBatches.join(same[k]) for k in sorted(same)]
             return {"groups": groups, "geometry": parts[0]["geometry"], "block": torch.cat([g["block"] for g in groups])}
-        per_sample = ("image", "augment", "augment_local", "spacing_um", "level", "modality", "block", "offset_um")
+        per_sample = ("image", "augment", "augment_local", "spacing_um", "level", "modality", "block", "offset_um", "marker")
         out = {k: torch.cat([p[k] for p in parts]) if k in per_sample else v for k, v in parts[0].items()}
+        if "channels" in out:
+            out["channels"] = [PinnedBatches.join([p["channels"][i] for p in parts]) for i in range(len(out["channels"]))]
         if "context" in out:
             out["context"] = PinnedBatches.join([p["context"] for p in parts])
         return out

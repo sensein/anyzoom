@@ -12,7 +12,7 @@ import torch
 from torch import nn
 
 from .masked import error, make_mask, mean_loss, targets
-from .vit import Block, PhysicalRoPE, ViTEncoder, patch_layer, patchify, run_blocks, token_centres_um, token_rows
+from .vit import Block, Markers, PhysicalRoPE, ViTEncoder, patch_layer, patchify, run_blocks, token_centres_um, token_rows
 
 
 class MAE(nn.Module):
@@ -24,6 +24,7 @@ class MAE(nn.Module):
         self.norm_pix_loss = norm_pix_loss
         self.context_concentration = context_concentration
         self.context_mark = nn.Parameter(torch.zeros(decoder_dim))  # added to the tokens of a context crop
+        self.marker = Markers(len(encoder.marker.weight) - 1, decoder_dim)
         dheads = max(1, decoder_dim // 64)
         self.enc_to_dec = nn.Linear(encoder.dim, decoder_dim)
         self.mask_token = nn.Parameter(torch.zeros(decoder_dim))
@@ -51,8 +52,12 @@ class MAE(nn.Module):
     def forward(self, groups: list[dict], mask_ratio: float | None = None,
                 views: list | None = None) -> tuple[torch.Tensor, dict]:
         """Each group holds samples of one crop and patch shape: `image` (b, 1, D, H, W) in [0, 1], `spacing_um` (b, 3),
-        `level`, `modality`, `patch`, and optionally `has_data` (b, n), which tokens hold any data, and `context`, a coarser
-        crop with the same centre (see `ViTEncoder.forward`).
+        `level`, `modality`, `patch`, and optionally
+
+        * `has_data` (b, n), which tokens hold any data;
+        * `context`, a coarser crop with the same centre (see `ViTEncoder.forward`);
+        * `marker` (b,), and `channels`: further images of the same place, each with `image`, `marker` and `has_data`. Every
+          channel is masked and predicted on its own.
 
         The loss is the mean over a sample's hidden tokens with data, those of its context included, then over the samples,
         so that a large crop counts as much as a small one. `views`, if given, receives for each group and each of its crops
@@ -63,20 +68,29 @@ class MAE(nn.Module):
         parts, vis, vis_pos, rows = [], [], [], []
         for g in groups:
             c = g.get("context")
-            crops = [_Part(g)] + ([_Part(c, c["offset_um"])] if c else [])
-            ratios = self.shares(crops[0].n, crops[1].n, ratio) if c else (ratio,)
+            marks = enc.shown_markers(g)
+            crops = [_Part({**g, **x}, marker=m) for x, m in zip(({}, *g.get("channels", ())), marks)]
+            k = len(crops)  # parts of the crop, one per channel; those of its context follow
+            if c:
+                crops += [_Part({**c, **x}, c["offset_um"], m, True) for x, m in zip(({}, *c.get("channels", ())), marks)]
+            ratios = [ratio] * k
+            if c:
+                fine, coarse = self.shares(k * crops[0].n, k * crops[k].n, ratio)
+                ratios = [fine] * k + [coarse] * k
             shown, places = [], []
             for p, r in zip(crops, ratios):
                 p.keep = make_mask(p.b, p.grid, r, p.raw.device, p.has_data)
                 t = enc.embed(torch.gather(p.raw, 1, p.keep[..., None].expand(-1, -1, p.raw.shape[-1])), p.patch)
                 if (at := enc.standing(p.grid)) is not None:
                     t = t + torch.gather(at.expand(p.b, -1, -1), 1, p.keep[..., None].expand(-1, -1, t.shape[-1]))
-                shown.append(t if p is crops[0] else t + enc.context_mark)
+                t = t + enc.marker(p.marker)
+                shown.append(t + enc.context_mark if p.context else t)
                 places.append(torch.gather(p.pos, 1, p.keep[..., None].expand(-1, -1, 3)))
             parts.append(crops)
             vis.append(torch.cat(shown, 1))
             vis_pos.append(enc.places(torch.cat(places, 1), g["spacing_um"]))
-            rows.append(token_rows(crops[0].b, *(p.keep.shape[1] for p in crops), crops[0].raw.device) if c else None)
+            n_fine = sum(p.keep.shape[1] for p in crops[:k])
+            rows.append(token_rows(crops[0].b, n_fine, vis[-1].shape[1] - n_fine, crops[0].raw.device) if c else None)
         latent = enc.forward_tokens(vis, vis_pos, enc.conditions(groups), rows)
 
         full = []
@@ -86,7 +100,8 @@ class MAE(nn.Module):
             for p, d in zip(crops, dec.split([p.keep.shape[1] for p in crops], 1)):
                 f = self.mask_token.to(dec.dtype).expand(p.b, p.n, -1).clone()
                 f = f.scatter_(1, p.keep[..., None].expand(-1, -1, f.shape[-1]), d)
-                seq.append(f if p is crops[0] else f + self.context_mark)
+                f = f + self.marker(p.marker)
+                seq.append(f + self.context_mark if p.context else f)
             full.append(torch.cat(seq, 1))
         poss = [torch.cat([p.pos for p in crops], 1) for crops in parts]
         full = run_blocks(self.dec_blocks, self.dec_rope, full, poss, None, enc.attention, enc.pack_tokens)
@@ -113,7 +128,9 @@ class MAE(nn.Module):
 class _Part:
     """The crops of a group, or their contexts, as patches with positions."""
 
-    def __init__(self, g: dict, offset_um: torch.Tensor | None = None):
+    def __init__(self, g: dict, offset_um: torch.Tensor | None = None, marker: torch.Tensor | None = None,
+                 context: bool = False):
+        self.marker, self.context = marker, context
         self.patch, self.has_data = g["patch"], g.get("has_data")
         self.raw, self.grid = patchify(g["image"], self.patch)
         self.b, self.n = self.raw.shape[:2]

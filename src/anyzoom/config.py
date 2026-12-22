@@ -73,8 +73,25 @@ class DatasetConfig:
     license: str = ""
     weight: float = 1.0  # multiplies the dataset's sampling probability
     max_assets: int = 0  # 0: all matching assets
+    # What the image shows, such as a stain or a diffusion map: a name of model.markers, or `path:<regular expression>` whose
+    # group is looked up in the path of the asset, e.g. `path:_stain-([^_]+)`. Empty: unknown.
+    marker: str = ""
+    # For assets with several channels: the index of each channel to use and what it shows, e.g. {0: BRN2, 1: POPO-1}. They
+    # become token groups of their own. Without it such an asset is an error.
+    channels: dict[int, str] = field(default_factory=dict)
+    # Size in the image over size in the original tissue along z, y, x, e.g. [4, 4, 4] after expansion. Voxel sizes are then
+    # those in the original tissue, with a jitter of 10 % in training.
+    tissue_scale: list[float] = field(default_factory=list)
+    # Voxel sizes (z, y, x in um) of level 0 for assets whose metadata is wrong: path pattern -> size.
+    voxel_um: dict[str, list[float]] = field(default_factory=dict)
     # slab: join assets that differ only in `_chunk-<n>` into one volume by their translations (sources/slab.py)
     stitch: str = ""
+
+    def __post_init__(self):
+        self.channels = {int(k): str(v) for k, v in self.channels.items()}  # JSON has text keys only
+        for name, v in (("tissue_scale", self.tissue_scale), *(("voxel_um", v) for v in self.voxel_um.values())):
+            if v and (len(v) != 3 or min(v) <= 0):
+                raise ValueError(f"dataset {self.name!r}: {name} needs three positive numbers (z, y, x), not {v}")
 
 
 @dataclass
@@ -151,6 +168,7 @@ class DataConfig:
     # its own crop size between `low` and `high`, and the patch follows from its voxel size (data/shapes.py).
     batching: str = "fixed"
     max_tokens: int = 1024  # per sample, with packed batches
+    channel_dropout: float = 0.3  # of blocks with several channels: how often each channel but one is left out
     # Probability that a sample from a block with a stored context (pool.context_share) also gets a context crop: same
     # centre, size `crop`, voxels about four times as large.
     context_prob: float = 0.0
@@ -241,7 +259,8 @@ class ModelConfig:
     depth: int = 0
     heads: int = 0
     modalities: list[str] = field(default_factory=lambda: ["unknown", "lightsheet", "xray", "ct", "mri", "dmri", "oct"])
-    modality_dropout: float = 0.3
+    markers: list[str] = field(default_factory=list)  # stains and maps that have an embedding; all others count as unknown
+    modality_dropout: float = 0.3  # also for markers
     conditioning: bool = True  # adaptive layer norm on log2 voxel size and level; off for the ablation
     # Shortest and longest rotary wavelength in um, and the voxel sizes they are meant to serve (`check_rope`).
     rope_min_um: float = 16.0

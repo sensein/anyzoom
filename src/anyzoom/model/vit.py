@@ -388,13 +388,31 @@ class Conditioning(nn.Module):
         return self.out(self.mlp(feats) + self.modality(modality))
 
 
+class Markers(nn.Module):
+    """A vector per stain or map, added to the tokens of a channel. The first, for unknown, is always zero, and the others start
+    at zero. Checkpoints from before markers existed have none, and load as if all were zero."""
+
+    def __init__(self, n: int, dim: int):
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(n + 1, dim))
+
+    def forward(self, marker: torch.Tensor | None) -> torch.Tensor | float:
+        """(b, 1, dim) for markers (b,)."""
+        return 0.0 if marker is None else (self.weight[marker] * (marker > 0)[:, None])[:, None]
+
+    def _load_from_state_dict(self, state_dict, prefix, *args):
+        state_dict.setdefault(prefix + "weight", torch.zeros_like(self.weight))
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
+
 class ViTEncoder(nn.Module):
     def __init__(self, dim: int, depth: int, heads: int, patches: list, n_modalities: int = 8,
                  conditioning: bool = True, modality_dropout: float = 0.3, rope_min_um: float = 16.0,
                  rope_max_um: float = 410000.0, patch_embed: str = "per_shape", attention: str = "groups",
-                 pack_tokens: int = 1024):
+                 pack_tokens: int = 1024, n_markers: int = 0):
         super().__init__()
         self.dim = dim
+        self.marker_dropout = modality_dropout
         self.patch_embed, self.attention, self.pack_tokens = patch_embed, attention, pack_tokens
         self.conditioning = conditioning
         self.rope_min_um, self.rope_max_um = rope_min_um, rope_max_um
@@ -405,6 +423,7 @@ class ViTEncoder(nn.Module):
         self.norm = nn.LayerNorm(dim, eps=1e-6)
         self.context_mark = nn.Parameter(torch.zeros(dim))  # added to the tokens of a context crop
         self.apply(self._init)
+        self.marker = Markers(n_markers, dim)
         if conditioning:
             # one modulation layer shared by all blocks, zero-initialised so training starts from a plain ViT
             self.ada = nn.Linear(dim, 6 * dim)
@@ -417,6 +436,14 @@ class ViTEncoder(nn.Module):
             nn.init.xavier_uniform_(m.weight)
             if m.bias is not None:
                 nn.init.zeros_(m.bias)
+
+    def shown_markers(self, g: dict) -> list[torch.Tensor | None]:
+        """The marker (b,) of each channel of a group, some of them replaced by 0, unknown, in training."""
+        channels = [g.get("marker"), *(c.get("marker") for c in g.get("channels", ()))]
+        if not self.training or self.marker_dropout <= 0 or len(self.marker.weight) == 1:
+            return channels
+        return [None if m is None else torch.where(torch.rand(m.shape, device=m.device) < self.marker_dropout, 0, m)
+                for m in channels]
 
     def places(self, pos_um: torch.Tensor, spacing_um: torch.Tensor) -> torch.Tensor:
         """The positions (b, n, 3) that the rotary encoding takes, from micrometres and the voxel size of the crop (b, 3)."""
@@ -448,8 +475,13 @@ class ViTEncoder(nn.Module):
                                                  self.pack_tokens, rows)]
 
     def forward(self, x: torch.Tensor, spacing_um: torch.Tensor, level: torch.Tensor, modality: torch.Tensor,
-                patch, context: dict | None = None) -> tuple[torch.Tensor, tuple[int, int, int]]:
+                patch, context: dict | None = None, marker: torch.Tensor | None = None,
+                channels=()) -> tuple[torch.Tensor, tuple[int, int, int]]:
         """Encode a whole crop. Returns tokens (B, N, dim) and the token grid.
+
+        `marker` (B,) says what the image shows, 1 + its place in `model.markers` or 0 for unknown. `channels` are further
+        images of the same place, each with `image` and `marker`. Each channel has tokens of its own, and the result is
+        their mean, so it does not depend on the order of the channels.
 
         `context` is a second, coarser crop of the same place: `image`, `spacing_um`, `level`, `patch`, and `offset_um`, its
         first corner from that of the crop. Its tokens take part in attention and are left out of the result.
@@ -459,18 +491,30 @@ class ViTEncoder(nn.Module):
         tokens, pos, rows = self.embed(raw, patch), token_centres_um(grid, patch, spacing_um), None
         if (at := self.standing(grid)) is not None:
             tokens = tokens + at
+        if channels:
+            more = [self.embed(patchify(c["image"], patch)[0], patch) + (0 if at is None else at) + self.marker(c.get("marker"))
+                    for c in channels]
+            tokens, pos = torch.cat([tokens + self.marker(marker), *more], 1), pos.repeat(1, 1 + len(channels), 1)
+        else:
+            tokens = tokens + self.marker(marker)
         n = tokens.shape[1]
         if context is not None:
             c_raw, c_grid = patchify(context["image"], context["patch"])
-            around = self.embed(c_raw, context["patch"]) + self.context_mark
-            if (at := self.standing(c_grid)) is not None:
-                around = around + at
-            tokens = torch.cat([tokens, around], 1)
-            pos = torch.cat([pos, token_centres_um(c_grid, context["patch"], context["spacing_um"])
-                             + context["offset_um"][:, None]], 1)
-            rows = [token_rows(len(x), n, c_raw.shape[1], x.device)]
+            at = self.standing(c_grid)
+            for raw, m in ((c_raw, marker), *((patchify(c["image"], context["patch"])[0], f.get("marker"))
+                                              for c, f in zip(context.get("channels", ()), channels))):
+                around = self.embed(raw, context["patch"]) + self.context_mark + self.marker(m)
+                tokens = torch.cat([tokens, around if at is None else around + at], 1)
+                pos = torch.cat([pos, token_centres_um(c_grid, context["patch"], context["spacing_um"])
+                                 + context["offset_um"][:, None]], 1)
+            rows = [token_rows(len(x), n, tokens.shape[1] - n, x.device)]
         out = self.forward_tokens([tokens], [self.places(pos, spacing_um)], conds, rows)[0]
-        return out[:, :n], grid
+        return self.over_channels(out[:, :n], 1 + len(channels)), grid
+
+    @staticmethod
+    def over_channels(x: torch.Tensor, channels: int) -> torch.Tensor:
+        """Mean over the channels of tokens (b, channels * n, dim), one channel after another."""
+        return x if channels == 1 else x.reshape(len(x), channels, -1, x.shape[-1]).mean(1)
 
     def features(self, g: dict, taps: list[int] | None = None) -> list[tuple[torch.Tensor, torch.Tensor]]:
         """The tokens of a group as feature maps (b, dim, gz, gy, gx) with their voxel size in um (b, 3): after each of the
@@ -479,12 +523,14 @@ class ViTEncoder(nn.Module):
         hooks = [self.blocks[i - 1].register_forward_hook(lambda m, a, out, i=i: kept.__setitem__(i, out))
                  for i in taps or []]
         try:
-            x, grid = self(g["image"], g["spacing_um"], g["level"], g["modality"], g["patch"], g.get("context"))
+            x, grid = self(g["image"], g["spacing_um"], g["level"], g["modality"], g["patch"], g.get("context"),
+                           g.get("marker"), g.get("channels", ()))
         finally:
             for h in hooks:
                 h.remove()
         spacing = g["spacing_um"] * g["spacing_um"].new_tensor(g["patch"])
-        maps = [self.norm(kept[i])[:, :x.shape[1]] for i in taps] if taps else [x]
+        k = 1 + len(g.get("channels", ()))
+        maps = [self.over_channels(self.norm(kept[i])[:, :k * x.shape[1]], k) for i in taps] if taps else [x]
         return [(m.transpose(1, 2).reshape(len(m), -1, *grid), spacing) for m in maps]
 
 
@@ -496,4 +542,5 @@ def build_encoder(model_cfg, patches: list) -> ViTEncoder:
     return ViTEncoder(dim, depth, heads, patches, n_modalities=len(model_cfg.modalities),
                       conditioning=model_cfg.conditioning, modality_dropout=model_cfg.modality_dropout,
                       rope_min_um=model_cfg.rope_min_um, rope_max_um=model_cfg.rope_max_um,
-                      patch_embed=model_cfg.patch_embed, attention=model_cfg.attention, pack_tokens=model_cfg.pack_tokens)
+                      patch_embed=model_cfg.patch_embed, attention=model_cfg.attention, pack_tokens=model_cfg.pack_tokens,
+                      n_markers=len(model_cfg.markers))

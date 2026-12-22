@@ -202,6 +202,15 @@ of visible tokens is fixed, and its split between the two crops is drawn from a 
 with the same weights. Only blocks with a stored context have one (`pool.context_share`, half of the reads), so
 `data.context_prob=1` gives a context to about half of the samples.
 
+An image can have several channels. `channels` of a dataset names those to use, for example `{0: BRN2, 1: POPO-1}`, and
+an asset with more channels than one and no such choice stops the filler. Each channel becomes a group of tokens with an
+embedding of what it shows, if `model.markers` lists that name, and is masked on its own; the features are the mean over the
+channels. `marker` names the stain or map of single-channel images, also from their path. With one channel of unknown content
+the model is the one described above. For diffusion MRI use scalar maps (mean b0, mean diffusion-weighted signal, FA): maps
+of directions are refused, because they would have to turn with the axes of a crop. `tissue_scale` gives the size in the image
+over that in the original tissue, for example after expansion. Voxel sizes are then those in the tissue, varied by 10 % in
+training. `voxel_um` replaces wrong voxel sizes for some assets.
+
 `configs/distill.yaml` adds self-distillation between pyramid levels, meant for the scale-up
 (`src/anyzoom/model/distill.py`). A teacher, the moving average of the encoder, sees the coarse crop of a sample whole. The
 student predicts the teacher's assignments to learned prototypes at hidden tokens of that crop (`distill.patch`, as in iBOT)
