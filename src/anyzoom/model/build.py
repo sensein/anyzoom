@@ -7,8 +7,10 @@ voxel size in micrometres (b, 3), for a group with `image`, `spacing_um`, `level
 
 from __future__ import annotations
 
+import torch
 from torch import nn
 
+from ..config import Config, config_from_dict
 from . import hier, resenc
 from .mae import MAE
 from .masked import DenseMIM
@@ -35,3 +37,12 @@ def build_model(cfg, patches: list) -> nn.Module:
                    cfg.context_concentration)
     decoder = (hier.HierDecoder if cfg.name == "hier" else ResDecoder)(encoder.channels)
     return DenseMIM(encoder, decoder, cfg.mask_ratio, cfg.norm_pix_loss)
+
+
+def load_encoder(path, trainable: bool = False) -> tuple[nn.Module, Config]:
+    """The encoder that a finished run wrote to `encoder.pt`, in evaluation mode unless `trainable`, and the run's config."""
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    cfg = config_from_dict(saved["config"])
+    encoder = build_encoder(cfg.model, [g.patch for g in cfg.data.geometries])
+    encoder.load_state_dict(saved["encoder"])
+    return encoder.train(trainable).requires_grad_(trainable), cfg

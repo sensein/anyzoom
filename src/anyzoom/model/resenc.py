@@ -108,20 +108,28 @@ class ResEncoder(nn.Module):
 
     def forward(self, g: dict, visible: torch.Tensor | None = None) -> list[torch.Tensor]:
         """The output of every stage, finest first, for a group of samples (`MAE.forward`)."""
-        x, mask = g["image"], visible
-        cond = None
-        if self.cond is not None:
-            cond = F.silu(self.cond(g["spacing_um"], g["level"], self.cond.drop(g["modality"])))
+        return self.compute(g["image"], self.strides(g), self.tables(g["spacing_um"], g["level"], g["modality"]), visible)
+
+    def tables(self, spacing: torch.Tensor, level: torch.Tensor, modality: torch.Tensor) -> list[torch.Tensor]:
+        """Scale and shift (b, 2 * channels) of every stage, or an empty list without conditioning."""
+        if self.cond is None:
+            return []
+        cond = F.silu(self.cond(spacing, level, self.cond.drop(modality)))
+        return [film(cond) for film in self.film]
+
+    def compute(self, x: torch.Tensor, strides, tables: list[torch.Tensor],
+                mask: torch.Tensor | None = None) -> list[torch.Tensor]:
+        """`forward` with the result of `tables`."""
         if mask is not None:
             x = x * mask
         x = F.leaky_relu(self.stem_norm(self.stem(x), mask), 0.01)
         out = []
-        for i, (stage, stride) in enumerate(zip(self.stages, self.strides(g))):
+        for i, (stage, stride) in enumerate(zip(self.stages, strides)):
             mask = coarser(mask, stride)
             for j, block in enumerate(stage):
                 x = block(x, stride if j == 0 else (1, 1, 1), mask)
-            if cond is not None:
-                scale, shift = self.film[i](cond)[:, :, None, None, None].chunk(2, 1)
+            if tables:
+                scale, shift = tables[i][:, :, None, None, None].chunk(2, 1)
                 x = x * (1 + scale) + (shift if mask is None else shift * mask)
             out.append(x)
         return out

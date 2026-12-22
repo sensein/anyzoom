@@ -368,6 +368,11 @@ def _build(cls, data: dict[str, Any], where: str):
     return cls(**kwargs)
 
 
+def config_from_dict(data: dict[str, Any]) -> Config:
+    """The config of a finished run, as saved with its weights. Settings that did not exist then get their defaults."""
+    return _build(Config, data, "")
+
+
 def _merge(base: dict, update: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in update.items():
