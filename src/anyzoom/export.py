@@ -31,6 +31,7 @@ from torch import nn
 
 from .config import Config
 from .model.hier import HierEncoder, rank
+from .model.primus import PrimusEncoder
 from .model.vit import ViTEncoder, patch_key
 
 OPSET = 18
@@ -47,7 +48,7 @@ class _Tables(nn.Module):
         e = self.encoder
         if isinstance(e, ViTEncoder):
             mod = e.conditions([{"spacing_um": spacing_um, "level": level, "modality": modality}])
-            return *e.rope.angles(position_um), *(m[:, None] for m in mod or [])
+            return *e.rope.angles(e.places(position_um, spacing_um)), *(m[:, None] for m in mod or [])
         if isinstance(e, HierEncoder):
             return tuple(e.tables(self.crop, self.strides, spacing_um, level, modality))
         return tuple(e.tables(spacing_um, level, modality))
@@ -108,6 +109,8 @@ def export(encoder: nn.Module, cfg: Config, out: Path, precisions=("fp32", "fp16
     Raises ValueError if a graph in fp32 differs by `limit` or more anywhere. The difference of fp16 is only reported.
     """
     import onnx
+    if isinstance(encoder, PrimusEncoder):
+        raise ValueError("primus_m is a comparison model of 150 M parameters and is not exported for a browser")
     out.mkdir(parents=True, exist_ok=True)
     encoder = encoder.eval().cpu()
     vit, name = isinstance(encoder, ViTEncoder), cfg.model.name if cfg.model.name != "vit" else cfg.model.size

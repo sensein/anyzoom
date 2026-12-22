@@ -1,0 +1,24 @@
+# Published weights that an encoder may start from (`model.init`, src/anyzoom/init.py). The file is given with `model.init_file`;
+# its SHA-256 must be the one below. The license must be in LICENSES of init.py: no non-commercial, no-derivatives or
+# share-alike terms, because the weights trained from it would inherit them.
+#
+# mean, std: the checkpoints were trained on z-scored volumes, and the images here lie in [0, 1]. These are the median mean and
+# standard deviation of 42 rendered pretraining crops of DANDI:000243, and the patch embedding is changed so that an image with
+# them looks z-scored to it.
+openmind-primus-m-mae:
+  model: primus_m
+  repository: MIC-DKFZ/PrimusM-OpenMind-MAE
+  url: https://huggingface.co/MIC-DKFZ/PrimusM-OpenMind-MAE
+  commit: d1ca98987083067275676bc9018c46fbc7844c4f
+  file: checkpoint_final.pth
+  bytes: 788448749
+  sha256: b866ac5f61d7e90d3a6cbb00a759ffc9d73beb5e63baa6b3cd654671ebc9a552
+  license: CC-BY-4.0
+  mean: 0.44
+  std: 0.26
+  attribution: >-
+    Initialized from Primus-M pretrained with masked autoencoding on the OpenMind dataset (Wald et al., "An OpenMind for 3D
+    medical vision self-supervised learning", arXiv 2412.17041; architecture: Wald et al., "Primus", arXiv 2503.01835), published
+    by the Division of Medical Image Computing, German Cancer Research Center (DKFZ), under CC BY 4.0. The weights were changed:
+    conditioning on voxel size, level and instrument was added, the patch embedding was adapted to further patch shapes, and
+    training continued on other data.

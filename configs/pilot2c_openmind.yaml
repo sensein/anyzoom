@@ -1,0 +1,7 @@
+# Pilot 2c: as pilot2b_primusm_mae.yaml, which goes before this file, from the OpenMind weights (configs/weights.yaml).
+# The file has 788 MB and counts toward storage.runs_reserve_bytes where it is placed here.
+model:
+  init: openmind-primus-m-mae
+  init_file: ${ANYZOOM_ROOT}/runs/weights/PrimusM-OpenMind-MAE/checkpoint_final.pth
+run:
+  name: pilot2c-primusm-openmind

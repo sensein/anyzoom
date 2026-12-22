@@ -227,7 +227,10 @@ class DataConfig:
 
 @dataclass
 class ModelConfig:
-    name: str = "vit"  # vit | resenc_l: residual encoder U-Net | hier: small hierarchical transformer (model/build.py)
+    name: str = "vit"  # vit | primus_m | resenc_l: residual encoder U-Net | hier: small hierarchical transformer (model/build.py)
+    # primus_m: start from published weights, by their name in configs/weights.yaml, and where the downloaded file is.
+    init: str = ""
+    init_file: str = ""
     channels: list[int] = field(default_factory=list)  # resenc_l, hier: per stage; empty for the full model
     blocks: list[int] = field(default_factory=list)  # resenc_l, hier: blocks per stage
     rank_input: bool = False  # hier: replace each intensity by its rank in the crop
@@ -260,8 +263,12 @@ class ModelConfig:
     norm_pix_loss: bool = True
 
     def validate(self) -> None:
-        if self.name not in ("vit", "resenc_l", "hier"):
-            raise ValueError(f"model.name must be vit, resenc_l or hier, not {self.name!r}")
+        if self.name not in ("vit", "primus_m", "resenc_l", "hier"):
+            raise ValueError(f"model.name must be vit, primus_m, resenc_l or hier, not {self.name!r}")
+        if self.init and (self.name != "primus_m" or not self.init_file):
+            raise ValueError("model.init needs model.name=primus_m and model.init_file")
+        if self.name == "primus_m" and not self.conditioning:
+            raise ValueError("primus_m keeps parts of its blocks in the conditioning and has no version without it")
         if len(self.channels) != len(self.blocks):
             raise ValueError("model.channels and model.blocks need one value per stage")
 
@@ -317,7 +324,7 @@ class Config:
     run: RunConfig = field(default_factory=RunConfig)
 
     # sections and keys left out of the hash
-    _UNHASHED = {"storage": None, "run": None, "model": {"attention", "pack_tokens"},  # these change the speed only
+    _UNHASHED = {"storage": None, "run": None, "model": {"attention", "pack_tokens", "init_file"},  # speed and places
                  "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},

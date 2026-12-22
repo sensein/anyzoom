@@ -202,6 +202,25 @@ of visible tokens is fixed, and its split between the two crops is drawn from a 
 with the same weights. Only blocks with a stored context have one (`pool.context_share`, half of the reads), so
 `data.context_prob=1` gives a context to about half of the samples.
 
+`model.name: primus_m` selects a transformer with the block structure of Primus-M (`src/anyzoom/model/primus.py`, 157 M
+parameters with conditioning). It can start from the OpenMind weights, which were trained on head and neck MRI:
+
+* `configs/weights.yaml` lists the file with its commit, SHA-256, license and attribution. `model.init` names the entry and
+  `model.init_file` the downloaded file. A different checksum, an unknown or missing tensor, or a license with non-commercial,
+  no-derivatives or share-alike terms stops the run.
+* Conditioning starts at zero, so the loaded network is unchanged at the first step. On a crop of 160 x 160 x 160 voxels its
+  features differ from those of the published code by less than 1e-5.
+* Positions. The checkpoint counts them in tokens of 8 x 8 x 8 voxels. Here a position in micrometers is divided by eight
+  voxels of the crop, so tokens eight voxels apart are treated alike at every voxel size, as in the original. Physical size
+  reaches the network through the conditioning only. The learned absolute embedding is stretched over the crop.
+* Patch shapes. A patch with fewer than eight voxels along an axis is read as if each voxel were repeated, so its weights are
+  sums over the 8 x 8 x 8 kernel.
+* The kernel was trained on z-scored images. The mean and standard deviation of rendered crops are folded into it.
+
+`configs/pilot2b_primusm_mae.yaml` trains it from random weights, and with `configs/pilot2c_openmind.yaml` on top from the
+published ones. Every finished run writes `MODEL_CARD.md` next to `encoder.pt`, with the data, the licenses, and the
+attribution of the weights that it started from.
+
 `model.name: resenc_l` selects the convolutional control, a residual encoder U-Net in nnU-Net's ResEnc-L configuration
 (102 M parameters, `src/anyzoom/model/resenc.py`, written from the published description). It pools an axis only while its
 voxels are not much larger than those of the finest axis, takes voxel size, level and instrument by FiLM, and is
