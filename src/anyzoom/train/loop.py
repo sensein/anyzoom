@@ -287,6 +287,11 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if ddp and is_main:
             dist.barrier()
         log(f"pinned shard list {pinned.name}: blocks {ds.blocks()}")
+        if is_main:  # what the weights are made of, for the license check and the model card
+            data = ds.sources()
+            (rd / "data.json").write_text(json.dumps(data, indent=1))
+            record["data"] = {k: {**d, "assets": len(d["assets"])} for k, d in data.items()}
+            (rd / "run.json").write_text(json.dumps(record, indent=1))
         chosen = json.loads(pinned.read_text()).get("validation", [])
         if cfg.train.val_every and chosen:
             fixed = FixedCrops(lay.pool, chosen, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses,
