@@ -398,6 +398,10 @@ class Config:
                  "pool": {"readers", "compression", "compression_level"},
                  "data": {"min_pool_shards", "shard_list", "pool_wait_s"}}
 
+    # Keys added after the first runs, left out while they have their default, so that a run can go on with later code. Every new
+    # key belongs here (tests/test_config.py).
+    _LATER = {"sources.datasets": {"url_bytes": ""}}
+
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
 
@@ -409,6 +413,14 @@ class Config:
             else:
                 for k in keys:
                     d[section].pop(k, None)
+        for place, keys in self._LATER.items():
+            at: Any = d
+            for part in filter(None, place.split(".")):
+                at = at[part]
+            for entry in at if isinstance(at, list) else [at]:
+                for k, default in keys.items():
+                    if k in entry and entry[k] == default:
+                        del entry[k]
         return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 

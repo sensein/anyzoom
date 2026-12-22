@@ -81,3 +81,13 @@ def test_more_than_2_tb_needs_free_space(tmp_path, monkeypatch):
     storage.check_free(load_config(overrides=big))
     with pytest.raises(ValueError, match="at most"):
         load_config(overrides=["storage.max_bytes=6TB"]).storage.validate()
+
+
+def test_a_new_key_does_not_change_the_identity_of_earlier_runs():
+    """The hash of a small config at `1d8f517`. If a new key makes this fail, add the key with its default to `Config._LATER`:
+    otherwise no run that has started can go on. If a default was changed on purpose, put the new hash here."""
+    cfg = load_config(overrides=["sources.datasets=[{name: a, modality: mri, dandiset: '000243'}]", "model.size=vit_s"])
+    assert cfg.hash() == "63a0cd0e3a074000551136855c84b74aa8ff62a20e9a9d18b56bb2ffc587e7cd"
+    with_size = load_config(overrides=["sources.datasets=[{name: a, modality: mri, dandiset: '000243', url_bytes: 1TB}]",
+                                       "model.size=vit_s"])
+    assert with_size.hash() != cfg.hash()
