@@ -135,6 +135,8 @@ def step_geometries(weights, seed: int, start: int, n: int) -> np.ndarray:
 class _Crops:
     """What both loaders share: which blocks may be used, and how a block becomes a sample."""
 
+    augmented = True  # off only to measure what the augmentation costs (anyzoom bench loader)
+
     def __init__(self, data: DataConfig, modalities: list[str], seed: int, allowed_licenses: list[str] | None,
                  heldout: HeldOut | None):
         self.data = data
@@ -164,7 +166,8 @@ class _Crops:
     def sample(self, block: np.ndarray, meta: dict, g, rng: np.random.Generator) -> tuple:
         t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, meta["thin_axis"], self.data.zoom, rng)
         modality = meta.get("modality", "unknown")
-        return augment(t, modality, self.data.augment, rng), vox, meta["level"], self._mod(modality), block_id(meta)
+        t = augment(t, modality, self.data.augment, rng) if self.augmented else t
+        return t, vox, meta["level"], self._mod(modality), block_id(meta)
 
     @staticmethod
     def collate(samples: list[tuple], g) -> dict:

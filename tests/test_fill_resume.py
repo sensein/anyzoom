@@ -8,6 +8,7 @@ import pytest
 from anyzoom.config import load_config
 from anyzoom.pool import fill
 from anyzoom.pool.shards import ShardWriter, list_shards, pool_stats, read_shard_meta
+from anyzoom.timing import StageClock
 
 
 def _write(w, start, stop):
@@ -60,6 +61,7 @@ class FlakySampler:
 
     def __init__(self, cfg, sets, fetcher, mask_root=None):
         self.fetcher = type("F", (), {"counts": {}})()
+        self.clock = StageClock()
 
     def sample(self, key):
         if key[3] % 3 == 2:

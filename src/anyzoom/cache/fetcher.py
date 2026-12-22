@@ -19,6 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ..timing import StageClock
 from . import http
 from .packstore import PackReader, PackWriter
 from .queue import RequestQueue
@@ -53,6 +54,7 @@ class Fetcher:
         if mode not in ("writer", "client", "direct"):
             raise ValueError(f"fetch mode must be writer, client or direct, not {mode!r}")
         self.mode = mode
+        self.clock = StageClock()
         self.workers = workers
         # Threads that live as long as the fetcher, because each keeps its HTTP connections open (cache/http.py). A
         # connection opened per request costs a TLS handshake each time. `requests` runs whole lookups for the Zarr
@@ -98,13 +100,16 @@ class Fetcher:
         return False, None
 
     def _fetch_and_store(self, url: str, byte_range: tuple | None) -> bytes | None:
+        t = time.perf_counter()
         data = http.fetch(url, byte_range)
+        self.clock.record("network", time.perf_counter() - t, n_bytes=len(data or b""))
         key = http.cache_key(url, byte_range)
         if self.writer is not None:
-            if data is None:
-                self.writer.put(_MISSING + key, b"")
-            else:
-                self.writer.put(key, data)
+            with self.clock("cache write"):
+                if data is None:
+                    self.writer.put(_MISSING + key, b"")
+                else:
+                    self.writer.put(key, data)
         self.counts["fetched" if data is not None else "missing"] += 1
         return data
 
@@ -137,8 +142,10 @@ class Fetcher:
                 out[i] = data
                 self.counts["local"] += 1
                 continue
+            t = time.perf_counter()
             found, data = self._cached(http.cache_key(url, br))
             if found:
+                self.clock.record("cache read", time.perf_counter() - t, n_bytes=len(data or b""))
                 out[i] = data
                 self.counts["cache"] += 1
                 continue

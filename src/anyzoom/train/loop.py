@@ -40,7 +40,7 @@ from ..heldout import HeldOut
 from ..model.mae import MAE
 from ..model.vit import build_encoder, check_rope
 from ..pool.pins import file_sha256
-from ..pool.shards import pool_digest
+from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
 
 EXIT_REQUEUE = 3
@@ -289,6 +289,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             if metrics:
                 metrics.write(json.dumps(rec) + "\n")
                 metrics.flush()
+                if not pinned:
+                    record_usage(lay.pool, rd.name, step * global_batch)
             log(" ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in rec.items()
                          if k != "time"))
             t_log, n_log, wait_log = time.monotonic(), 0, 0.0

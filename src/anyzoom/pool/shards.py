@@ -3,7 +3,8 @@ unless a list in `pins/` names them.
 
 Layout under `<root>/pool/<worker>/`:
 
-    manifest.json              sealed shards, newest last, and per refresh id the next block index to draw
+    manifest.json              sealed shards, newest last, per refresh id the next block index to draw, and the number of
+                               blocks in shards that were replaced
     shard-<refresh>-<seq>.tar  one sealed shard
     .open-<seq>.tar            the shard being written (never read by trainers)
     writer.lock
@@ -83,6 +84,7 @@ class ShardWriter:
         if key not in self.progress:
             self.progress[key] = {"next_index": self._next_index_from_shards(), "failed": 0}
         self._known = dict(self.progress[key])  # includes outcomes since the last sealed shard
+        self.retired = int(m.get("retired_blocks", 0))  # blocks in shards that were replaced so far
         self._write_manifest()
 
     def _next_index_from_shards(self) -> int:
@@ -114,8 +116,16 @@ class ShardWriter:
 
     def _write_manifest(self) -> None:
         atomic_write_json(self.manifest_path, {"shards": self.shards, "bytes": self.sealed_bytes, "progress": self.progress,
-                                               "max_bytes": self.max_bytes, "updated": time.time()})
+                                               "retired_blocks": self.retired, "max_bytes": self.max_bytes,
+                                               "updated": time.time()})
         self.lock.heartbeat()
+
+    @property
+    def replaces(self) -> int:
+        """Blocks that would be deleted to make room for the next block; 0 while there is room."""
+        if self._tar is not None or self.sealed_bytes + self.shard_bytes <= self.max_bytes or not self.shards:
+            return 0
+        return self.shards[0]["blocks"]
 
     def _evict_for(self, incoming: int) -> None:
         if self.sealed_bytes + self._bytes + incoming <= self.max_bytes:
@@ -129,11 +139,15 @@ class ShardWriter:
                 raise PoolPinnedError(f"{self.root}: {self.sealed_bytes} bytes of pinned shards leave no room under "
                                       f"{self.max_bytes} bytes")
             self.shards.remove(victim)
+            self.retired += victim["blocks"]
             self._write_manifest()
             (self.root / victim["name"]).unlink(missing_ok=True)
 
     def add(self, block: np.ndarray, meta: dict) -> None:
-        data, how = encode_block(block, self.codec)
+        self.add_encoded(*encode_block(block, self.codec), meta)
+
+    def add_encoded(self, data: bytes, how: dict, meta: dict) -> None:
+        """Write a block that `encode_block` has compressed, which other threads can do ahead of time."""
         meta = {**meta, **how}
         js = json.dumps(meta, sort_keys=True).encode()
         size = len(data) + len(js) + 2048  # tar headers
@@ -221,6 +235,18 @@ def read_shard_meta(path: str | os.PathLike) -> list[dict]:
             return [json.loads(tar.extractfile(m).read()) for m in tar if m.name.endswith(".json")]
     except FileNotFoundError:
         return []
+
+
+def record_usage(pool_root: str | os.PathLike, run: str, samples: int) -> None:
+    """Note how many samples a run has drawn from the pool, for the filler (`storage.min_crops_per_block`)."""
+    path = Path(pool_root) / "usage" / f"{run}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(path, {"samples": int(samples), "time": time.time()})
+
+
+def samples_drawn(pool_root: str | os.PathLike) -> int:
+    """Samples drawn by all runs that read the changing pool."""
+    return sum((read_json(p, {}) or {}).get("samples", 0) for p in Path(pool_root).glob("usage/*.json"))
 
 
 def pool_digest(pool_root: str | os.PathLike) -> dict:
