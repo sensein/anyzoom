@@ -148,6 +148,24 @@ It applies to every config and cannot be switched off. The filler removes matchi
 trainer skips any pool block that matches, and `run.json` records the file's SHA-256. At present it holds out donor
 SChmi53, slab 156 of MITU01 and the two slabs that touch it (DANDI:000108), and specimens Hb1 and Ha1 (DANDI:001278).
 
+## Batches
+
+`data.batching` sets how crops are combined:
+
+- `fixed` (default): each batch holds one geometry with its `crop` and `patch`.
+- `packed`: each batch holds planes, slabs and cubes. Every sample has its own crop size between `low` and `high` of its
+  geometry, with at most `data.max_tokens` tokens. The patch follows from the voxel size, so that a token is as close to
+  isotropic in micrometres as sides of 1, 2, 4 and 8 voxels allow. It needs `model.patch_embed=shared`: one kernel of 8 x 8 x
+  8 voxels serves every patch shape. Attention stays within a sample, and each sample has the same weight in the loss.
+  Levels smaller than the smallest crop are used down to half its size, with padding that is neither shown nor scored.
+
+```bash
+scripts/orcd.sh train configs/pilot1_vits_mae.yaml data.batching=packed model.patch_embed=shared
+```
+
+`model.attention` chooses between two ways to run samples of different length, `groups` and `mask`. They give the same result;
+`anyzoom bench model` shows which one is faster on a GPU.
+
 ## Intensity augmentation
 
 `src/anyzoom/data/augment.py` changes each crop (on the GPU, with numbers that the loader draws) as an instrument and a viewer would: noise that depends on the voxel size,
@@ -167,7 +185,7 @@ tube masking for slabs and per-patch normalised targets. `model.conditioning=fal
 asks for. Encoder sizes with conditioning: `vit_s` 23 M, `vit_b` 90 M, `vit_l` 312 M parameters; one modulation layer
 is shared by all blocks (adaLN-single), so conditioning adds 3 to 6 %.
 
-Not yet implemented from the plan: NaViT packing of mixed geometries in one batch, the L+2 context crop,
+Not yet implemented from the plan: the L+2 context crop,
 cross-level iBOT for the scale-up, the ResEnc-L and hier1-style baselines, OpenMind initialisation, NIfTI sources
 (DANDI:001278 Ha1 MRI, 001372), stitching of DANDI:000108 strips (each strip is sampled as its own asset), and the
 evaluation harness.

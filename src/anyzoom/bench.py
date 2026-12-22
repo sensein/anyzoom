@@ -9,7 +9,6 @@ from __future__ import annotations
 import copy
 import itertools
 import json
-import math
 import os
 import shutil
 import socket
@@ -212,12 +211,14 @@ def _one_thread(_worker_id: int) -> None:
 
 # ----- model -----
 def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch: int = 4096, compiled: list[bool] | None = None,
-                start_batch: int = 16) -> list[dict]:
-    """Samples per second and peak memory of training steps on synthetic batches, one process.
+                start_batch: int = 16, packed: bool = True) -> list[dict]:
+    """Samples and tokens per second and peak memory of training steps on synthetic batches, one process.
 
-    For each size and geometry the batch doubles from `start_batch` until the memory is full, `max_batch` is reached or
-    the rate gains less than 3 %. The record keeps every batch size tried. A last record per size gives the rate for
-    the mix of geometries in the config: the harmonic mean of the best rates, weighted by the geometries' shares.
+    For each size and case the batch doubles from `start_batch` until the memory is full, `max_batch` is reached or the
+    rate gains less than 3 %. The record keeps every batch size tried. The cases are the fixed shape of each geometry and,
+    with `packed`, batches of mixed crop sizes with each of the two ways to run them (`model.attention`). A last record
+    per size gives the rate for the mix of fixed shapes in the config: the harmonic mean of the best rates, weighted by
+    the shares of the geometries. Compare `tokens_per_s` of the packed cases with that of the mix.
     """
     import torch
 
@@ -232,61 +233,85 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
     patches = [g.patch for g in cfg.data.geometries]
     out = []
     for size, comp in itertools.product(sizes, compiled if compiled is not None else [False, True]):
-        model_cfg = copy.deepcopy(cfg.model)
-        if size != "config":
-            model_cfg.size, model_cfg.dim, model_cfg.depth, model_cfg.heads = size, 0, 0, 0
-        torch.manual_seed(0)
-        model = MAE(build_encoder(model_cfg, patches), patches, model_cfg.decoder_dim, model_cfg.decoder_depth,
-                    model_cfg.mask_ratio, model_cfg.norm_pix_loss).to(device)
-        net = torch.compile(model, dynamic=True) if comp else model
-        opt = torch.optim.AdamW(model.parameters(), lr=1e-4, fused=device.type == "cuda")
-        best: dict[str, float] = {}
-        for g in cfg.data.geometries:
-            tried = []
-            batch = start_batch
-            while batch <= max_batch:
-                r = _time_steps(net, model, opt, g, batch, len(model_cfg.modalities), cfg.data.augment, device,
-                                amp, seconds)
-                if r is None:
-                    tried.append({"batch": batch, "error": "out of memory"})
-                    break
-                tried.append(r)
-                if len(tried) > 1 and r["samples_per_s"] < 1.03 * tried[-2]["samples_per_s"]:
-                    break
-                batch *= 2
-            ok = [r for r in tried if "error" not in r]
-            best[g.name] = max((r["samples_per_s"] for r in ok), default=0.0)
-            out.append(_emit({"bench": "model", "size": size, "compile": comp, "amp": "bf16" if amp else "none",
-                              "geometry": g.name, "crop": list(g.crop),
-                              "tokens": math.prod(c // p for c, p in zip(g.crop, g.patch)),
-                              "encoder_params_m": round(sum(p.numel() for p in model.encoder.parameters()) / 1e6, 1),
-                              "samples_per_s": best[g.name], "tried": tried, **where}))
-        if all(best.values()):
-            mixed = _mix(cfg.data.geometries, best)
-            out.append(_emit({"bench": "model", "size": size, "compile": comp, "geometry": "mix of the config",
-                              "samples_per_s": round(mixed, 1),
-                              "gpu_hours_for_the_run": round(cfg.train.samples / mixed / 3600, 1), **where}))
-        del net, model, opt
-        if device.type == "cuda":
-            torch.cuda.empty_cache()
+        best: dict[str, dict] = {}
+        for kind in ("per_shape", "shared") if packed else ("per_shape",):
+            model_cfg = copy.deepcopy(cfg.model)
+            model_cfg.patch_embed = kind
+            if size != "config":
+                model_cfg.size, model_cfg.dim, model_cfg.depth, model_cfg.heads = size, 0, 0, 0
+            torch.manual_seed(0)
+            model = MAE(build_encoder(model_cfg, patches), patches, model_cfg.decoder_dim, model_cfg.decoder_depth,
+                        model_cfg.mask_ratio, model_cfg.norm_pix_loss).to(device)
+            net = torch.compile(model, dynamic=True) if comp else model
+            opt = torch.optim.AdamW(model.parameters(), lr=1e-4, fused=device.type == "cuda")
+            for case in cfg.data.geometries if kind == "per_shape" else ("groups", "mask"):
+                name = f"packed, {case}" if isinstance(case, str) else case.name
+                if isinstance(case, str):
+                    model.encoder.attention = case
+                tried = []
+                batch = start_batch
+                while batch <= max_batch:
+                    data = _synthetic(cfg, None if isinstance(case, str) else case, batch, device)
+                    r = _time_steps(net, model, opt, data, device, amp, seconds)
+                    tried.append(r or {"batch": batch, "error": "out of memory"})
+                    if r is None or (len(tried) > 1 and r["samples_per_s"] < 1.03 * tried[-2]["samples_per_s"]):
+                        break
+                    batch *= 2
+                best[name] = max((r for r in tried if "error" not in r), key=lambda r: r["samples_per_s"], default={})
+                out.append(_emit({"bench": "model", "size": size, "compile": comp, "amp": "bf16" if amp else "none",
+                                  "case": name, **({} if isinstance(case, str) else {"crop": list(case.crop)}),
+                                  "encoder_params_m": round(sum(p.numel() for p in model.encoder.parameters()) / 1e6, 1),
+                                  **{k: v for k, v in best[name].items() if k != "batch"}, "tried": tried, **where}))
+            del net, model, opt
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+        if all(best[g.name] for g in cfg.data.geometries):
+            mixed = _mix(cfg.data.geometries, {k: v["samples_per_s"] for k, v in best.items() if v})
+            total = sum(g.weight for g in cfg.data.geometries)
+            tokens = sum(g.weight * best[g.name]["tokens"] for g in cfg.data.geometries) / total
+            out.append(_emit({"bench": "model", "size": size, "compile": comp, "case": "mix of the fixed shapes",
+                              "samples_per_s": round(mixed, 1), "tokens": round(tokens, 1),
+                              "tokens_per_s": round(mixed * tokens), "gpu_hours_for_the_run":
+                              round(cfg.train.samples / mixed / 3600, 1), **where}))
     return out
 
 
-def _time_steps(net, model, opt, g, batch: int, n_modalities: int, augment_cfg: dict, device, amp: bool,
-                seconds: float) -> dict | None:
+def _synthetic(cfg: Config, g, batch: int, device) -> dict:
+    """A batch as the loader makes it, with random intensities: one geometry, or packed crops for `g` None."""
+    import torch
+
+    from .data.augment import draw
+    from .data.dataset import _Crops
+    from .data.shapes import draw_shape, spread
+    data = copy.deepcopy(cfg.data)
+    data.batching = "fixed" if g else "packed"
+    crops = _Crops(data, cfg.model.modalities, 0, None, None)
+    rng = np.random.default_rng(0)
+    samples = []
+    for i, k in enumerate([0] * batch if g else spread(crops.weights, batch)):
+        h = g or data.geometries[k]
+        voxel = [(10.0, 10.0, 10.0), (7.25, 5.128, 5.128), (5.128, 7.25, 5.128)][i % 3]
+        crop, patch = (h.crop, h.patch) if g else draw_shape(h, data.template(h), voxel, data.max_tokens, rng)
+        x = 100 + 1000 * torch.rand(*crop)
+        samples.append((x, draw(x, "lightsheet", data.augment, rng), np.array(voxel), i % 4, i % len(crops.modalities),
+                        i, patch))
+    b = crops.collate(samples, g)
+
+    def move(d: dict) -> dict:  # the augmentation parameters stay on the CPU, as in training
+        return {k: v.to(device) if torch.is_tensor(v) and k not in ("augment", "patch") else v for k, v in d.items()}
+
+    return {**b, "groups": [move(x) for x in b["groups"]]} if "groups" in b else move(b)
+
+
+def _time_steps(net, model, opt, data: dict, device, amp: bool, seconds: float) -> dict | None:
     """Training steps for `seconds` after three warm-up steps, with the augmentation that runs on the device and its share
     of the time. None if the batch does not fit in memory."""
     import torch
 
-    from .data.augment import draw, render
+    from .train.loop import inputs
     cuda = device.type == "cuda"
+    batch = len(data["block"])
     try:
-        raw = 100 + 1000 * torch.rand(batch, *g.crop, device=device)
-        rng = np.random.default_rng(0)
-        params = torch.from_numpy(np.stack([draw(raw[0].cpu(), "lightsheet", augment_cfg, rng) for _ in range(batch)]))
-        spacing = torch.full((batch, 3), 10.0, device=device)
-        level = torch.ones(batch, device=device)
-        modality = torch.randint(0, n_modalities, (batch,), device=device)
         if cuda:
             torch.cuda.reset_peak_memory_stats()
         n, t = -3, time.perf_counter()
@@ -297,7 +322,7 @@ def _time_steps(net, model, opt, g, batch: int, n_modalities: int, augment_cfg: 
                 t = time.perf_counter()
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                loss, _ = net(render(raw, params)[:, None], spacing, level, modality, list(g.patch))
+                loss, info = net(inputs(data, device))
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
@@ -309,11 +334,12 @@ def _time_steps(net, model, opt, g, batch: int, n_modalities: int, augment_cfg: 
         dt = (time.perf_counter() - t) / n
         t = time.perf_counter()
         for _ in range(5):
-            render(raw, params)
+            inputs(data, device)
         if cuda:
             torch.cuda.synchronize()
         share = (time.perf_counter() - t) / 5 / dt
-        return {"batch": batch, "samples_per_s": round(batch / dt, 1), "augment_share": round(share, 3),
+        return {"batch": batch, "samples_per_s": round(batch / dt, 1), "tokens": info["tokens"],
+                "tokens_per_s": round(batch * info["tokens"] / dt), "augment_share": round(share, 3),
                 **({"peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2)} if cuda else {})}
     except torch.cuda.OutOfMemoryError:
         opt.zero_grad(set_to_none=True)

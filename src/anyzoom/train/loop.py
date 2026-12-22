@@ -39,7 +39,7 @@ from ..data.augment import render
 from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
 from ..model.mae import MAE
-from ..model.vit import build_encoder, check_rope
+from ..model.vit import build_encoder, check_rope, patchify
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
@@ -109,6 +109,17 @@ def micro_batches(loader: DataLoader):
         if len(parts) == n:
             yield PinnedBatches.join(parts)
             parts = []
+
+
+def inputs(batch: dict, device) -> list[dict]:
+    """The model's input for a batch: its groups of equal shape on `device`, rendered (data/augment.py)."""
+    out = []
+    for g in batch.get("groups", [batch]):
+        raw = g["image"][:, 0].to(device, non_blocking=True)
+        patch = g["patch"].tolist()
+        out.append({"image": render(raw, g["augment"])[:, None], "has_data": patchify((raw > 0)[:, None], patch)[0].any(-1),
+                    "patch": patch, **{k: g[k].to(device, non_blocking=True) for k in ("spacing_um", "level", "modality")}})
+    return out
 
 
 def main(config: str | list, overrides: list[str], print_run_dir: bool = False, print_config: bool = False) -> int:
@@ -264,19 +275,16 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             batch = next(it)
             wait_log += time.monotonic() - t0
             reuse.add(batch["block"])
-            x = render(batch["image"][:, 0].to(device, non_blocking=True), batch["augment"])[:, None]
-            sp = batch["spacing_um"].to(device, non_blocking=True)
-            lv = batch["level"].to(device, non_blocking=True)
-            md = batch["modality"].to(device, non_blocking=True)
+            groups = inputs(batch, device)
             # masks and modality dropout: a function of the seed and the first sample of this pass
             torch.manual_seed((cfg.train.seed << 40) + step * global_batch + (rank * accumulate + a) * micro)
             sync = contextlib.nullcontext() if not ddp or a == accumulate - 1 else net.no_sync()
             with sync:
                 with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                    loss, info = net(x, sp, lv, md, batch["patch"].tolist())
+                    loss, info = net(groups)
                 (loss / accumulate).backward()
             total += loss.detach() / accumulate
-            n_log += x.shape[0]
+            n_log += len(batch["block"])
         gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
         step += 1

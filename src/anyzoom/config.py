@@ -116,6 +116,9 @@ class GeometryConfig:
     # Crop and patch are in thin-first order: for planes and slabs the first axis is the one normal to the view.
     crop: list[int] = field(default_factory=lambda: [16, 128, 128])
     patch: list[int] = field(default_factory=lambda: [4, 8, 8])
+    # Smallest and largest crop with `data.batching: packed`, thin axis first. Empty: the size of `crop`.
+    low: list[int] = field(default_factory=list)
+    high: list[int] = field(default_factory=list)
     # Block template stored in the pool for this geometry, thin axis first. Empty: derived by `DataConfig.template`.
     block: list[int] = field(default_factory=list)
 
@@ -128,10 +131,14 @@ class GeometryConfig:
 @dataclass
 class DataConfig:
     geometries: list[GeometryConfig] = field(default_factory=lambda: [
-        GeometryConfig("plane", 0.3, [1, 256, 256], [1, 8, 8]),
-        GeometryConfig("slab", 0.5, [16, 128, 128], [4, 8, 8]),
-        GeometryConfig("cube", 0.2, [80, 80, 80], [8, 8, 8]),
+        GeometryConfig("plane", 0.3, [1, 256, 256], [1, 8, 8], [1, 64, 64], [1, 256, 256]),
+        GeometryConfig("slab", 0.5, [16, 128, 128], [4, 8, 8], [4, 64, 64], [32, 256, 256]),
+        GeometryConfig("cube", 0.2, [80, 80, 80], [8, 8, 8], [32, 32, 32], [80, 80, 80]),
     ])
+    # fixed: one geometry per batch, with its `crop` and `patch`. packed: every batch holds all geometries, each sample has
+    # its own crop size between `low` and `high`, and the patch follows from its voxel size (data/shapes.py).
+    batching: str = "fixed"
+    max_tokens: int = 1024  # per sample, with packed batches
     # Source voxels per crop voxel, log-uniform and the same on every axis. At least 1: a crop is never upsampled.
     zoom: list[float] = field(default_factory=lambda: [1.0, 2.0])
     # window: a random display window per crop. acquisition: log intensity relative to the tissue of its slab or scan.
@@ -169,6 +176,8 @@ class DataConfig:
     def validate(self) -> None:
         if not 1.0 <= self.zoom[0] <= self.zoom[1]:
             raise ValueError(f"data.zoom must satisfy 1 <= low <= high, got {self.zoom}; below 1 a crop is upsampled")
+        if self.batching not in ("fixed", "packed"):
+            raise ValueError(f"data.batching must be fixed or packed, not {self.batching!r}")
         if self.normalization not in ("window", "acquisition"):
             raise ValueError(f"data.normalization must be window or acquisition, not {self.normalization!r}")
         names = [g.name for g in self.geometries]
@@ -182,6 +191,11 @@ class DataConfig:
                 raise ValueError(f"geometry {g.name!r}: crop {g.crop} is not a multiple of patch {g.patch}")
             if any(b < c for b, c in zip(block, g.crop)):
                 raise ValueError(f"geometry {g.name!r}: block {block} is smaller than crop {g.crop}")
+            if self.batching == "packed":
+                from .data.shapes import crop_shapes
+                if not crop_shapes(g, block, [8, 8, 8], self.max_tokens):
+                    raise ValueError(f"geometry {g.name!r}: no crop from {g.low or g.crop} to {g.high or g.crop} has at "
+                                     f"most {self.max_tokens} tokens")
 
 
 @dataclass
@@ -197,6 +211,13 @@ class ModelConfig:
     rope_min_um: float = 16.0
     rope_max_um: float = 410000.0
     rope_voxel_um: list[float] = field(default_factory=lambda: [0.34, 1600.0])
+    # per_shape: one embedding and one prediction layer per patch shape. shared: one kernel of 8 x 8 x 8 voxels for all
+    # shapes (model/vit.py, SharedPatch); needed for packed batches, whose patch shapes are not known in advance.
+    patch_embed: str = "per_shape"
+    # How samples with different token counts share a pass. groups: a batch per count. mask: rows of about pack_tokens
+    # tokens with a block-diagonal attention mask. The result is the same, the speed is not (anyzoom bench model).
+    attention: str = "groups"
+    pack_tokens: int = 1024
     decoder_dim: int = 384
     decoder_depth: int = 4
     mask_ratio: float = 0.75
@@ -254,7 +275,8 @@ class Config:
     run: RunConfig = field(default_factory=RunConfig)
 
     # sections and keys left out of the hash
-    _UNHASHED = {"storage": None, "run": None, "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
+    _UNHASHED = {"storage": None, "run": None, "model": {"attention", "pack_tokens"},  # these change the speed only
+                 "sources": {"mirror_root", "use_mirror", "mirror_report", "fetch_mode",
                  "fetch_workers", "client_timeout_s", "client_fallback_direct", "s3_base", "channel",
                  "channel_bind", "channel_port", "channel_allowed_prefixes", "channel_tls_cert", "channel_tls_key"},
                  "train": {"num_workers", "log_every", "ckpt_every_s", "keep_ckpts", "compile", "max_batch_per_gpu"},
@@ -347,6 +369,8 @@ def load_config(path: str | os.PathLike | list | None = None, overrides: list[st
     cfg = _build(Config, data, "")
     cfg.storage.validate()
     cfg.data.validate()
+    if cfg.data.batching == "packed" and cfg.model.patch_embed != "shared":
+        raise ValueError("data.batching=packed needs model.patch_embed=shared, because the patch shapes follow from the data")
     return cfg
 
 

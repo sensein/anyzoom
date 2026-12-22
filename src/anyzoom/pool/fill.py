@@ -269,8 +269,10 @@ class Sampler:
                 continue
             _, pyr = self.pyramid(asset)
             thin = rng.randrange(3) if geom.oriented else 0
-            # A level smaller than the crop would need padding, which waits for variable token counts (issue 15).
-            top = coarsest_fitting_level(pyr, orient_shape(geom.crop, thin))
+            # Packed batches take smaller crops from a level that does not hold a full one, and pad one down to half of
+            # the smallest crop. Runs with fixed crops leave such blocks out.
+            need = [math.ceil(n / 2) for n in geom.low] or geom.crop
+            top = coarsest_fitting_level(pyr, orient_shape(need, thin))
             if top < 0:
                 continue
             finest = max(pyr.levels[0].voxel_um)
@@ -305,7 +307,7 @@ class Sampler:
         if spare is not None:
             return spare
         raise ValueError(f"{s.name}: 32 draws gave no asset with {'tissue and ' if want_tissue else ''}room for a "
-                         f"{geom.name} crop {geom.crop}")
+                         f"{geom.name} crop {geom.low or geom.crop}")
 
     def read(self, asset: Asset, level: int, lo, hi) -> np.ndarray:
         group, pyr = self.pyramid(asset)

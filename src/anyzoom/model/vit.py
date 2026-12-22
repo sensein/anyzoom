@@ -39,6 +39,54 @@ def patchify(x: torch.Tensor, patch) -> tuple[torch.Tensor, tuple[int, int, int]
     return t.reshape(b, gz * gy * gx, c * pz * py * px), (gz, gy, gx)
 
 
+BASE = 8  # voxels along each axis of the shared patch kernel
+
+
+class SharedPatch(nn.Module):
+    """One kernel of 8 x 8 x 8 voxels for every patch shape of 1, 2, 4 or 8 voxels per axis.
+
+    A patch of fewer voxels is treated as if each voxel were repeated until there are eight. For an axis with twice the
+    voxel size and half the patch this is the same piece of tissue, so shapes share what they learn, and a shape that is
+    rare in training still has a trained kernel. A small vector per axis and size, which starts at zero, tells the shapes
+    apart: a plane repeated eight times is not a cube.
+    """
+
+    def __init__(self, dim: int, reverse: bool = False):
+        super().__init__()
+        self.reverse = reverse  # tokens to voxels
+        self.linear = nn.Linear(dim, BASE**3) if reverse else nn.Linear(BASE**3, dim)
+        self.size = None if reverse else nn.Parameter(torch.zeros(3, int(math.log2(BASE)) + 1, dim))
+
+    def forward(self, x: torch.Tensor, patch) -> torch.Tensor:
+        p = [int(v) for v in patch]
+        if any(v < 1 or BASE % v for v in p):
+            raise ValueError(f"patch {tuple(p)}: every side must be 1, 2, 4 or 8 voxels")
+        blocks = [p[0], BASE // p[0], p[1], BASE // p[1], p[2], BASE // p[2]]
+        w, b = self.linear.weight, self.linear.bias
+        if self.reverse:  # the mean over the repeats of a voxel
+            w = w.reshape(*blocks, -1).mean((1, 3, 5)).flatten(0, 2)
+            return F.linear(x, w, b.reshape(blocks).mean((1, 3, 5)).flatten())
+        w = w.reshape(-1, *blocks).sum((2, 4, 6)).flatten(1)
+        return F.linear(x, w, b + sum(self.size[ax, int(math.log2(v))] for ax, v in enumerate(p)))
+
+
+class PatchLayers(nn.ModuleDict):
+    """One linear layer per patch shape."""
+
+    def __init__(self, dim: int, patches: list, reverse: bool = False):
+        sizes = {patch_key(p): int(math.prod(p)) for p in patches}
+        super().__init__({k: nn.Linear(dim, n) if reverse else nn.Linear(n, dim) for k, n in sizes.items()})
+
+    def forward(self, x: torch.Tensor, patch) -> torch.Tensor:
+        return self[patch_key(patch)](x)
+
+
+def patch_layer(kind: str, dim: int, patches: list, reverse: bool = False) -> nn.Module:
+    if kind == "shared":
+        return SharedPatch(dim, reverse)
+    return PatchLayers(dim, patches, reverse)
+
+
 def token_centres_um(grid, patch, spacing_um: torch.Tensor) -> torch.Tensor:
     """(B, N, 3) physical centre of each token, z y x, in micrometres. spacing_um: (B, 3)."""
     dev = spacing_um.device
@@ -124,11 +172,11 @@ class Attention(nn.Module):
         self.proj = nn.Linear(dim, dim)
         self.rope = rope
 
-    def forward(self, x: torch.Tensor, ang: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, ang: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
         b, n, d = x.shape
         q, k, v = self.qkv(x).reshape(b, n, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)
         q, k = self.rope.rotate(q, ang), self.rope.rotate(k, ang)
-        out = F.scaled_dot_product_attention(q, k, v)
+        out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         return self.proj(out.transpose(1, 2).reshape(b, n, d))
 
 
@@ -144,14 +192,84 @@ class Block(nn.Module):
         if conditioned:  # per-block offset to the shared modulation (adaLN-single, as in PixArt-alpha)
             self.ada_bias = nn.Parameter(torch.zeros(6 * dim))
 
-    def forward(self, x: torch.Tensor, ang: torch.Tensor, mod: torch.Tensor | None) -> torch.Tensor:
-        """mod: (B, 6 * dim) shared modulation from the conditioning vector, or None."""
+    def forward(self, x: torch.Tensor, ang: torch.Tensor, mod: torch.Tensor | None, mask: torch.Tensor | None = None,
+                sample: torch.Tensor | None = None) -> torch.Tensor:
+        """mod: (B, 6 * dim) shared modulation from the conditioning vector, or None. In packed sequences `sample` gives
+        the row of `mod` for each token and `mask` which tokens attend to each other."""
         if not self.conditioned:
-            x = x + self.attn(self.norm1(x), ang)
+            x = x + self.attn(self.norm1(x), ang, mask)
             return x + self.mlp(self.norm2(x))
-        s1, c1, g1, s2, c2, g2 = (mod + self.ada_bias)[:, None].chunk(6, -1)
-        x = x + (1 + g1) * self.attn(self.norm1(x) * (1 + c1) + s1, ang)
+        parts = (mod + self.ada_bias).chunk(6, -1)
+        s1, c1, g1, s2, c2, g2 = (p[:, None] if sample is None else p[sample] for p in parts)
+        x = x + (1 + g1) * self.attn(self.norm1(x) * (1 + c1) + s1, ang, mask)
         return x + (1 + g2) * self.mlp(self.norm2(x) * (1 + c2) + s2)
+
+
+def pack(counts: list[int], length: int) -> list[list[int]]:
+    """Put sequences of the given lengths into rows of at most `length` tokens (or the longest), longest first."""
+    length = max(length, *counts)
+    rows, room = [], []
+    for i in sorted(range(len(counts)), key=lambda i: -counts[i]):
+        for r, left in enumerate(room):
+            if counts[i] <= left:
+                rows[r].append(i)
+                room[r] -= counts[i]
+                break
+        else:
+            rows.append([i])
+            room.append(length - counts[i])
+    return rows
+
+
+def run_blocks(blocks, rope: PhysicalRoPE, tokens: list[torch.Tensor], pos: list[torch.Tensor],
+               mods: list[torch.Tensor] | None, attention: str = "groups", length: int = 1024) -> list[torch.Tensor]:
+    """Transformer blocks over samples with different token counts. Attention stays within a sample.
+
+    `tokens`, `pos` and `mods` hold (b, n, ...) for each group of samples with the same count. With `groups`, samples of
+    one count form a batch of their own. With `mask`, all samples are packed into rows of about `length` tokens, and a
+    block-diagonal mask separates them.
+    """
+    shapes = [t.shape[:2] for t in tokens]
+    if attention == "groups" or len(tokens) == 1:
+        out: list = [None] * len(tokens)
+        for n in sorted({s[1] for s in shapes}):
+            same = [i for i, s in enumerate(shapes) if s[1] == n]
+            x = torch.cat([tokens[i] for i in same])
+            ang = rope.angles(torch.cat([pos[i] for i in same]))
+            mod = torch.cat([mods[i] for i in same]) if mods is not None else None
+            for blk in blocks:
+                x = blk(x, ang, mod)
+            for i, part in zip(same, x.split([shapes[i][0] for i in same])):
+                out[i] = part
+        return out
+    counts = [n for b, n in shapes for _ in range(b)]
+    start = [0]
+    for n in counts:
+        start.append(start[-1] + n)
+    rows = pack(counts, length)
+    width = max(sum(counts[i] for i in row) for row in rows)
+    take = torch.full((len(rows), width), start[-1])  # where each place of a row comes from; the last index is padding
+    sample = torch.full((len(rows), width), -1)
+    for r, row in enumerate(rows):
+        at = 0
+        for i in row:
+            take[r, at:at + counts[i]] = torch.arange(start[i], start[i + 1])
+            sample[r, at:at + counts[i]] = i
+            at += counts[i]
+    back = torch.empty(start[-1] + 1, dtype=torch.long)
+    back[take.flatten()] = torch.arange(take.numel())
+    dev = tokens[0].device
+    take, sample, back = (t.to(dev, non_blocking=True) for t in (take, sample, back[:-1]))
+    flat = torch.cat([t.flatten(0, 1) for t in tokens])
+    places = torch.cat([p.flatten(0, 1) for p in pos])
+    x = torch.cat([flat, flat.new_zeros(1, flat.shape[1])])[take]
+    ang = rope.angles(torch.cat([places, places.new_zeros(1, 3)])[take])
+    mask = (sample[:, :, None] == sample[:, None, :])[:, None]
+    mod = torch.cat(mods) if mods is not None else None
+    for blk in blocks:
+        x = blk(x, ang, mod, mask, sample.clamp_min(0))
+    x = x.flatten(0, 1)[back]
+    return [part.reshape(b, n, -1) for part, (b, n) in zip(x.split([b * n for b, n in shapes]), shapes)]
 
 
 class Conditioning(nn.Module):
@@ -175,12 +293,14 @@ class Conditioning(nn.Module):
 class ViTEncoder(nn.Module):
     def __init__(self, dim: int, depth: int, heads: int, patches: list, n_modalities: int = 8,
                  conditioning: bool = True, modality_dropout: float = 0.3, rope_min_um: float = 16.0,
-                 rope_max_um: float = 410000.0, in_chans: int = 1):
+                 rope_max_um: float = 410000.0, patch_embed: str = "per_shape", attention: str = "groups",
+                 pack_tokens: int = 1024):
         super().__init__()
         self.dim = dim
+        self.patch_embed, self.attention, self.pack_tokens = patch_embed, attention, pack_tokens
         self.conditioning = conditioning
         self.rope_min_um, self.rope_max_um = rope_min_um, rope_max_um
-        self.embed = nn.ModuleDict({patch_key(p): nn.Linear(in_chans * int(math.prod(p)), dim) for p in patches})
+        self.embed = patch_layer(patch_embed, dim, patches)
         self.rope = PhysicalRoPE(dim // heads, rope_min_um, rope_max_um)
         self.cond = Conditioning(dim, n_modalities, modality_dropout) if conditioning else None
         self.blocks = nn.ModuleList([Block(dim, heads, self.rope, conditioning) for _ in range(depth)])
@@ -205,19 +325,19 @@ class ViTEncoder(nn.Module):
             return None
         return self.ada(F.silu(self.cond(spacing_um, level, modality)))
 
-    def forward_tokens(self, tokens: torch.Tensor, pos_um: torch.Tensor, mod: torch.Tensor | None) -> torch.Tensor:
-        ang = self.rope.angles(pos_um)
-        for blk in self.blocks:
-            tokens = blk(tokens, ang, mod)
-        return self.norm(tokens)
+    def forward_tokens(self, tokens: list[torch.Tensor], pos_um: list[torch.Tensor],
+                       mods: list[torch.Tensor] | None) -> list[torch.Tensor]:
+        """Tokens (b, n, dim) of each group of equal shape, through all blocks."""
+        return [self.norm(t) for t in run_blocks(self.blocks, self.rope, tokens, pos_um, mods, self.attention,
+                                                 self.pack_tokens)]
 
     def forward(self, x: torch.Tensor, spacing_um: torch.Tensor, level: torch.Tensor, modality: torch.Tensor,
                 patch) -> tuple[torch.Tensor, tuple[int, int, int]]:
         """Encode a whole crop. Returns tokens (B, N, dim) and the token grid."""
         raw, grid = patchify(x, patch)
-        tokens = self.embed[patch_key(patch)](raw)
+        cond = self.condition(spacing_um, level, modality)
         pos = token_centres_um(grid, patch, spacing_um)
-        return self.forward_tokens(tokens, pos, self.condition(spacing_um, level, modality)), grid
+        return self.forward_tokens([self.embed(raw, patch)], [pos], None if cond is None else [cond])[0], grid
 
 
 def build_encoder(model_cfg, patches: list) -> ViTEncoder:
@@ -227,4 +347,5 @@ def build_encoder(model_cfg, patches: list) -> ViTEncoder:
     heads = model_cfg.heads or heads
     return ViTEncoder(dim, depth, heads, patches, n_modalities=len(model_cfg.modalities),
                       conditioning=model_cfg.conditioning, modality_dropout=model_cfg.modality_dropout,
-                      rope_min_um=model_cfg.rope_min_um, rope_max_um=model_cfg.rope_max_um)
+                      rope_min_um=model_cfg.rope_min_um, rope_max_um=model_cfg.rope_max_um,
+                      patch_embed=model_cfg.patch_embed, attention=model_cfg.attention, pack_tokens=model_cfg.pack_tokens)
