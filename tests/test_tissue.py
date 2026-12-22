@@ -90,8 +90,11 @@ def test_blocks_are_placed_in_tissue(sampler, tmp_path):
     assert len(list((tmp_path / "masks").glob("*.npz"))) == 1
     again = MaskStore(tmp_path / "masks").get("u/", None, None, "lightsheet")  # read from disk, not computed
     assert (again.array() == sampler.masks.get("u/", None, None, "lightsheet").array()).all()
+    stats = sampler.masks.get("u/", None, None, "lightsheet").stats
+    assert again.stats == stats and stats[1] > 0
     block, meta = sampler.sample((0, 0, 0, 0))[0]
     assert list(block.shape) == meta["shape"]
+    assert meta["log_stats"] == [round(v, 4) for v in stats]  # for data.normalization: acquisition
 
 
 def test_blocks_without_data_are_not_placed(sampler):

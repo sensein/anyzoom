@@ -107,6 +107,12 @@ def draw_region(shape, crop, zoom, rng: np.random.Generator) -> tuple[list[int],
     return origin, region
 
 
+def _resample(t: torch.Tensor, crop) -> torch.Tensor:
+    if crop[0] == 1:  # a plane: resample in 2-D
+        return F.interpolate(t[None], size=tuple(crop[1:]), mode="bilinear", align_corners=False)[0]
+    return F.interpolate(t[None, None], size=tuple(crop), mode="trilinear", align_corners=False)[0, 0]
+
+
 def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis: str | None, zoom,
                rng: np.random.Generator) -> tuple[torch.Tensor, np.ndarray]:
     """Crop and resample one z, y, x block. Returns the crop and its voxel size in um, both thin axis first."""
@@ -117,10 +123,12 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
     sub = x[tuple(slice(o, o + r) for o, r in zip(origin, region))]
     t = torch.from_numpy(np.ascontiguousarray(sub).astype(np.float32))
     if list(t.shape) != list(crop):
-        if crop[0] == 1:  # a plane: resample in 2-D
-            t = F.interpolate(t[None], size=tuple(crop[1:]), mode="bilinear", align_corners=False)[0]
-        else:
-            t = F.interpolate(t[None, None], size=tuple(crop), mode="trilinear", align_corners=False)[0, 0]
+        data = (t != 0).float()
+        full = bool(data.all())
+        t = _resample(t, crop)
+        if not full:  # do not mix no-data (0) into its neighbours
+            share = _resample(data, crop)
+            t = torch.where(share > 0.5, t / share.clamp_min(0.5), torch.zeros_like(t))
     return t, vox * np.array(region) / np.array(crop)
 
 
@@ -130,6 +138,11 @@ def step_geometries(weights, seed: int, start: int, n: int) -> np.ndarray:
     u = [np.random.default_rng([seed, 1, chunk]).random(4096) for chunk in range(start // 4096, (start + n - 1) // 4096 + 1)]
     u = np.concatenate(u)[start % 4096:start % 4096 + n]
     return np.minimum(np.searchsorted(edges, u, side="right"), len(edges) - 1)
+
+
+def _voxel(meta: dict) -> list[float]:
+    """A block's voxel size with the thin axis first."""
+    return [meta["voxel_um"][i] for i in ORIENTATIONS[meta["thin_axis"] or "z"]]
 
 
 class _Crops:
@@ -166,7 +179,9 @@ class _Crops:
     def sample(self, block: np.ndarray, meta: dict, g, rng: np.random.Generator) -> tuple:
         t, vox = crop_block(block, np.asarray(meta["voxel_um"]), g.crop, meta["thin_axis"], self.data.zoom, rng)
         modality = meta.get("modality", "unknown")
-        t = augment(t, modality, self.data.augment, rng) if self.augmented else t
+        if self.augmented:
+            level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
+            t = augment(t, modality, self.data.augment, rng, level, meta.get("log_stats"), self.data.normalization)
         return t, vox, meta["level"], self._mod(modality), block_id(meta)
 
     @staticmethod

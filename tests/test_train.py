@@ -29,7 +29,7 @@ def _pool(root, n=12):
     for i in range(n):
         w.add(rng.integers(0, 4000, (16, 48, 48), dtype=np.uint16),
               {"geometry": ("plane", "slab")[i % 2], "thin_axis": "z", "dataset": "d", "modality": "mri",
-               "level": i % 3, "voxel_um": [50.0, 50.0, 50.0],
+               "level": i % 3, "voxel_um": [50.0, 50.0, 50.0], "log_stats": [7.4, 0.8],
                "license": "spdx:CC-BY-4.0"})
     w.close()
 
@@ -76,8 +76,18 @@ def test_train_stop_resume_done(tmp_path):
     assert rd2 != rd  # batch size is in the hash, so it is a new run
 
 
+def test_acquisition_normalization_trains(tmp_path):
+    _pool(tmp_path)
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(SMOKE.format(root=tmp_path, samples=8))
+    a, b = (loop.run_dir(loop.load_config(str(cfg), [f"data.normalization={n}"])) for n in ("window", "acquisition"))
+    assert a != b  # another normalization is another run
+    assert loop.main(str(cfg), ["data.normalization=acquisition"]) == 0
+    assert (b / "encoder.pt").exists()
+
+
 def test_blocks_outside_the_license_rule_are_skipped(tmp_path, monkeypatch):
-    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, modality, cfg, rng: t)
+    monkeypatch.setattr("anyzoom.data.dataset.augment", lambda t, *_: t)
     from anyzoom.config import DataConfig, GeometryConfig
     from anyzoom.data.dataset import PoolBatches
 

@@ -27,7 +27,7 @@ import zarr
 
 from ..sources.ngff import Pyramid
 
-VERSION = 1  # part of the file name; raise it when the rule changes
+VERSION = 2  # part of the file name; raise it when the rule changes
 TARGET_UM = 100.0
 MAX_READ_VOXELS = 200_000_000
 MAX_MASK_VOXELS = 25_000_000
@@ -113,6 +113,15 @@ def _halve(v: np.ndarray) -> np.ndarray:
     return v
 
 
+def log_stats(x: np.ndarray) -> tuple[float, float] | None:
+    """Median, and half the distance between the 16th and 84th percentile, of log1p intensity (one standard deviation
+    for a normal distribution)."""
+    if x.size < 8:
+        return None
+    lo, mid, hi = np.percentile(np.log1p(x[:: max(1, x.size // 1_000_000)].astype(np.float64)), [16, 50, 84])
+    return float(mid), float(max((hi - lo) / 2, 1e-3))
+
+
 @dataclass
 class Mask:
     """Tissue, and voxels that hold data at all (0 is no data), packed to bits."""
@@ -122,11 +131,13 @@ class Mask:
     data_bits: np.ndarray
     fraction: float  # tissue over all voxels
     data_fraction: float  # voxels with data over all voxels
+    stats: tuple[float, float] | None = None  # median and robust scale of log1p intensity in tissue
 
     @classmethod
-    def pack(cls, tissue: np.ndarray, data: np.ndarray) -> Mask:
+    def pack(cls, tissue: np.ndarray, v: np.ndarray) -> Mask:
+        data = v > 0
         return cls(tuple(tissue.shape), np.packbits(tissue), np.packbits(data), float(tissue.mean()),
-                   float(data.mean()))
+                   float(data.mean()), log_stats(v[tissue]))
 
     def _unpack(self, bits: np.ndarray) -> np.ndarray:
         return np.unpackbits(bits, count=int(np.prod(self.shape))).reshape(self.shape).astype(bool)
@@ -189,7 +200,7 @@ class MaskStore:
         try:
             with np.load(path) as d:
                 return Mask(tuple(int(n) for n in d["shape"]), d["bits"], d["data_bits"], float(d["fraction"]),
-                            float(d["data_fraction"]))
+                            float(d["data_fraction"]), tuple(float(x) for x in d["stats"]) if d["stats"].size else None)
         except (OSError, ValueError, KeyError):
             return None  # written by a job that was killed; compute it again
 
@@ -202,12 +213,13 @@ class MaskStore:
         v = np.asarray(group[lv.path][index]).reshape(pyr.spatial_shape(level))
         while v.size > MAX_MASK_VOXELS:
             v = _halve(v)
-        mask = Mask.pack(tissue_mask(v, modality), v > 0)
+        mask = Mask.pack(tissue_mask(v, modality), v)
         path = self._path(url)
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(f".{path.stem}.{os.getpid()}.tmp.npz")
             np.savez_compressed(tmp, shape=np.array(mask.shape), bits=mask.bits, data_bits=mask.data_bits,
-                                fraction=mask.fraction, data_fraction=mask.data_fraction)
+                                fraction=mask.fraction, data_fraction=mask.data_fraction,
+                                stats=np.array(mask.stats or ()))
             os.replace(tmp, path)
         return mask

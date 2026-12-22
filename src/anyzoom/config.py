@@ -134,6 +134,8 @@ class DataConfig:
     ])
     # Source voxels per crop voxel, log-uniform and the same on every axis. At least 1: a crop is never upsampled.
     zoom: list[float] = field(default_factory=lambda: [1.0, 2.0])
+    # window: a random display window per crop. acquisition: log intensity relative to the tissue of its slab or scan.
+    normalization: str = "window"
     crops_per_block: int = 16
     min_pool_shards: int = 4  # trainers wait until the pool has this many shards
     # A file from `anyzoom pin` that names pool shards. Training then reads only these, sample i depends on the seed and
@@ -141,7 +143,11 @@ class DataConfig:
     shard_list: str = ""
     augment: dict[str, Any] = field(default_factory=lambda: {
         "log_prob": 0.5, "window_lo": [0.5, 5.0], "window_hi": [95.0, 99.9], "gamma": [0.5, 2.0],
-        "quantize8_prob": 0.3, "noise_sigma": [0.01, 0.4], "bias_prob": 0.3, "bias_sigma": 0.2,
+        "quantize8_prob": 0.3, "bias_prob": 0.3, "bias_sigma": 0.2, "bias_contrast": 1.5,
+        "seam_prob": 0.15, "seam_step": 0.5,
+        # noise in log units at level 0, divided by noise_per_level for every doubling of the voxel size, and at most
+        # noise_contrast times the contrast of the crop
+        "noise_prob": 0.7, "noise_contrast": 0.7, "noise_sigma": [0.06, 0.4], "noise_per_level": 1.7, "noise_floor": 0.011,
         "missing_prob": 0.05, "invert_prob": 0.5, "monotone_prob": 0.3,
         "invert_modalities": ["ct", "mri", "xray"],
     })
@@ -163,6 +169,8 @@ class DataConfig:
     def validate(self) -> None:
         if not 1.0 <= self.zoom[0] <= self.zoom[1]:
             raise ValueError(f"data.zoom must satisfy 1 <= low <= high, got {self.zoom}; below 1 a crop is upsampled")
+        if self.normalization not in ("window", "acquisition"):
+            raise ValueError(f"data.normalization must be window or acquisition, not {self.normalization!r}")
         names = [g.name for g in self.geometries]
         if len(set(names)) != len(names):
             raise ValueError(f"data.geometries: names must be unique, got {names}")
