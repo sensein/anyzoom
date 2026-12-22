@@ -11,7 +11,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install (CPU torch for the tests)
         run: |
-          uv sync --locked --group dev --extra export --extra nifti --extra references
+          uv sync --locked --group dev --extra export --extra nifti --extra references --extra figures
           uv pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: uv run --no-sync ruff check src tests
       - run: uv run --no-sync pytest -q -n auto --durations=10

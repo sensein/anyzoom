@@ -11,7 +11,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from .masked import error, make_mask, mean_loss, targets
+from .masked import error, filled_in, make_mask, mean_loss, targets
 from .vit import Block, Markers, PhysicalRoPE, ViTEncoder, patch_layer, patchify, run_blocks, token_centres_um, token_rows
 
 
@@ -23,6 +23,7 @@ class MAE(nn.Module):
         self.mask_ratio = mask_ratio
         self.norm_pix_loss = norm_pix_loss
         self.context_concentration = context_concentration
+        self.keep_images = False  # also return `images` (`filled_in`) for the first crop of each group
         self.context_mark = nn.Parameter(torch.zeros(decoder_dim))  # added to the tokens of a context crop
         self.marker = Markers(len(encoder.marker.weight) - 1, decoder_dim)
         dheads = max(1, decoder_dim // 64)
@@ -107,14 +108,17 @@ class MAE(nn.Module):
         poss = [torch.cat([p.pos for p in crops], 1) for crops in parts]
         full = run_blocks(self.dec_blocks, self.dec_rope, full, poss, None, enc.attention, enc.pack_tokens)
 
-        losses, counted, n_tokens, n_visible = [], [], 0, 0
+        losses, counted, n_tokens, n_visible, images = [], [], 0, 0, []
         for x, crops in zip(full, parts):
             errors, hiddens, states = [], [], []
             for p, t in zip(crops, self.dec_norm(x).split([p.n for p in crops], 1)):
                 hidden = torch.ones(p.b, p.n, device=p.raw.device, dtype=torch.bool).scatter_(1, p.keep, False)
                 hiddens.append(hidden if p.has_data is None else hidden & p.has_data)
                 states.append((t, hiddens[-1]))
-                errors.append(error(self.pred(t, p.patch), targets(p.raw, self.norm_pix_loss)))
+                pred = self.pred(t, p.patch)
+                if self.keep_images and p is crops[0]:
+                    images.append(filled_in(pred, p.raw, hidden, p.grid, p.patch, self.norm_pix_loss))
+                errors.append(error(pred, targets(p.raw, self.norm_pix_loss)))
                 n_tokens += p.b * p.n
                 n_visible += p.keep.numel()
             if views is not None:
@@ -124,7 +128,8 @@ class MAE(nn.Module):
             counted.append(hidden.any(1))
         b = sum(len(x) for x in losses)
         return mean_loss(losses, counted), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1),
-                                            "each": [(x.detach(), ok) for x, ok in zip(losses, counted)]}
+                                            "each": [(x.detach(), ok) for x, ok in zip(losses, counted)],
+                                            **({"images": images} if images else {})}
 
 
 class _Part:

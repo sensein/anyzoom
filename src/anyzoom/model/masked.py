@@ -54,6 +54,22 @@ def mean_loss(losses: list[torch.Tensor], counted: list[torch.Tensor]) -> torch.
     return torch.cat(losses).sum() / torch.cat(counted).sum().clamp_min(1)
 
 
+def unpatchify(tokens: torch.Tensor, grid, patch) -> torch.Tensor:
+    """Patches (b, n, voxels) of one channel as images (b, 1, D, H, W), the inverse of `patchify`."""
+    b, (gz, gy, gx), (pz, py, px) = len(tokens), grid, (int(p) for p in patch)
+    return tokens.reshape(b, gz, gy, gx, pz, py, px).permute(0, 1, 4, 2, 5, 3, 6).reshape(b, 1, gz * pz, gy * py, gx * px)
+
+
+def filled_in(pred: torch.Tensor, raw: torch.Tensor, hidden: torch.Tensor, grid, patch, normalize: bool) -> dict:
+    """For figures: images of what the model saw and of what it saw with the hidden patches as predicted. A prediction of
+    normalized patches gets the true mean and contrast of each patch, which the model does not predict."""
+    if normalize:
+        pred = pred.float() * (raw.var(-1, keepdim=True, unbiased=False) + 1e-6).sqrt() + raw.mean(-1, keepdim=True)
+    h = hidden[..., None]
+    return {"visible": unpatchify(torch.where(h, torch.nan, raw), grid, patch),
+            "filled": unpatchify(torch.where(h, pred.float(), raw), grid, patch)}
+
+
 def to_voxels(tokens: torch.Tensor, grid, patch) -> torch.Tensor:
     """A value per patch (b, n) as one per voxel, (b, 1, D, H, W)."""
     x = tokens.reshape(-1, 1, *grid)
@@ -73,11 +89,12 @@ class DenseMIM(nn.Module):
         super().__init__()
         self.encoder, self.decoder = encoder, decoder
         self.mask_ratio, self.norm_pix_loss = mask_ratio, norm_pix_loss
+        self.keep_images = False  # also return `images` (`filled_in`) for each group
 
     def forward(self, groups: list[dict], mask_ratio: float | None = None) -> tuple[torch.Tensor, dict]:
         """Groups of samples of one shape, as for `MAE.forward`, without `context`."""
         ratio = self.mask_ratio if mask_ratio is None else mask_ratio
-        losses, counted, n_tokens, n_visible = [], [], 0, 0
+        losses, counted, n_tokens, n_visible, images = [], [], 0, 0, []
         for g in groups:
             if g.get("channels"):
                 raise ValueError("this model has one input channel")
@@ -91,11 +108,15 @@ class DenseMIM(nn.Module):
             pred = self.decoder(self.encoder(g, visible), g, visible)
             if g.get("has_data") is not None:
                 hidden = hidden & g["has_data"]
-            e = error(patchify(pred, g["patch"])[0], targets(raw, self.norm_pix_loss))
+            pred = patchify(pred, g["patch"])[0]
+            if self.keep_images:
+                images.append(filled_in(pred, raw, hidden, grid, g["patch"], self.norm_pix_loss))
+            e = error(pred, targets(raw, self.norm_pix_loss))
             losses.append((e * hidden).sum(1) / hidden.sum(1).clamp_min(1))
             counted.append(hidden.any(1))
             n_tokens += b * n
             n_visible += keep.numel()
         b = sum(len(x) for x in losses)
         return mean_loss(losses, counted), {"tokens": round(n_tokens / b, 1), "visible": round(n_visible / b, 1),
-                                            "each": [(x.detach(), ok) for x, ok in zip(losses, counted)]}
+                                            "each": [(x.detach(), ok) for x, ok in zip(losses, counted)],
+                                            **({"images": images} if images else {})}

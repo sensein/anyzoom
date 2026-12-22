@@ -90,6 +90,19 @@ def _load(path: Path, model: torch.nn.Module, opt: torch.optim.Optimizer) -> dic
     return extra
 
 
+def load_model(path: Path, model: torch.nn.Module) -> int:
+    """The weights of a checkpoint without the optimizer, on one process. Returns the step."""
+    if path.suffix == ".pt":
+        state = torch.load(path, map_location="cpu", weights_only=False)
+        model.load_state_dict(state["model"])
+        return state["step"]
+    import torch.distributed.checkpoint as dcp
+    tensors = {f"model/{k}": v for k, v in model.state_dict().items()}
+    dcp.load(tensors, checkpoint_id=path, no_dist=True)
+    model.load_state_dict({k.removeprefix("model/"): v for k, v in tensors.items()})
+    return torch.load(path / "extra.pt", map_location="cpu", weights_only=False)["step"]
+
+
 def load_latest(rd: Path, model: torch.nn.Module, opt: torch.optim.Optimizer, log) -> dict | None:
     """Continue from the newest checkpoint that can be read. Returns what was saved as `extra`."""
     from torch.distributed.checkpoint.api import CheckpointException  # not an Exception
