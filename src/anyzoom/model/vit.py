@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import functools
 import math
 
 import torch
@@ -165,6 +166,14 @@ class PhysicalRoPE(nn.Module):
         return torch.cat([rot, x[..., r:]], -1)
 
 
+def attend(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, runs: list[tuple[int, int]]) -> torch.Tensor:
+    """Attention within each sample for flat (N, heads, head dim) that hold, for each run (b, n), b samples of n tokens."""
+    sizes = [b * n for b, n in runs]
+    return torch.cat([F.scaled_dot_product_attention(*(t.reshape(b, n, *t.shape[1:]).transpose(1, 2) for t in part))
+                      .transpose(1, 2).reshape(b * n, -1)
+                      for (b, n), *part in zip(runs, q.split(sizes), k.split(sizes), v.split(sizes))])
+
+
 class Attention(nn.Module):
     def __init__(self, dim: int, heads: int, rope: PhysicalRoPE):
         super().__init__()
@@ -173,17 +182,16 @@ class Attention(nn.Module):
         self.proj = nn.Linear(dim, dim)
         self.rope = rope
 
+    def heads_of(self, x: torch.Tensor, ang: tuple) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Rotated queries, rotated keys and values (N, heads, head dim) of flat tokens (N, dim)."""
+        q, k, v = self.qkv(x).reshape(x.shape[0], 3, self.heads, -1).unbind(1)
+        return self.rope.rotate(q, ang), self.rope.rotate(k, ang), v
+
     def forward(self, x: torch.Tensor, ang: tuple, mask: torch.Tensor | None = None,
                 runs: list[tuple[int, int]] | None = None) -> torch.Tensor:
         """x (B, N, dim), or with `runs` a flat (N, dim) that holds, for each run (b, n), b samples of n tokens."""
         if runs is not None:
-            q, k, v = self.qkv(x).reshape(len(x), 3, self.heads, -1).unbind(1)
-            q, k = self.rope.rotate(q, ang), self.rope.rotate(k, ang)
-            sizes = [b * n for b, n in runs]
-            out = [F.scaled_dot_product_attention(*(t.reshape(b, n, *t.shape[1:]).transpose(1, 2) for t in part))
-                   .transpose(1, 2).reshape(b * n, -1)
-                   for (b, n), *part in zip(runs, q.split(sizes), k.split(sizes), v.split(sizes))]
-            return self.proj(torch.cat(out))
+            return self.proj(attend(*self.heads_of(x, ang), runs))
         b, n, d = x.shape
         q, k, v = self.qkv(x).reshape(b, n, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)
         q, k = self.rope.rotate(q, ang), self.rope.rotate(k, ang)
@@ -192,6 +200,8 @@ class Attention(nn.Module):
 
 
 class Block(nn.Module):
+    compiled = False  # `compile_blocks`
+
     def __init__(self, dim: int, heads: int, rope: PhysicalRoPE, conditioned: bool, mlp_ratio: float = 4.0):
         super().__init__()
         self.conditioned = conditioned
@@ -207,12 +217,51 @@ class Block(nn.Module):
                 runs: list[tuple[int, int]] | None = None) -> torch.Tensor:
         """mod: the shared modulation from the conditioning vector, or None: (B, 1, 6 * dim) for samples, or one row per
         token. In packed sequences `mask` gives which tokens attend to each other. For `runs` see `Attention`."""
+        if runs is not None and self.compiled:
+            before, after = _compiled()
+            q, k, v = before(self, x, *ang, mod)
+            return after(self, x, attend(q, k, v, runs), mod)
         if not self.conditioned:
             x = x + self.attn(self.norm1(x), ang, mask, runs)
             return x + self.mlp(self.norm2(x))
         s1, c1, g1, s2, c2, g2 = (mod + self.ada_bias).chunk(6, -1)
         x = x + (1 + g1) * self.attn(self.norm1(x) * (1 + c1) + s1, ang, mask, runs)
         return x + (1 + g2) * self.mlp(self.norm2(x) * (1 + c2) + s2)
+
+
+def _before(blk: Block, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor, mod: torch.Tensor | None):
+    """A block on flat tokens up to its attention."""
+    if mod is None:
+        return blk.attn.heads_of(blk.norm1(x), (cos, sin))
+    s1, c1, *_ = (mod + blk.ada_bias).chunk(6, -1)
+    return blk.attn.heads_of(blk.norm1(x) * (1 + c1) + s1, (cos, sin))
+
+
+def _after(blk: Block, x: torch.Tensor, attended: torch.Tensor, mod: torch.Tensor | None) -> torch.Tensor:
+    """The rest of the block."""
+    if mod is None:
+        x = x + blk.attn.proj(attended)
+        return x + blk.mlp(blk.norm2(x))
+    _, _, g1, s2, c2, g2 = (mod + blk.ada_bias).chunk(6, -1)
+    x = x + (1 + g1) * blk.attn.proj(attended)
+    return x + (1 + g2) * blk.mlp(blk.norm2(x) * (1 + c2) + s2)
+
+
+@functools.cache
+def _compiled():
+    return torch.compile(_before, dynamic=True), torch.compile(_after, dynamic=True)
+
+
+def compile_blocks(model: nn.Module) -> nn.Module:
+    """Compile the two parts of every ViT block around its attention, for batches with several token counts.
+
+    The compiler cannot trace the split into token counts, whose number and sizes change with every batch. Both parts work
+    on a list of all tokens, so one compiled version serves all batches and all blocks of one width.
+    """
+    for m in model.modules():
+        if isinstance(m, Block):
+            m.compiled = True
+    return model
 
 
 def token_rows(b: int, n: int, n_context: int, device) -> torch.Tensor:
@@ -252,7 +301,7 @@ def run_blocks(blocks, rope: PhysicalRoPE, tokens: list[torch.Tensor], pos: list
     shapes = [t.shape[:2] for t in tokens]
     rows = rows if rows is not None and mods is not None else [None] * len(tokens)
 
-    if len(tokens) == 1:
+    if len(tokens) == 1 and not (attention == "groups" and blocks[0].compiled):
         x, ang = tokens[0], rope.angles(pos[0])
         mod = mods[0][:, None] if mods is not None and rows[0] is None else mods[0][rows[0]] if mods is not None else None
         for blk in blocks:

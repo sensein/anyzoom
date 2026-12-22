@@ -223,6 +223,7 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
     import torch
 
     from .model.build import build_model
+    from .model.vit import compile_blocks
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     where = {"device": torch.cuda.get_device_name() if device.type == "cuda" else "cpu", "torch": torch.__version__, **machine()}
     if device.type == "cuda":
@@ -239,12 +240,16 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
         elif size != "config":
             model_cfg.name, model_cfg.channels, model_cfg.blocks = size, [], []
         vit = model_cfg.name == "vit"
-        ways = ("groups", "mask") if vit else ("groups",)
+        ways = ("groups", "mask") if vit and not comp else ("groups",)
         for kind in ("per_shape", "shared") if packed else ("per_shape",):
             model_cfg.patch_embed = kind
             torch.manual_seed(0)
             model = build_model(model_cfg, patches).to(device)
-            net = torch.compile(model, dynamic=True) if comp else model
+            net = model
+            if comp and vit and kind == "shared":
+                compile_blocks(model)
+            elif comp:
+                net = torch.compile(model, dynamic=True)
             opt = torch.optim.AdamW(model.parameters(), lr=1e-4, fused=device.type == "cuda")
             for case in cfg.data.geometries if kind == "per_shape" else ways:
                 name = case.name if not isinstance(case, str) else f"packed, {case}" if vit else "packed"

@@ -285,3 +285,21 @@ def test_more_shapes_add_few_operations():
         return c.n
 
     assert operations(range(4, 14)) < 3 * operations([4, 5])
+
+
+def test_compiled_blocks_give_the_same_result():
+    from anyzoom.model.vit import Block, compile_blocks
+    results, model = [], None
+    for compiled in (False, True):
+        torch.manual_seed(1)
+        model = MAE(_encoder("groups"), [], 32, 1)
+        if compiled:
+            compile_blocks(model)
+            assert all(b.compiled for b in model.modules() if isinstance(b, Block))
+        torch.manual_seed(2)
+        loss, _ = model(_groups(np.random.default_rng(0)))
+        loss.backward()
+        results.append((loss, torch.cat([p.grad.flatten() for p in model.parameters() if p.grad is not None])))
+    assert torch.allclose(results[0][0], results[1][0], atol=1e-5) and torch.allclose(results[0][1], results[1][1], atol=1e-5)
+    alone = _groups(np.random.default_rng(1))[:1]
+    assert torch.isfinite(model(alone)[0])
