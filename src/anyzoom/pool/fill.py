@@ -321,6 +321,10 @@ class Sampler:
             if mask is not None and mask.stats:
                 for m in plan[2]:
                     m["log_stats"] = [round(x, 4) for x in mask.stats]
+            if nrng.random() < self.cfg.pool.context_share:
+                context = self.context(pyr, level, lo, hi, orient_shape(self.cfg.data.context_template(geom, count), thin))
+                for m in plan[2]:
+                    m["context"] = context  # None: no such level
             fraction = blocks[0][2]
             if want_tissue or fraction is None or fraction < 0.5:
                 return plan
@@ -332,6 +336,26 @@ class Sampler:
         raise ValueError(f"{s.name}: 32 draws gave no asset with {'tissue and ' if want_tissue else ''}room for a "
                          f"{geom.name} crop {geom.low or geom.crop}")
 
+    @staticmethod
+    def context(pyr: Pyramid, level: int, lo, hi, shape) -> dict | None:
+        """A box around the centre of a read, from the level whose voxels are closest to four times as large. The box ends
+        where that level ends."""
+        here = pyr.levels[level]
+        times = {lv.index: math.prod(a / b for a, b in zip(lv.voxel_um, here.voxel_um)) ** (1 / 3) for lv in pyr.levels}
+        best = min(times, key=lambda i: abs(math.log(times[i] / 4)))
+        if not 2.8 < times[best] < 5.7:
+            return None
+        lv, n = pyr.levels[best], pyr.spatial_shape(best)
+        origin, size = [], []
+        for ax in range(3):
+            centre = here.translation_um[ax] + (lo[ax] + hi[ax] - 1) / 2 * here.voxel_um[ax]
+            at = round((centre - lv.translation_um[ax]) / lv.voxel_um[ax] - (shape[ax] - 1) / 2)
+            a, b = min(max(at, 0), n[ax] - 1), max(min(at + shape[ax], n[ax]), 1)
+            origin.append(a)
+            size.append(max(b - a, 1))
+        return {"level": best, "voxel_um": list(lv.voxel_um), "origin_vox": origin, "shape": size,
+                "origin_um": [t + o * v for t, o, v in zip(lv.translation_um, origin, lv.voxel_um)]}
+
     def read(self, asset: Asset, level: int, lo, hi) -> np.ndarray:
         group, pyr = self.pyramid(asset)
         lv = pyr.levels[level]
@@ -342,15 +366,21 @@ class Sampler:
         return np.asarray(group[lv.path][tuple(index)]).reshape([e - o for o, e in zip(lo, hi)])
 
     def sample(self, key: tuple) -> list[tuple[np.ndarray, dict]]:
-        """The blocks of one read."""
+        """The blocks of one read. Where a block has `context`, its `voxels` are the same array for the whole read."""
         with self.clock("plan"):
             asset, (lo, hi), metas = self.plan(key)
         with self.clock("read"):
             x = self.read(asset, metas[0]["level"], lo, hi)
+        context = metas[0].get("context")
+        if context:
+            with self.clock("context"):
+                around = self.read(asset, context["level"], context["origin_vox"],
+                                   [o + n for o, n in zip(context["origin_vox"], context["shape"])])
+            context = {**context, "voxels": around}
         out = []
         for m in metas:
             inner = tuple(slice(o - a, o - a + n) for o, a, n in zip(m["origin_vox"], lo, m["shape"]))
-            out.append((x[inner], {**m, "dtype": str(x.dtype)}))
+            out.append((x[inner], {**m, "dtype": str(x.dtype), "context": context}))
         return out
 
 
@@ -373,11 +403,17 @@ class Filler:
         self.next_index = self.writer.next_index
         self.blocks = 0
 
-    def _encoded(self, key: tuple) -> list[tuple[bytes, dict, dict]]:
-        """The blocks of one read, compressed. Runs on the reader threads, so compression uses several cores."""
+    def _encoded(self, key: tuple) -> tuple[list[tuple[bytes, dict, dict]], tuple[bytes, dict] | None]:
+        """The blocks of one read and their context, compressed. Runs on the reader threads, so that compression uses
+        several cores."""
         blocks = self.sampler.sample(key)
         with self.sampler.clock("compress"):
-            return [(*encode_block(x, self.writer.codec), meta) for x, meta in blocks]
+            context = blocks[0][1].get("context")
+            if context:
+                data, how = encode_block(context["voxels"], self.writer.codec)
+                context = data, {**{k: v for k, v in context.items() if k != "voxels"}, **how}
+            return [(*encode_block(x, self.writer.codec), {k: v for k, v in m.items() if k != "context"})
+                    for x, m in blocks], context or None
 
     def _may_write(self) -> bool:
         """False while the pool is full and trainers have not used its oldest blocks often enough."""
@@ -414,7 +450,7 @@ class Filler:
                     pending.append((key[3], pool.submit(self._encoded, key)))
                 index, fut = pending.pop(0)  # in index order, so every lower index has a known outcome
                 try:
-                    blocks = fut.result()
+                    blocks, context = fut.result()
                 except Exception as exc:  # a failed read loses its blocks, not the job
                     self.writer.outcome(index, failed=True)
                     log(f"read {index} failed ({self.writer.failed} so far): {exc!r}")
@@ -425,8 +461,7 @@ class Filler:
                 self.writer.outcome(index)
                 try:
                     with self.sampler.clock("write"):
-                        for data, how, meta in blocks:
-                            self.writer.add_encoded(data, how, meta)
+                        self.writer.add_read(blocks, context)
                 except PoolPinnedError as exc:
                     log(f"filler stopped: {exc}")
                     break

@@ -58,17 +58,26 @@ def file_sha256(path: str | os.PathLike) -> str:
 
 
 def _scan(root: Path, shard_list: Path) -> list[list]:
-    """[shard path, data offset, data bytes, metadata] of every block, in list order."""
+    """[shard path, data offset, data bytes, metadata] of every block, in list order. The metadata of a context gets the
+    place of its data as `at`."""
     out = []
     for s in json.loads(shard_list.read_text())["shards"]:
         with tarfile.open(root / s["path"], "r:") as tar:
             data: dict[str, tuple[int, int]] = {}
+            around: dict[str, tuple[int, int]] = {}
+            found = []
             for m in tar:
                 stem, ext = m.name.rsplit(".", 1)
                 if ext == "bin":
                     data[stem] = (m.offset_data, m.size)
                 elif ext == "json" and stem in data:
-                    out.append([s["path"], *data[stem], json.loads(tar.extractfile(m).read())])
+                    found.append([s["path"], *data[stem], json.loads(tar.extractfile(m).read())])
+                elif ext == "ctx":
+                    around[m.name] = (m.offset_data, m.size)
+            for block in found:
+                if block[3].get("context"):
+                    block[3]["context"]["at"] = around[block[3]["context"]["member"]]
+            out += found
     return out
 
 

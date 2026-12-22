@@ -107,6 +107,9 @@ class PoolConfig:
     blocks_per_read: int = 4  # most blocks kept from one read of whole chunks (planes 4, slabs 2, cubes 1)
     compression: str = "zstd"  # Blosc compressor with bit shuffle, or none; lossless
     compression_level: int = 5
+    # Share of the reads that also store the surroundings of their blocks from a level with voxels four times as large, for
+    # samples with a context crop (issue 16). They take about 7 % of the pool at 0.5.
+    context_share: float = 0.5
     seed: int = 0
     readers: int = 8  # reads done concurrently by the filler
 
@@ -174,6 +177,15 @@ class DataConfig:
         if g.oriented:
             full[0] = 16 if g.crop[0] == 1 else max(full[0], 4 * g.crop[0])
         return full
+
+    def context_template(self, g: GeometryConfig, count: int = 1) -> list[int]:
+        """Shape stored around a read of `count` blocks from a level with voxels four times as large, thin axis first.
+
+        It holds one crop of the size `crop` around the centre of any crop from any of the blocks.
+        """
+        extent = self.template(g)
+        extent[0] *= count
+        return [min(c + math.ceil((n - c) / 4) + 1, max(n, c)) for n, c in zip(extent, g.crop)]
 
     def validate(self) -> None:
         if not 1.0 <= self.zoom[0] <= self.zoom[1]:

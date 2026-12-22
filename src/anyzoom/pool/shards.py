@@ -9,6 +9,9 @@ Layout under `<root>/pool/<worker>/`:
     .open-<seq>.tar            the shard being written (never read by trainers)
     writer.lock
 
+The blocks of a read may share a context: the surroundings from a coarser level, stored once as `.ctx` and named in the
+metadata of each of these blocks (`context.member`). A read is never split over two shards.
+
 Blocks are compressed with the codec named in their metadata. Shards of earlier versions hold uncompressed `.npy` files
 and are still read.
 
@@ -76,6 +79,7 @@ class ShardWriter:
         self._n = 0
         self._datasets: dict[str, int] = {}
         self._geometries: dict[str, int] = {}
+        self._context_bytes = 0
         self._tissue: dict[str, list[int]] = {}  # dataset -> blocks per tenth of tissue share
         # refresh id -> {next_index, failed}, as of the last sealed shard. Evicted shards leave the shard list, so the
         # position in the block sequence is kept here and not derived from that list.
@@ -144,18 +148,27 @@ class ShardWriter:
             (self.root / victim["name"]).unlink(missing_ok=True)
 
     def add(self, block: np.ndarray, meta: dict) -> None:
-        self.add_encoded(*encode_block(block, self.codec), meta)
+        self.add_read([(*encode_block(block, self.codec), meta)])
 
-    def add_encoded(self, data: bytes, how: dict, meta: dict) -> None:
-        """Write a block that `encode_block` has compressed, which other threads can do ahead of time."""
-        meta = {**meta, **how}
+    def add_read(self, blocks: list[tuple[bytes, dict, dict]], context: tuple[bytes, dict] | None = None) -> None:
+        """Write blocks that `encode_block` has compressed, which other threads can do ahead of time: (data, how, meta).
+        `context` is the compressed context of all of them and its metadata."""
+        about = {"context": {**context[1], "member": f"{self._n:06d}.ctx"}} if context else {}
+        for i, (data, how, meta) in enumerate(blocks):
+            self._put(data, {**meta, **how, **about}, context[0] if context and i == 0 else None)
+        if self._bytes >= self.shard_bytes:
+            self.seal()
+
+    def _put(self, data: bytes, meta: dict, context: bytes | None) -> None:
         js = json.dumps(meta, sort_keys=True).encode()
-        size = len(data) + len(js) + 2048  # tar headers
+        size = len(data) + len(js) + 2048 + (len(context) + 1024 if context else 0)  # with tar headers
         if self._tar is None:
             self._evict_for(self.shard_bytes)
             self._tmp = self.root / f".open-{self.seq:06d}.tar"
             self._tar = tarfile.open(self._tmp, "w")
-        for name, payload in ((f"{self._n:06d}.bin", data), (f"{self._n:06d}.json", js)):
+        members = [("bin", data), ("json", js)] + ([("ctx", context)] if context else [])
+        for ext, payload in members:
+            name = f"{self._n:06d}.{ext}"
             info = tarfile.TarInfo(name)
             info.size = len(payload)
             info.mtime = int(time.time())
@@ -168,8 +181,7 @@ class ShardWriter:
             self._geometries[meta["geometry"]] = self._geometries.get(meta["geometry"], 0) + 1
         if meta.get("tissue_fraction") is not None:
             self._tissue.setdefault(name, [0] * 10)[min(int(meta["tissue_fraction"] * 10), 9)] += 1
-        if self._bytes >= self.shard_bytes:
-            self.seal()
+        self._context_bytes += len(context) if context else 0
 
     def seal(self) -> None:
         if self._tar is None:
@@ -184,10 +196,11 @@ class ShardWriter:
         os.replace(self._tmp, self.root / name)
         self.shards.append({"name": name, "bytes": (self.root / name).stat().st_size, "blocks": self._n,
                             "datasets": self._datasets, "geometries": self._geometries, "tissue": self._tissue,
+                            "context_bytes": self._context_bytes,
                             "sealed": time.time(), "refresh": self.refresh_id})
         self.seq += 1
         self._tar, self._tmp, self._bytes, self._n = None, None, 0, 0
-        self._datasets, self._geometries, self._tissue = {}, {}, {}
+        self._datasets, self._geometries, self._tissue, self._context_bytes = {}, {}, {}, 0
         self.progress[str(self.refresh_id)] = dict(self._known)
         self._write_manifest()
 
@@ -205,13 +218,17 @@ def list_shards(pool_root: str | os.PathLike) -> list[Path]:
     return [p for _, p in sorted(out)]
 
 
-def read_shard(path: str | os.PathLike) -> list[tuple[np.ndarray, dict]]:
-    """Load every block of a shard. Returns [] if the shard was evicted meanwhile."""
+def read_shard(path: str | os.PathLike, context: bool = False) -> list[tuple[np.ndarray, dict]]:
+    """Load every block of a shard. Returns [] if the shard was evicted meanwhile. With `context`, the metadata of a block
+    that has one holds it as `context.voxels`."""
     blocks: dict[str, dict] = {}
+    around: dict[str, bytes] = {}
     try:
         with tarfile.open(path, "r") as tar:
             for member in tar:
                 stem, ext = member.name.rsplit(".", 1)
+                if ext == "ctx" and not context:
+                    continue
                 payload = tar.extractfile(member).read()
                 if ext == "bin":
                     blocks.setdefault(stem, {})["data"] = payload
@@ -219,10 +236,18 @@ def read_shard(path: str | os.PathLike) -> list[tuple[np.ndarray, dict]]:
                     blocks.setdefault(stem, {})["x"] = np.load(io.BytesIO(payload), allow_pickle=False)
                 elif ext == "json":
                     blocks.setdefault(stem, {})["meta"] = json.loads(payload)
+                elif ext == "ctx":
+                    around[member.name] = payload
     except FileNotFoundError:
         return []
     out = []
+    voxels: dict[str, np.ndarray] = {}  # decoded once for all blocks of a read
     for _, b in sorted(blocks.items()):
+        c = b.get("meta", {}).get("context")
+        if context and c:
+            if c["member"] not in voxels:
+                voxels[c["member"]] = decode_block(around[c["member"]], c)
+            c["voxels"] = voxels[c["member"]]
         if "meta" in b and ("x" in b or "data" in b):
             out.append((b["x"] if "x" in b else decode_block(b["data"], b["meta"]), b["meta"]))
     return out
@@ -261,7 +286,7 @@ def pool_digest(pool_root: str | os.PathLike) -> dict:
 
 
 def pool_stats(pool_root: str | os.PathLike) -> dict:
-    total, n, blocks, failed, per = 0, 0, 0, 0, {}
+    total, n, blocks, failed, context, per = 0, 0, 0, 0, 0, {}
     tissue: dict[str, list[int]] = {}
     for m in Path(pool_root).glob("*/manifest.json"):
         d = read_json(m, {"shards": []}) or {"shards": []}
@@ -270,10 +295,11 @@ def pool_stats(pool_root: str | os.PathLike) -> dict:
             total += s["bytes"]
             n += 1
             blocks += s["blocks"]
+            context += s.get("context_bytes", 0)
             for k, v in s.get("datasets", {}).items():
                 per[k] = per.get(k, 0) + v
             for k, h in s.get("tissue", {}).items():
                 tissue[k] = [a + b for a, b in zip(tissue.get(k, [0] * 10), h)]
     share = {k: {"blocks_per_tenth": h, "half_or_more": round(sum(h[5:]) / sum(h), 3)} for k, h in tissue.items()}
-    return {"shards": n, "blocks": blocks, "bytes": total, "failed_reads": failed,
+    return {"shards": n, "blocks": blocks, "bytes": total, "context_bytes": context, "failed_reads": failed,
             "blocks_per_dataset": per, "tissue_share": share}
