@@ -35,7 +35,8 @@ light-sheet, X-ray, or OCT.** Labels of several donors do not exist for them, an
 All of these are needed for "proceed":
 
 1. The loader keeps the GPUs busy for more than 80 % of the time in the runs of the pilot.
-2. ViT-B or ViT-S passes the primary comparison with a difference of at least 0.02.
+2. ViT-B or ViT-S passes the primary comparison (10 % of the labels) with a difference of at least 0.02 Dice. Satra confirmed
+   this threshold on 22 December 2026, before the first pilot run.
 3. For the same model, the difference at 10 % of the labels is above 0 for both donors of `subcortical_nuclei`. This replaces the
    interval on a second set, which two donors cannot give.
 
