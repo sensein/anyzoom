@@ -1,8 +1,7 @@
 title: Nuclei in cleared mouse brain, mesoSPIM light-sheet microscopy
 source: {url: "https://zenodo.org/records/11095111"}
 license: CC-BY-4.0
-license_source: >-
-  record page on Zenodo (stored copy of 2026-12-16); to be confirmed on the live page before the first use
+license_source: Zenodo API, record 11095111, read 2026-12-22 (cc-by-4.0, open)
 modality: lightsheet
 roles: [external_test]        # one mouse
 provenance: human

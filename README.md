@@ -302,6 +302,8 @@ node scripts/webgpu_timing/run.mjs /tmp/vit_s --deps /tmp/web --out timing.json 
 ```
 
 Labeled sets for evaluation are listed in [docs/evaluation-sets.md](docs/evaluation-sets.md) and read by `anyzoom evalset`.
+`anyzoom finetune` compares a pretrained encoder with the same architecture from random weights at several label fractions
+([docs/label-efficiency.md](docs/label-efficiency.md)).
 
 NIfTI images are sampled after `anyzoom convert` has written them as OME-Zarr under `$ANYZOOM_ROOT/converted` (extra
 `nifti`). It takes the NIfTI assets that the datasets of a config select, and never a held-out one. Voxel sizes come from the

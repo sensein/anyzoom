@@ -11,17 +11,18 @@ provenance_note: >-
   b=4000 s/mm2 volumes divided by b=0, and the 0th-order coefficient of the fiber orientation distribution. The dataset
   calls the files an atlas, because they are part of the published pathway atlas. The person or persons who drew them are
   not named. The images below are the second of these three contrasts.
+# size_um: diameter of a sphere with the volume of the nucleus in the two donors
 classes:
-  1: {name: subthalamic_nucleus, term: "UBERON:0001906"}
-  2: {name: substantia_nigra, term: "UBERON:0002038"}
-  3: {name: zona_incerta, term: "UBERON:0001907"}
-  4: {name: globus_pallidus_internal, term: "UBERON:0002477"}
-  5: {name: globus_pallidus_external, term: "UBERON:0002476"}
-  6: {name: pedunculopontine_nucleus, term: "UBERON:0002142"}
-  7: {name: red_nucleus, term: "UBERON:0001947"}
-  8: {name: forel_field_h2, term: "UBERON:0014529"}   # lenticular fasciculus, synonym "Forel's field H2"
-  9: {name: mammillary_body, term: "UBERON:0002206"}
-  10: {name: habenula, term: "UBERON:0001904"}
+  1: {name: subthalamic_nucleus, term: "UBERON:0001906", size_um: [5140, 5550]}
+  2: {name: substantia_nigra, term: "UBERON:0002038", size_um: [7170, 7790]}
+  3: {name: zona_incerta, term: "UBERON:0001907", size_um: [4680, 4880]}
+  4: {name: globus_pallidus_internal, term: "UBERON:0002477", size_um: [7790, 8030]}
+  5: {name: globus_pallidus_external, term: "UBERON:0002476", size_um: [9580, 10350]}
+  6: {name: pedunculopontine_nucleus, term: "UBERON:0002142", size_um: [1880, 1880]}
+  7: {name: red_nucleus, term: "UBERON:0001947", size_um: [6430, 7440]}
+  8: {name: forel_field_h2, term: "UBERON:0014529", size_um: [2510, 3680]}   # lenticular fasciculus, synonym "Forel's field H2"
+  9: {name: mammillary_body, term: "UBERON:0002206", size_um: [3060, 4050]}
+  10: {name: habenula, term: "UBERON:0001904", size_um: [3320, 3320]}
 cases:
   - specimen: Ha1
     image: derivatives/sub-Ha1/dwi/sub-Ha1_sample-RightHemi_acq-HighRes_desc-highb+mean+norm+brain.nii.gz
