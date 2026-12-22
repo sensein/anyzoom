@@ -33,6 +33,7 @@ def put(name, lab, vox, org, names, **p):
         if "tool_version" not in p
         else p
     )
+    p["anyzoom_commit"] = commit
     f = write_labels(O + name + ".ome.zarr", lab, vox, org, names, p, levels=3)
     rows.append(
         dict(
@@ -107,7 +108,7 @@ put(
     kind="cortex and white matter: fitted by a program, checked by eye on every 10th plane in three directions. Other classes: tool output, checked by eye on some planes",
     method="cortex and white matter: one shared gain field anchored to the cortical rim (scripts/structures/brain_fit.py), then the callosum set by region and intensity for this brain; other classes: SynthSeg 2.0 robust, unchanged",
     tool="anyzoom.structures.classes.gray_and_white; SynthSeg-robust 2.0 (mri_synthseg)",
-    known_faults="SynthSeg classes: ventral striatum split by a straight line, part of the pallidum missed near coronal plane 205, upper caudate missed near planes 235 to 245. Fit: the occipital pole of one hemisphere (left by the affine of the file, last 8 to 10 mm) is unknown; gray matter below the septum and in the basal forebrain is counted as cortex. Corrected on 2026-12-22: the back of the callosum, the fornix and the septum were labeled cortex (4 mL), a band under the pallidum white matter (0.9 mL)",
+    known_faults="SynthSeg classes: ventral striatum split by a straight line, part of the pallidum missed near coronal plane 205, upper caudate missed near planes 235 to 245. Fit: the last 8 to 10 mm of the left occipital pole are unknown; gray matter below the septum and in the basal forebrain is counted as cortex. Corrected on 2026-12-22: the back of the callosum, the fornix and the septum were labeled cortex (4 mL), a band under the pallidum white matter (0.9 mL)",
     tool_version="FreeSurfer 8.0.0-1 (build 20250203-0f2bd3a)",
     license="SynthSeg Apache-2.0; FreeSurfer license",
     tool_training_data="label maps of public and restricted-access MRI sets; no image data. Terms of the label maps were not checked one by one",
@@ -297,4 +298,75 @@ for n, f, vx, c, t0, src, h, lv in (
         unknown_note="Bright vessels are missed." if f == "stn_L2" else "Unlabeled is unknown.",
         training_use="no: weights without a license",
     )
+json.dump(rows, open(O + "manifest.json", "w"), indent=1)
+# slabs of DANDI:000108: cortex and white matter on the surface halfway through the slab, in the coordinates of the strips
+import csv
+
+for n, st, used in ((164, "NN", "NN"), (24, "NN", "NN and LEC"), (127, "YO", "YO and LEC")):
+    d = np.load(f"{W}slabs/final_{n}.npz")
+    r = json.load(open(f"{W}slabs/out/sub-MITU01_{n}_{st}.json"))
+    src = (
+        f"dandi:000108/sub-MITU01/ses-{r['session']}/micr/sub-MITU01_ses-{r['session']}_sample-{n}_stain-{st}_run-1_SPIM.ome.zarr"
+    )
+    put(
+        f"000108-MITU01-{n}_L5_cortex",
+        d["V"],
+        d["sp"],
+        d["origin"],
+        {1: "white_matter", 2: "cortex"},
+        source_image=src,
+        source_license="CC-BY-4.0",
+        source_strips=r["assets"],
+        method=f"strokes drawn by a model on {used}, random forest within the same slab, one round of corrected strokes, places seen to be wrong set to unknown; checked by eye",
+        tool="scripts/structures/slab_fit.py (scikit-learn 1.10.0)",
+        settings=dict(
+            correction=r["correction"],
+            warnings=r["warnings"],
+            positions=r["positions"],
+            missing_strips=r["missing_files"],
+            seam_spread=r["record"]["seam_spread"],
+            gain_over_median={
+                k: dict(max=round(v["max_over_median"], 2), min=round(v["min_over_median"], 2))
+                for k, v in json.load(open(W + "slabs/gain.json")).items()
+                if k.split()[0] == str(n) and k.split()[1] in used
+            },
+        ),
+        input_level=5,
+        confidence=dict(cortex=0.85, white_matter=0.85),
+        known_faults="the border is where the intensity changes most, not a border named by a person. Thin blades of white matter inside gyri can be missing",
+        unknown_note="Labeled are three planes of level 5 around the surface halfway between the two faces of the slab. Everything above and below is unknown.",
+        training_use="with limits",
+    )
+e = np.load(W + "lsm/m164_YO_L0.npz")
+x = e["vox"]
+allowed(Asset("000108", str(e["path"]), "", "zarr", "", 0))
+put(
+    "000108-MITU01-164_YO_L0_crop_cells",
+    (np.load(W + "cells/m164_YO_L0_plain.npz")["m"] > 0).astype(np.uint8),
+    x,
+    [a * b for a, b in zip(e["lo"], x)],
+    {1: "nucleus_soma"},
+    kind="tool output, checked by eye on one plane",
+    source_image="dandi:000108/" + str(e["path"]),
+    source_license="CC-BY-4.0",
+    method="Cellpose-SAM on the voxels as they are, flows from planes in three directions, no size given",
+    tool="Cellpose-SAM",
+    tool_version="cellpose 4.2.1.1, weights cpsam_v2 of mouseland/cellpose-sam 7c61431b5fbb078f3296754bd15d9f51b320f837",
+    weights_sha256="0f1cc3f7ecdd8a037a57c6c48d9d8921391be4cbce3fa9f13c3e3a2e1253c667",
+    license="code and weights BSD-3-Clause",
+    tool_training_data="INCLUDES NON-COMMERCIAL SETS: the authors state that all Cellpose models are trained on data under CC BY-NC. Use allowed by the project owner; keep these labels separable",
+    job="34047175",
+    settings=dict(
+        crop_first_voxel=e["lo"].tolist(),
+        intensity="before strip and illumination correction",
+        do_3D=True,
+        diameter=None,
+        anisotropy=float(x[0] / min(x[1:])),
+    ),
+    input_level=0,
+    confidence=dict(nucleus_soma=0.8),
+    known_faults="outlines are generous: median diameter 18 um against 14 um. Touching nuclei are one object in this image",
+    unknown_note="Unlabeled does not mean background.",
+    training_use="with limits: places and counts, not outlines; made by a tool with non-commercial training data",
+)
 json.dump(rows, open(O + "manifest.json", "w"), indent=1)
