@@ -42,7 +42,8 @@ from ..config import Config
 from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
-from .shards import PoolPinnedError, ShardWriter, block_codec
+from ..timing import StageClock
+from .shards import PoolPinnedError, ShardWriter, block_codec, encode_block, samples_drawn
 from .tissue import MaskStore, tissue_fraction
 
 
@@ -60,6 +61,8 @@ class SourceSet:
 
 
 READ_DEPTH = 128  # voxels read along a thin axis: one chunk of DANDI:000108, two of the sharded stores
+POLL_S = 30.0  # seconds between two looks at what trainers have used
+AHEAD = 4  # reads in progress or done per reader thread; blocks are written in order, and one slow read must not stop the rest
 MIN_DATA = 0.25  # share of a block's voxels that must hold data; the padding around an X-ray field of view holds none
 
 
@@ -161,6 +164,7 @@ class Sampler:
         w = np.array([g.weight / n for g, n in zip(self.geometries, self.blocks_per_read)], float)
         self.geom_probs = w / w.sum()
         self.masks = MaskStore(mask_root)
+        self.clock = getattr(fetcher, "clock", None) or StageClock()
         self._pyramids: dict[str, tuple[zarr.Group, Pyramid]] = {}
         self._lock = threading.Lock()
         self.unusable: dict[str, str] = {}  # asset name -> why it is skipped
@@ -181,8 +185,9 @@ class Sampler:
         with self._lock:
             hit = self._pyramids.get(asset.url)
         if hit is None:
-            g = zarr.open_group(store=CachedHTTPStore(asset.url, self.fetcher), mode="r")
-            hit = (g, read_pyramid(g, asset.url))
+            with self.clock("open"):
+                g = zarr.open_group(store=CachedHTTPStore(asset.url, self.fetcher), mode="r")
+                hit = (g, read_pyramid(g, asset.url))
             with self._lock:
                 self._pyramids[asset.url] = hit
         return hit
@@ -218,7 +223,8 @@ class Sampler:
         group, pyr = self.pyramid(asset)
         shape = pyr.spatial_shape(level)
         chunks = [pyr.levels[level].chunks[i] if i >= 0 else 1 for i in pyr.spatial]
-        packed = self.masks.get(asset.url, group, pyr, modality)
+        with self.clock("mask"):
+            packed = self.masks.get(asset.url, group, pyr, modality)
         if packed is None:
             if want_tissue:
                 return None
@@ -308,8 +314,10 @@ class Sampler:
 
     def sample(self, key: tuple) -> list[tuple[np.ndarray, dict]]:
         """The blocks of one read."""
-        asset, (lo, hi), metas = self.plan(key)
-        x = self.read(asset, metas[0]["level"], lo, hi)
+        with self.clock("plan"):
+            asset, (lo, hi), metas = self.plan(key)
+        with self.clock("read"):
+            x = self.read(asset, metas[0]["level"], lo, hi)
         out = []
         for m in metas:
             inner = tuple(slice(o - a, o - a + n) for o, a, n in zip(m["origin_vox"], lo, m["shape"]))
@@ -329,10 +337,35 @@ class Filler:
                                   codec=block_codec(cfg.pool.compression, cfg.pool.compression_level))
         self.sampler = Sampler(cfg, resolve_sources(cfg), fetcher, mask_root=pool_root.parent / "masks")
         self.worker = worker
+        self.n_workers = n_workers
+        self.pool_root = pool_root
         self.refresh_id = refresh_id
         self.stop = threading.Event()
         self.next_index = self.writer.next_index
         self.blocks = 0
+
+    def _encoded(self, key: tuple) -> list[tuple[bytes, dict, dict]]:
+        """The blocks of one read, compressed. Runs on the reader threads, so compression uses several cores."""
+        blocks = self.sampler.sample(key)
+        with self.sampler.clock("compress"):
+            return [(*encode_block(x, self.writer.codec), meta) for x, meta in blocks]
+
+    def _may_write(self) -> bool:
+        """False while the pool is full and trainers have not used its oldest blocks often enough."""
+        old, least = self.writer.replaces, self.cfg.storage.min_crops_per_block
+        if not old or not least:
+            return True
+        return (self.writer.retired + old) * self.n_workers * least <= samples_drawn(self.pool_root)
+
+    def _wait_for_use(self, log) -> None:
+        said = False
+        while not self.stop.is_set() and not self._may_write():
+            if not said:
+                log(f"the pool is full; waiting until trainers have drawn {self.cfg.storage.min_crops_per_block} crops per block "
+                    f"(so far {samples_drawn(self.pool_root)} samples, {self.writer.retired} blocks replaced)")
+                said = True
+            self.writer.lock.heartbeat()
+            self.stop.wait(POLL_S)
 
     def install_signals(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGUSR1, signal.SIGINT):
@@ -346,10 +379,10 @@ class Filler:
             def room() -> bool:
                 return not max_blocks or self.blocks + len(pending) < max_blocks
             while not self.stop.is_set() and (pending or room()):
-                while len(pending) < readers * 2 and room():
+                while len(pending) < readers * AHEAD and room():
                     key = (self.cfg.pool.seed, self.refresh_id, self.worker, self.next_index)
                     self.next_index += 1
-                    pending.append((key[3], pool.submit(self.sampler.sample, key)))
+                    pending.append((key[3], pool.submit(self._encoded, key)))
                 index, fut = pending.pop(0)  # in index order, so every lower index has a known outcome
                 try:
                     blocks = fut.result()
@@ -357,10 +390,14 @@ class Filler:
                     self.writer.outcome(index, failed=True)
                     log(f"read {index} failed ({self.writer.failed} so far): {exc!r}")
                     continue
+                self._wait_for_use(log)
+                if self.stop.is_set():
+                    break  # not recorded, so the next filler reads it again
                 self.writer.outcome(index)
                 try:
-                    for block, meta in blocks:
-                        self.writer.add(block, meta)
+                    with self.sampler.clock("write"):
+                        for data, how, meta in blocks:
+                            self.writer.add_encoded(data, how, meta)
                 except PoolPinnedError as exc:
                     log(f"filler stopped: {exc}")
                     break

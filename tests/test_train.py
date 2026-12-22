@@ -6,7 +6,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from anyzoom.data.dataset import crop_block
-from anyzoom.pool.shards import ShardWriter, list_shards, read_shard
+from anyzoom.pool.shards import ShardWriter, list_shards, read_shard, samples_drawn
 from anyzoom.train import loop
 
 SMOKE = """
@@ -69,6 +69,7 @@ def test_train_stop_resume_done(tmp_path):
     starts = [json.loads(line) for line in (rd / "starts.jsonl").read_text().splitlines()]
     assert [s["resumed_step"] for s in starts] == [0, 1]
     assert (rd / "encoder.pt").exists()
+    assert samples_drawn(tmp_path / "pool") == 24  # noted for the filler
     assert loop.main(str(cfg), []) == 0  # finished runs exit at once
     cfg.write_text(SMOKE.format(root=tmp_path, samples=24).replace("global_batch: 4", "global_batch: 8"))
     rd2 = loop.run_dir(loop.load_config(str(cfg)))

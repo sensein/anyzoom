@@ -10,6 +10,7 @@
   pool           show pool contents
   pin            fix a set of pool shards for training runs that are to be compared (data.shard_list)
   train          pretrain (needs the `train` extra)
+  bench          measure the filler, the loader or the model: anyzoom bench fill|loader|model -c CONFIG
 """
 
 from __future__ import annotations
@@ -160,12 +161,31 @@ def cmd_train(args) -> int:
     return train_main(args.config, args.overrides, print_run_dir=args.run_dir, print_config=args.print_config)
 
 
+def cmd_bench_fill(args) -> int:
+    from .bench import bench_fill
+    bench_fill(_cfg(args), args.dataset, blocks=args.blocks, assets=args.assets)
+    return 0
+
+
+def cmd_bench_loader(args) -> int:
+    from .bench import bench_loader
+    bench_loader(_cfg(args), args.workers, seconds=args.seconds, batch_size=args.batch, geometries=args.geometry)
+    return 0
+
+
+def cmd_bench_model(args) -> int:
+    from .bench import bench_model
+    bench_model(_cfg(args), args.size or ["vit_s", "vit_b", "vit_l"], seconds=args.seconds, max_batch=args.max_batch,
+                start_batch=args.start_batch, compiled={"both": [False, True], "off": [False], "on": [True]}[args.compile])
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="anyzoom", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
 
-    def add(name, fn, **kw):
-        sp = sub.add_parser(name, **kw)
+    def add(name, fn, parent=sub, **kw):
+        sp = parent.add_parser(name, **kw)
         sp.add_argument("--config", "-c", required=True, action="append",
                         help="config file; repeat to merge several, later ones win")
         sp.add_argument("overrides", nargs="*", help="key.sub=value")
@@ -203,6 +223,22 @@ def main(argv: list[str] | None = None) -> int:
     s = add("train", cmd_train)
     s.add_argument("--run-dir", action="store_true", help="print the run directory and exit")
     s.add_argument("--print-config", action="store_true")
+    bench = sub.add_parser("bench").add_subparsers(dest="what", required=True)
+    s = add("fill", cmd_bench_fill, bench, help="blocks/s and time per stage for each dataset")
+    s.add_argument("--dataset", action="append", default=[], help="only this dataset; repeat for several")
+    s.add_argument("--blocks", type=int, default=200, help="blocks per dataset and case")
+    s.add_argument("--assets", type=int, default=8, help="assets drawn per dataset")
+    s = add("loader", cmd_bench_loader, bench, help="crops/s against the number of workers; needs a filled pool")
+    s.add_argument("--workers", type=int, nargs="+", default=[1, 4, 8, 16, 32])
+    s.add_argument("--geometry", action="append", default=[])
+    s.add_argument("--seconds", type=float, default=10.0)
+    s.add_argument("--batch", type=int, default=64)
+    s = add("model", cmd_bench_model, bench, help="samples/s and peak memory on synthetic batches")
+    s.add_argument("--size", action="append", default=[], help="vit_s, vit_b, vit_l, or config for the model in the config")
+    s.add_argument("--seconds", type=float, default=10.0)
+    s.add_argument("--start-batch", type=int, default=16)
+    s.add_argument("--max-batch", type=int, default=4096)
+    s.add_argument("--compile", choices=["both", "on", "off"], default="both")
     args = p.parse_args(argv)
     return args.fn(args)
 

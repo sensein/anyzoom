@@ -208,6 +208,20 @@ With a list, sample i depends on the seed and i only, so an interrupted run sees
 one. The filler keeps pinned shards, which count toward the pool cap, and stops when they fill it. Without a list,
 training reads what the pool holds at the time, and `run.json` says that the sampling is not reproducible.
 
+A full pool replaces its oldest blocks only as fast as trainers use them: `storage.min_crops_per_block` crops per block
+(default 64), counted over all runs without a pinned list. Until then the filler waits.
+
+Benchmarks print one JSON object per case, with host, job id, CPU count and commit:
+
+```bash
+"$PY" -m anyzoom.cli bench fill -c configs/pilot.yaml                 # per dataset: cost per asset, blocks/s, time per stage
+"$PY" -m anyzoom.cli bench loader -c configs/pilot.yaml               # crops/s for 1 to 32 workers; needs a filled pool
+"$PY" -m anyzoom.cli bench model -c configs/pilot.yaml                # samples/s and memory for vit_s, vit_b, vit_l
+```
+
+`bench fill` separates the one-time cost of an asset (metadata and tissue mask) from the steady rate. A new pool starts
+slowly, because its first reads almost all go to assets without a mask.
+
 ## Local use
 
 ```bash

@@ -33,6 +33,9 @@ class StorageConfig:
     pool_bytes: str = "1.5TB"  # decoded, sampled blocks that trainers read
     runs_reserve_bytes: str = "200GB"  # checkpoints and logs; not evicted, only checked
     pack_bytes: str = "512MiB"  # size at which a cache pack or pool shard is sealed
+    # A full pool replaces its oldest blocks only as fast as trainers use them: this many crops per block, over all runs
+    # that do not read a pinned list. 0: replace without limit.
+    min_crops_per_block: int = 64
 
     def sizes(self) -> dict[str, int]:
         return {k: parse_bytes(getattr(self, k)) for k in
