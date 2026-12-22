@@ -21,6 +21,8 @@ Dec 21, 2026 · Satra
 > - A compressed pool block takes 4.0 MB (light-sheet), 5.9 MB (HiP-CT) or 6.6 MB (MRI), measured on 32 blocks each.
 >   The text counts on 3 to 4 MB, so 1.5 TB hold about 350,000 blocks, or 22 M samples at 64 crops per block.
 > - Rotary wavelengths run from 16 um to 410 mm. The text's range, 1 um to 10 mm, aliases above about 625 um per voxel.
+> - The review of Segmento was added after the export, on 21 December 2026: Backbone choice, Browser and cluster,
+>   Protocol item 8, Open questions and Appendix B.5.
 >
 > The work items derived from this plan are tracked in the repository's issues.
 
@@ -65,7 +67,7 @@ A general model has to decide, for each view, which structures the voxel size an
 1. **Contrast.** Bright-on-dark fluorescence, X-ray phase contrast and MRI contrasts differ in polarity and texture. Pretraining augmentations include random monotone intensity maps and polarity inversion for CT and MRI. A modality embedding is given with dropout, so the model also runs when the modality is unknown.
 2. **Channels.** Most sources have one channel; diffusion MRI has several. Channels enter as separate token groups with a channel embedding, so the same encoder accepts one or many channels. The pilot uses single-channel sources only.
 3. **Resolvability.** Each class in the label ontology carries a physical size range, as `hier1` does for nuclei, somata and clusters. A class is segmented as objects when its size spans at least about three voxels and fits inside the field of view. Below that, the model predicts a density map (objects per mm^2 or mm^3), as the zoom survey recommends for cells at coarse levels. Classes outside both ranges are reported as not resolvable in this view.
-4. **Open label set.** A query-based decoder (Mask2Former style) takes one learned query per ontology term, keyed to UBERON and Cell Ontology identifiers. Free-text prompts are not relied on, because SAM 3 failed on nuclei and other specialised concepts in 2026 tests. A label-tree loss lets datasets labelled at different depths of the hierarchy share one head, and a scalar input like UnSAMv2’s granularity slot (Apache-2.0) carries log voxel size and level to the decoder. The allineate label schema already stores ontology CURIEs (issue #148). Point and box prompts, as in SAM, cover visible structures that have no term yet.
+4. **Open label set.** A query-based decoder (Mask2Former style) takes one learned query per ontology term, keyed to UBERON and Cell Ontology identifiers. Free-text prompts are not relied on, because SAM 3 failed on nuclei and other specialised concepts in 2026 tests. A label-tree loss lets datasets labelled at different depths of the hierarchy share one head, and a scalar input like UnSAMv2’s granularity slot (Apache-2.0) carries log voxel size and level to the decoder. The allineate label schema already stores ontology CURIEs (issue #148). Point and box prompts, as in SAM, cover visible structures that have no term yet. A few labeled examples are another way to specify such a structure (in-context segmentation); the pilot measures this as a secondary result (see Protocol).
 
 Electron microscopy, expansion microscopy, spatial omics and in vivo clinical MRI are outside the data named here, although in vivo MRI checkpoints (OpenMind) are considered as initialisation. The next section lists what the model needs in order to take them on later.
 
@@ -142,9 +144,12 @@ Ranking criteria, in order: handles any voxel size and level without resampling;
 | Usable without conditions beyond attribution | OpenMind ResEnc-L and Primus-M, SSL3D challenge checkpoints (17 brain MRI encoders) (CC-BY-4.0); DINOv2, SAM 2.1, VoCo, CT-FM, MedSAM, UnSAMv2 (Apache-2.0); Cellpose-SAM (BSD-3); RAMEN and D-RoPE weights (MIT) |
 | Share-alike | nnFoundation CNN and ViT, MedSAM2 (CC-BY-SA-4.0): derived weights must carry the same license. nnFoundation is the strongest MRI warm start |
 | Usable with conditions | DINOv3: derived weights ship under the DINOv3 license with its attribution line and use restrictions; SAM 3 and models built on it (SAM License) |
+| Permissive license, NC training data | Segmento (Apache-2.0): at least two of its 159 training datasets are NC (KiTS23, TotalSegmentator MRI). It may make candidate labels, tagged with their origin, and its architecture may be reused ([issue 56](https://github.com/sensein/anyzoom/issues/56)). Use for initialisation or distillation is not settled |
 | Not suitable as initialisation | 3DINO, Neuro-JEPA, Brain2Vec (no derivatives); VISTA3D, CellSAM, Hiera, Horus, SPECTRE, VoxTell, nnInteractive, the 2026 masked and predictive MRI comparison (non-commercial); BrainIAC, Curia-2 (research only); BrainSegFounder (UK Biobank terms) |
 
 **Used as tools, not as backbones.** SAM 2.1 (Apache-2.0), MedSAM2 (CC-BY-SA-4.0), micro-sam and Cellpose-SAM (BSD-3) serve for interactive annotation in the viewer, which produces the labels that the label-efficiency curves need. CellSeg3D’s WNet3D is a light-sheet nuclei baseline on its own data.
+
+**In-context segmentation.** Segmento (December 2026; code and weights Apache-2.0) segments new structures in 3-D volumes from a few labeled examples without retraining. It serves as an evaluation baseline and does not change the ranking: it resamples every volume to 128^3 voxels and discards the physical voxel size, its training data are mostly clinical CT and MRI, and some of those data carry NC terms. Its cross-attention head has 0.2 M parameters and is separate from its encoder, so a head of this kind on the pretrained backbone is a candidate for the scale-up. It may also make candidate labels, tagged with their origin ([issue 56](https://github.com/sensein/anyzoom/issues/56)). Appendix B.5 gives the details.
 
 **Not shortlisted.** Models with no-derivative, non-commercial or data-access terms (table above). Scale-equivariant networks cover too narrow a range of scales. HyperSpace’s per-spacing weights are too heavy for a ViT; its idea survives as the conditioning signal.
 
@@ -157,6 +162,8 @@ The browser runs small students distilled from cluster teachers; the cluster run
 - fp16 weights need the `shader-f16` feature, which the L40S under headless Chromium did not offer; int8 `ConvInteger` does not run on WebGPU and was slower and less accurate on the CPU.
 
 In 2026, browser feasibility is set mainly by onnxruntime-web operator support and activation memory, not by parameter count; onnxruntime-web 1.30 still runs 3-D convolution with a naive WebGPU shader. Two 2026 results support the browser path (details in Appendix B, Table B6). CellMap runs 3-D U-Nets of 5.6 M and 10.7 M parameters on WebGPU inside a Neuroglancer fork reading OME-Zarr, at 0.74 to 0.9 s per 148^3 to 172^3 block in fp16 on an Apple M-series GPU, by rewriting 3-D convolution as 2-D convolution folded over depth (about 16x faster). ReCo-KD distilled an nnU-Net teacher into 1.6 M to 8.9 M students that kept about 98 % of the teacher’s Dice on 110 brain structures, which is the size range the browser can afford.
+
+Segmento’s [demo](https://segmento.csail.mit.edu/demo/) is a third example: a 94.6 M parameter 3-D U-Net runs on WebGPU at 128^3 voxels with ONNX Runtime Web 1.31.1, the version that allineate uses. The download is 189 MB (weights stored in fp16, computed in fp32). Two of its choices apply to our export: the encoder and the head are separate graphs, so encoder features are computed once per volume and reused, and the head processes target voxels in chunks that limit its activations to about 256 MB. The authors report no browser run time.
 
 | Model | Browser (WebGPU) | Cluster GPU | Notes |
 | --- | --- | --- | --- |
@@ -340,6 +347,7 @@ A computed pyramid shares noise and point-spread function across levels, whereas
 5. **Label-free checks.** The harness’s scale, contrast and empty-view families, applied to the same views: the same region at levels L and L+1 should agree, and outputs should be stable under monotone intensity maps. REFORM-3D’s acquisition-robustness probe (2026) is a further test of whether features stay stable across levels.
 6. **Resolvability.** For each class, the predicted “not resolvable” region is compared with the class’s size range against the view’s voxel size, so the model is checked for segmenting only what a view can show.
 7. **Browser parity.** The distilled students are compared with their teachers on the same views, and with PyTorch through the existing ONNX parity test.
+8. **In-context readout (secondary).** Each frozen encoder is also evaluated without training a decoder: the labels of 1, 2, 4 or 8 example views are transferred to a target view by feature similarity. References are the released Segmento model and the same encoder with random weights. Example views come from training acquisitions and target views from test acquisitions, with the splits used for the label-efficiency curves. A second comparison takes the example views from a neighboring pyramid level, which measures dependence on scale. These results do not enter the decision rule. The cost is about 10 to 20 L40S GPU-hours (estimate), within the pilot’s evaluation budget.
 
 **Decision rule.** A pretrained encoder counts as better when it beats its from-scratch counterpart at 10 % labels or fewer on at least two task sets, with a specimen-bootstrap interval that excludes zero.
 
@@ -375,6 +383,8 @@ Items that affect the plan are listed here; items that affect only a review are 
 - [ ] Choose donors and slabs of DANDI:000108 for new annotations (at least three donors) so the main label-efficiency curve can be split by specimen.
 - [ ] Test whether ONNX Runtime Web runs 4-bit `MatMulNBits` on WebGPU for a ViT-B graph.
 - [ ] Before adding later-stage sources, confirm per-dataset licenses for H01, MICrONS, XNH, the 7.7 um HiP-CT brain and each Human Organ Atlas dataset (Appendix C).
+- [ ] Decide whether weights with a permissive license but NC training data (Segmento, and possibly other models in the license table) may be used for initialisation or distillation. The use of Segmento for candidate labels, and of its architecture, was approved on 22 December 2026 ([issue 56](https://github.com/sensein/anyzoom/issues/56)).
+- [ ] After gate A, decide whether to train an in-context head on the backbone (Appendix B.5). The estimate is up to 100 H100 GPU-hours, which the scale-up total does not include.
 
 ## Sources for the plan
 
@@ -541,7 +551,7 @@ Two further 2026 preprints appeared in search but could not be opened: one condi
 
 ### B.5 Cross-instrument and promptable segmentation
 
-No 2026 promptable or universal segmenter takes physical scale as an input; ESICA resamples to 1.5 mm and leaves microscopy unresampled, and UniMedSeg resamples to 128^3. The pieces needed to segment whatever is visible at a given zoom exist separately: a granularity input, label hierarchies, learned concept embeddings and synthetic training at both ends of the scale range.
+No 2026 promptable or universal segmenter takes physical scale as an input; ESICA resamples to 1.5 mm and leaves microscopy unresampled, and UniMedSeg and Segmento resample to 128^3. The pieces needed to segment whatever is visible at a given zoom exist separately: a granularity input, label hierarchies, learned concept embeddings and synthetic training at both ends of the scale range.
 
 **Table B5. Cross-instrument and promptable segmentation**
 
@@ -556,6 +566,7 @@ No 2026 promptable or universal segmenter takes physical scale as an input; ESIC
 | [UniMedSeg](https://arxiv.org/pdf/2607.12896) | arXiv, Jul 2026 | One 2-D/3-D model takes in-context examples, clicks, scribbles and text as one token sequence; includes brain MRI | [code](https://github.com/Lii1228/UniMedSeg) | No license file found | 28M (S) feasible |
 | [ESICA](https://arxiv.org/abs/2604.24876) | arXiv, Apr 2026 | Text-guided 3-D segmentation across CT, MRI, PET, ultrasound and 3-D microscopy | Code promised | Not stated | 131M (Lite) borderline |
 | [UniMedMICS](https://arxiv.org/abs/2612.01001) | arXiv, Dec 2026 | Training-free in-context segmentation via registration and feature matching, converted to nnInteractive prompts; CT to MRI transfer | [code](https://github.com/ucsdbiag/UniMedMICS) | MIT (nnInteractive weights CC BY-NC-SA) | Test-time optimization; not feasible |
+| [Segmento](https://arxiv.org/abs/2612.18696) | arXiv, Dec 2026 | In-context segmentation of several labels in one pass: a 3-D U-Net gives voxel features, and a cross-attention head compares target voxels with labeled example voxels. Trained on 159 datasets, mostly clinical CT and MRI | [code](https://github.com/halleewong/Segmento), [weights](https://huggingface.co/halleewong/segmento) | Apache-2.0 (code and weights); training data include NC sets | 94.6M; runs on WebGPU in the authors’ demo, latency not reported |
 | [Cross-species gray-matter hierarchy](https://pmc.ncbi.nlm.nih.gov/articles/PMC13503721/) | Nature Communications, Jul 2026 | Three-level homologous labels for mouse, rat, marmoset, macaque and human; a ready label tree for the coarse end and macaque LINC data | Atlas and tool stated as free | Not verified | n/a |
 | [Label-tree semantic losses](https://pmc.ncbi.nlm.nih.gov/articles/PMC13315184/) | Front. AI, Jun 2026 | Tree-distance and tree-weighted losses with sparse labels; datasets labeled at different depths share one head; tested on whole-brain parcellation | [code](https://github.com/cai4cai/nnunet-tree-semantic-extension) | Not verified | Training-time only |
 | [SIAM](https://arxiv.org/html/2605.02737v1) | arXiv, May 2026 | SynthSeg-style training from six annotated templates; 16 head structures across T1, T2 and CT | [code](https://github.com/romainVala/SIAM) | Code Apache-2.0 | One fold borderline |
@@ -563,6 +574,16 @@ No 2026 promptable or universal segmenter takes physical scale as an input; ESIC
 | [MicroAtlas](https://arxiv.org/abs/2612.19181) | arXiv, Dec 2026 | Semi-supervised cell segmentation on 5M images from 45 sources across microscopy modalities; appears 2-D; no light-sheet or EM | None linked | Not found | Not reported |
 
 Also relevant: synthetic-image histology registration in mouse and marmoset ([Fang and Tward, bioRxiv 2026](https://doi.org/10.64898/2026.07.17.738987)) and BiomedParse v2 code updates (weights CC BY-NC-SA 4.0, gated). No 2026 network was found that segments EM, light microscopy and MRI together, and no 2026 successor to Neuralizer or Tyche was found.
+
+**Segmento in detail.** Sources, read on 21 December 2026: arXiv version 1, code at commit `55560f6`, weights release `v0.1`, and the demo source at commit `4c864eb`. No experiment was run. The last item is our assessment; the others state what the authors report or what the code does.
+
+- **Method.** A 3-D U-Net (94.4 M parameters, initialized from the synthetic-data model anatomix) gives 32 features per voxel. One cross-attention block (0.2 M parameters) compares each target voxel with labeled example voxels, 2,048 per label by default, and gives one score per label. The numbers of example volumes and labels are free, and examples can be dense masks or scribbles. The head has no positional encoding. The term “training-free” refers to use on a new dataset; the model itself was trained for about 3.5 days on one H200.
+- **Input.** Every volume is resampled to isotropic voxels with its longest side at 128 voxels, padded to 128^3 and scaled to [0, 1]. The network does not receive the voxel size. Scale augmentation covers 0.8 to 1.2 per axis and is the same for target and examples, so training does not teach the model to match a structure across zoom levels.
+- **Training data.** About 126,000 image examples from 159 datasets and 19,000 synthetic examples. Three datasets are microscopy: synthetic nuclei (BBBC024), cultured A549 cells, and one zebrafish brain volume (NucMM). Ex vivo brain data are labeled for vessels only (7 T cortex, infant brainstem, synthetic images). No training dataset is described as light-sheet.
+- **Reported accuracy.** With eight examples, mean Dice over 13 unseen datasets is 70.0, against 63.4 for UniMedSeg and 85.4 for nnU-Net models trained on the same number of examples. The only light-sheet set holds hair cells in cleared cochlea (15 test crops): Dice is about 60 with one example and just under 80 with eight or more, similar to UniMedSeg (read from Figure 11 of the paper). No result covers cortical layers, white matter or nuclei in brain tissue. The authors report lower accuracy for very thin structures and for targets that depend on absolute position.
+- **Cost.** With eight examples and up to 8,192 points per label, a prediction takes 1.05 to 1.73 s and 9.2 GiB of memory on an A100.
+- **Licenses.** The code and weights are Apache-2.0. The paper does not list the licenses of the training data. Two were checked at their sources: [KiTS23](https://github.com/neheller/kits23) (CC BY-NC-SA) and [TotalSegmentator MRI](https://zenodo.org/records/11367005) (CC BY-NC-SA 2.0).
+- **Use for this plan.** Segmento is a baseline for few-example evaluation and may make candidate labels, tagged with their origin ([issue 56](https://github.com/sensein/anyzoom/issues/56)). The head design and the synthetic tasks are candidates for a later head on the backbone. That head needs what Segmento lacks: voxel-size conditioning, examples at a different zoom than the target, and position for cortical layers. If manual annotation resumes, predictions from a few labeled views could be corrected instead of drawing each view from scratch; gold-set views should stay free of model proposals, and nnInteractive, which the authors use for click corrections, has NC weights.
 
 ### B.6 Efficient, distilled and browser-deployable models
 
