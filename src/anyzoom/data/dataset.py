@@ -173,6 +173,7 @@ def _voxel(meta: dict) -> list[float]:
 class _Crops:
     """What both loaders share: which blocks may be used, and how a block becomes a sample."""
 
+    second_view = False  # also draw another display of each crop, for self-distillation
     augmented = True  # off only to measure what the augmentation costs (anyzoom bench loader)
 
     def __init__(self, data: DataConfig, modalities: list[str], seed: int, allowed_licenses: list[str] | None,
@@ -219,8 +220,10 @@ class _Crops:
         seed = int(rng.integers(2**63))
         level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
         out = t, self._params(t, modality, level, meta, seed), vox, meta["level"], self._mod(modality), block_id(meta), patch
+        # from a generator of its own, so that all other numbers stay the same
+        again = self._params(t, modality, level, meta, [seed, 1]) if self.second_view else None
         if not context:
-            return *out, None
+            return *out, None, again
         order = list(ORIENTATIONS[meta["thin_axis"] or "z"])
         # corner of the crop, in the frame in which the store gives the centres of voxels
         corner = (np.array(meta["origin_um"]) - (np.array(before) + 0.5) * meta["voxel_um"])[order] + corner
@@ -230,9 +233,9 @@ class _Crops:
         c_patch = patch_for(c_vox, g.crop[0]) if self.packed else g.patch
         # the same seed, so that both crops are shown alike: the same window, polarity and defects
         around = c, self._params(c, modality, context["level"], meta, seed), c_vox, context["level"], c_corner - corner, c_patch
-        return *out, around
+        return *out, around, again
 
-    def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed: int) -> np.ndarray:
+    def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed) -> np.ndarray:
         if not self.augmented:
             return np.zeros(N_PARAMS, np.float32)
         return draw(t, modality, self.data.augment, np.random.default_rng(seed), level, meta.get("log_stats"),
@@ -254,7 +257,7 @@ class _Crops:
     def _stack(samples: list[tuple], name: str) -> dict:
         """`image` holds raw intensities in half precision (11 significant bits), because the copy to the trainer's process
         takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them."""
-        imgs, params, spacing, level, modality, ids, patches, around = zip(*samples)
+        imgs, params, spacing, level, modality, ids, patches, around, *again = zip(*samples)
         context = {}
         if around[0]:
             c, c_params, c_spacing, c_level, offset, c_patch = zip(*around)
@@ -265,6 +268,8 @@ class _Crops:
                 "level": torch.tensor(c_level, dtype=torch.float32),
                 "offset_um": torch.tensor(np.stack(offset), dtype=torch.float32),  # its corner from that of the crop
                 "patch": torch.tensor(c_patch[0], dtype=torch.long)}
+        if again and again[0][0] is not None:
+            context["augment_local"] = torch.from_numpy(np.stack(again[0]))
         return {
             **context,
             "image": torch.stack([x.clamp_max(65504).half() for x in imgs])[:, None],
@@ -444,7 +449,7 @@ class PinnedBatches(_Crops, IterableDataset):
                 same.setdefault(tuple(key), []).append(g)
             groups = [PinnedBatches.join(same[k]) for k in sorted(same)]
             return {"groups": groups, "geometry": parts[0]["geometry"], "block": torch.cat([g["block"] for g in groups])}
-        per_sample = ("image", "augment", "spacing_um", "level", "modality", "block", "offset_um")
+        per_sample = ("image", "augment", "augment_local", "spacing_um", "level", "modality", "block", "offset_um")
         out = {k: torch.cat([p[k] for p in parts]) if k in per_sample else v for k, v in parts[0].items()}
         if "context" in out:
             out["context"] = PinnedBatches.join([p["context"] for p in parts])

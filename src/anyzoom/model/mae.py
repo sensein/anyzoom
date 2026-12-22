@@ -48,13 +48,15 @@ class MAE(nn.Module):
         first = min(max(share * shown, shown - 0.95 * n_context), 0.95 * n)
         return 1 - first / n, 1 - (shown - first) / n_context
 
-    def forward(self, groups: list[dict], mask_ratio: float | None = None) -> tuple[torch.Tensor, dict]:
+    def forward(self, groups: list[dict], mask_ratio: float | None = None,
+                views: list | None = None) -> tuple[torch.Tensor, dict]:
         """Each group holds samples of one crop and patch shape: `image` (b, 1, D, H, W) in [0, 1], `spacing_um` (b, 3),
         `level`, `modality`, `patch`, and optionally `has_data` (b, n), which tokens hold any data, and `context`, a coarser
         crop with the same centre (see `ViTEncoder.forward`).
 
         The loss is the mean over a sample's hidden tokens with data, those of its context included, then over the samples,
-        so that a large crop counts as much as a small one.
+        so that a large crop counts as much as a small one. `views`, if given, receives for each group and each of its crops
+        the state of the decoder (b, n, decoder_dim) and which tokens were hidden and have data (`distill.py`).
         """
         ratio = self.mask_ratio if mask_ratio is None else mask_ratio
         enc = self.encoder
@@ -91,13 +93,16 @@ class MAE(nn.Module):
 
         losses, counted, n_tokens, n_visible = [], [], 0, 0
         for x, crops in zip(full, parts):
-            errors, hiddens = [], []
+            errors, hiddens, states = [], [], []
             for p, t in zip(crops, self.dec_norm(x).split([p.n for p in crops], 1)):
                 hidden = torch.ones(p.b, p.n, device=p.raw.device, dtype=torch.bool).scatter_(1, p.keep, False)
                 hiddens.append(hidden if p.has_data is None else hidden & p.has_data)
+                states.append((t, hiddens[-1]))
                 errors.append(error(self.pred(t, p.patch), targets(p.raw, self.norm_pix_loss)))
                 n_tokens += p.b * p.n
                 n_visible += p.keep.numel()
+            if views is not None:
+                views.append(states)
             errors, hidden = torch.cat(errors, 1), torch.cat(hiddens, 1)
             losses.append((errors * hidden).sum(1) / hidden.sum(1).clamp_min(1))
             counted.append(hidden.any(1))

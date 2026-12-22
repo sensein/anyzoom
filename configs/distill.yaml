@@ -1,0 +1,10 @@
+# Self-distillation between pyramid levels on top of masked autoencoding (src/anyzoom/model/distill.py), for the scale-up. Goes
+# after a config of a ViT, for example configs/pilot.yaml configs/pilot1_vits_mae.yaml configs/distill.yaml.
+data:
+  context_prob: 1.0         # blocks with a stored context (about half) give a coarse and a fine crop
+distill:
+  mae: 1.0
+  patch: 1.0
+  pooled: 1.0
+run:
+  name: distill

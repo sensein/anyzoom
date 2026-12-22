@@ -142,6 +142,8 @@ def inputs(batch: dict, device) -> list[dict]:
         patch = g["patch"].tolist()
         out = {"image": render(raw, g["augment"])[:, None], "has_data": patchify((raw > 0)[:, None], patch)[0].any(-1),
                "patch": patch}
+        if "augment_local" in g:
+            out["image_local"] = render(raw, g["augment_local"])[:, None]
         for k in ("spacing_um", "level", "modality", "offset_um"):
             if k in g:
                 out[k] = g[k].to(device, non_blocking=True)
@@ -204,16 +206,19 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     torch.manual_seed(cfg.train.seed)
     patches = [g.patch for g in cfg.data.geometries]
-    model = build_model(cfg.model, patches).to(device)
+    model = build_model(cfg.model, patches, cfg.distill).to(device)
     encoder = model.encoder
     if cfg.model.name == "vit":
         for problem in check_rope(encoder.rope, cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um):
             log(f"WARNING: rotary position range: {problem}")
     started_from = initialize(encoder, cfg.model.init, expand_env(cfg.model.init_file), log) if cfg.model.init else None
+    if started_from and cfg.distill.on:
+        model.restart_teacher()
     n_params = sum(p.numel() for p in encoder.parameters())
     base_lr = cfg.train.lr * global_batch / 256
-    decay = [p for n, p in model.named_parameters() if p.ndim >= 2 and not n.startswith("encoder.cond.modality")]
-    no_decay = [p for n, p in model.named_parameters() if not (p.ndim >= 2 and not n.startswith("encoder.cond.modality"))]
+    trained = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+    decay = [p for n, p in trained if p.ndim >= 2 and "encoder.cond.modality" not in n]
+    no_decay = [p for n, p in trained if not (p.ndim >= 2 and "encoder.cond.modality" not in n)]
     opt = torch.optim.AdamW([{"params": decay, "weight_decay": cfg.train.weight_decay},
                              {"params": no_decay, "weight_decay": 0.0}], lr=base_lr, betas=(0.9, 0.95),
                             fused=device.type == "cuda")
@@ -231,7 +236,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
                                                     find_unused_parameters=True) if ddp else model
     if cfg.train.compile:
-        if cfg.model.name in ("vit", "primus_m") and (cfg.data.batching == "packed" or cfg.data.context_prob):
+        if cfg.model.name in ("vit", "primus_m") and (
+                cfg.data.batching == "packed" or cfg.data.context_prob or cfg.distill.on):
             compile_blocks(model)  # several token counts per batch
         else:
             net = torch.compile(net, dynamic=True)
@@ -269,6 +275,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 dist.destroy_process_group()
             return EXIT_NO_POOL
         ds = PoolBatches(lay.pool, cfg.data, cfg.model.modalities, micro, **common)
+    ds.second_view = cfg.distill.pooled > 0
     loader = DataLoader(ds, batch_size=None, num_workers=cfg.train.num_workers, pin_memory=device.type == "cuda",
                         persistent_workers=cfg.train.num_workers > 0,
                         prefetch_factor=4 if cfg.train.num_workers > 0 else None)
@@ -289,6 +296,9 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             card = model_card(cfg, record, step * global_batch)
             _atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
                          rd / "encoder.pt")
+            if cfg.distill.on:  # the moving average, usually the better of the two for later use
+                _atomic_save({"encoder": model.teacher.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
+                             rd / "teacher.pt")
             (rd / "MODEL_CARD.md").write_text(card)
         used = reserve_bytes(lay)
         if used > reserve:
@@ -306,6 +316,9 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     while step < n_steps:
         for group in opt.param_groups:
             group["lr"] = lr_at(step * global_batch, cfg, base_lr)
+        logged = (step + 1) % cfg.train.log_every == 0 or step + 1 == n_steps
+        if cfg.distill.on:
+            model.progress, model.measure = step / n_steps, logged
         opt.zero_grad(set_to_none=True)
         total = 0.0
         for a in range(accumulate):
@@ -325,12 +338,16 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             n_log += len(batch["block"])
         gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
+        if cfg.distill.on:
+            model.after_step()
         step += 1
-        if step % cfg.train.log_every == 0 or step == n_steps:
+        if logged:
             dt = time.monotonic() - t_log
             rec = {"step": step, "samples": step * global_batch, "loss": float(total), "lr": opt.param_groups[0]["lr"],
                    "grad_norm": gnorm.item(), "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
-                   "geometry": batch["geometry"], "tokens": info["tokens"], **reuse.summary(), "time": time.time()}
+                   "geometry": batch["geometry"], "tokens": info["tokens"],
+                   **{k: float(v) for k, v in info.items() if k not in ("tokens", "visible")}, **reuse.summary(),
+                   "time": time.time()}
             if device.type == "cuda":
                 rec["max_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
             if metrics:

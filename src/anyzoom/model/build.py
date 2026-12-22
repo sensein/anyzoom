@@ -12,6 +12,7 @@ from torch import nn
 
 from ..config import Config, config_from_dict
 from . import hier, primus, reference, resenc
+from .distill import Distill
 from .mae import MAE
 from .masked import DenseMIM
 from .primus import PrimusEncoder
@@ -38,14 +39,17 @@ def build_encoder(cfg, patches: list) -> nn.Module:
     return ResEncoder(cfg.channels or resenc.CHANNELS, cfg.blocks or resenc.BLOCKS, *common)
 
 
-def build_model(cfg, patches: list) -> nn.Module:
-    """The encoder with its decoder and pretraining task."""
+def build_model(cfg, patches: list, distill=None) -> nn.Module:
+    """The encoder with its decoder and pretraining task. `distill` is the section of that name of the config."""
     if cfg.name in reference.NAMES:
         raise ValueError(f"{cfg.name} is a reference for `anyzoom finetune` and has no pretraining here")
     encoder = build_encoder(cfg, patches)
     if cfg.name in ("vit", "primus_m"):
-        return MAE(encoder, patches, cfg.decoder_dim, cfg.decoder_depth, cfg.mask_ratio, cfg.norm_pix_loss,
-                   cfg.context_concentration)
+        mae = MAE(encoder, patches, cfg.decoder_dim, cfg.decoder_depth, cfg.mask_ratio, cfg.norm_pix_loss,
+                  cfg.context_concentration)
+        return Distill(mae, distill) if distill and distill.on else mae
+    if distill and distill.on:
+        raise ValueError(f"self-distillation needs a vit or primus_m, not {cfg.name}")
     decoder = (hier.HierDecoder if cfg.name == "hier" else ResDecoder)(encoder.channels)
     return DenseMIM(encoder, decoder, cfg.mask_ratio, cfg.norm_pix_loss)
 
