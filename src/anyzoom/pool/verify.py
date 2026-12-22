@@ -20,7 +20,8 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
     `fetcher` should read from the source and not from the cache that filled the pool. A block that differs is logged with
     the share of its voxels and how many of them are zero in the pool only, the mark of a chunk that was taken for missing.
     `rounding` counts blocks of a slab that differ by 1 at most: overlaps of strips are blended in floating point, and processors
-    with and without AVX-512 round some voxels differently.
+    with and without AVX-512 round some voxels differently. `moved` counts blocks of a slab whose strips this version joins at
+    other places, so the voxels at the stated position are others; they are not compared.
     """
     sampler = Sampler(cfg, resolve_sources(cfg, log=lambda _: None), fetcher, mask_root=pool_root.parent / "masks")
     assets = {a.name: a for s in sampler.sets for a in s.assets}
@@ -28,12 +29,19 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
     shards = [p for p in list_shards(pool_root) if (filler is None or p.parent.name == f"w{filler:02d}")
               and (last_shard is None or int(p.stem.split("-")[-1]) <= last_shard)]
     per_shard = max(4, -(-blocks // max(len(shards), 1)))
-    result: dict = {"checked": 0, "different": 0, "rounding": 0, "unreadable": 0, "shards": len(shards),
-                    "fillers": collections.Counter(), "examples": []}
+    result: dict = {"checked": 0, "different": 0, "rounding": 0, "moved": 0, "unreadable": 0,
+                    "shards": len(shards), "fillers": collections.Counter(), "examples": []}
 
     def check(where: str, x: np.ndarray, m: dict) -> str:
         if misplaced(m):  # its place in the slab was corrected since
             return ""
+        if "strips" in m and m["asset"] in assets:
+            try:
+                slab = sampler.pyramid(assets[m["asset"]])[0]
+            except Exception as exc:
+                return f"unreadable: {where}: {m['asset']}: {exc!r}"
+            if slab.positions != m.get("positions", "as stated"):
+                return "moved"
         parts = [("block", x, m["level"], m["origin_vox"])]
         if m.get("context"):
             c = m["context"]
@@ -67,10 +75,10 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
             for problem in pool.map(lambda i, f=found, w=where: check(w, *f[i]), pick):
                 result["checked"] += 1
                 if problem:
-                    kind = "rounding" if problem == "rounding" else problem.split(":")[0]
+                    kind = problem.split(":")[0]
                     result[kind] += 1
                     result["fillers"][f"{shards[k].parent.name} {kind}"] += 1
-                    if kind != "rounding":
+                    if kind in ("different", "unreadable"):
                         result["examples"].append(problem)
                         log(problem)
                 else:

@@ -39,9 +39,9 @@ strips_in_voxels:
   - sub-mEhm/ses-20220924h14m39s16/micr/sub-mEhm_ses-20220924h14m39s16_sample-ADO6R8_stain-SMI_run-1_SPIM.ome.zarr
   - sub-mEhm/ses-20220924h14m39s16/micr/sub-mEhm_ses-20220924h14m39s16_sample-ADO6R8_stain-YO_run-1_SPIM.ome.zarr
 
-# Of these, acquisitions whose strips are not joined at all; each strip is an asset of its own. Their positions rise with the
-# number of the strip, but fall in all other acquisitions of this donor, and the images of neighboring strips agree no better in
-# the stated order than in the reverse one (correlation in the overlap: up to 0.34 against 0.36).
+# Acquisitions whose strips are not joined at all; each strip is an asset of its own. The first nine are also in the list above.
+# Their positions rise with the number of the strip, but fall in all other acquisitions of this donor, and the images of neighboring
+# strips agree no better in the stated order than in the reverse one (correlation in the overlap: up to 0.34 against 0.36).
 strips_apart:
   - sub-U01hm15x/ses-20220516h16m00s20/micr/sub-U01hm15x_ses-20220516h16m00s20_sample-mEhmAD021x15R2_stain-YO_run-1_SPIM.ome.zarr
   - sub-U01hm15x/ses-20220602h17m44s08/micr/sub-U01hm15x_ses-20220602h17m44s08_sample-mEhmAD032x15R2_stain-YO_run-1_SPIM.ome.zarr
@@ -52,3 +52,22 @@ strips_apart:
   - sub-U01hm15x/ses-20220907h15m24s27/micr/sub-U01hm15x_ses-20220907h15m24s27_sample-mEhm11206x15R5_stain-YO_run-1_SPIM.ome.zarr
   - sub-U01hm15x/ses-20220910h15m31s26/micr/sub-U01hm15x_ses-20220910h15m31s26_sample-mEhmAD06x15R4_stain-PTAU_run-1_SPIM.ome.zarr
   - sub-U01hm15x/ses-20220925h17m20s20/micr/sub-U01hm15x_ses-20220925h17m20s20_sample-mEhmAD06x15R8_stain-MBP_run-1_SPIM.ome.zarr
+  # The strips of these acquisitions lie in two layers, 0.6 mm apart in depth with 0.69 mm of tissue in each. `Slab` joins one layer
+  # only and would leave out every second strip.
+  - sub-U01hm15x/ses-20220516h16m00s20/micr/sub-U01hm15x_ses-20220516h16m00s20_sample-mEhmAD021x15R2_stain-ABETA_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220516h16m00s20/micr/sub-U01hm15x_ses-20220516h16m00s20_sample-mEhmAD021x15R2_stain-IBA1_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220602h13m56s01/micr/sub-U01hm15x_ses-20220602h13m56s01_sample-mEhmAD03x15R2_stain-NPY_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220602h13m56s01/micr/sub-U01hm15x_ses-20220602h13m56s01_sample-mEhmAD03x15R2_stain-SST_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220602h13m56s01/micr/sub-U01hm15x_ses-20220602h13m56s01_sample-mEhmAD03x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220602h17m44s08/micr/sub-U01hm15x_ses-20220602h17m44s08_sample-mEhmAD032x15R2_stain-SST_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220612h14m01s46/micr/sub-U01hm15x_ses-20220612h14m01s46_sample-mEhmAD032x15R3_stain-CR_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220612h14m01s46/micr/sub-U01hm15x_ses-20220612h14m01s46_sample-mEhmAD032x15R3_stain-PTAU_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220612h14m01s46/micr/sub-U01hm15x_ses-20220612h14m01s46_sample-mEhmAD032x15R3_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220618h17m05s41/micr/sub-U01hm15x_ses-20220618h17m05s41_sample-mEhmAD03x15R4_stain-GFAP_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220618h17m05s41/micr/sub-U01hm15x_ses-20220618h17m05s41_sample-mEhmAD03x15R4_stain-PV_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220618h17m05s41/micr/sub-U01hm15x_ses-20220618h17m05s41_sample-mEhmAD03x15R4_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220618h21m11s44/micr/sub-U01hm15x_ses-20220618h21m11s44_sample-mEhmAD032x15R4_stain-GFAP_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220618h21m11s44/micr/sub-U01hm15x_ses-20220618h21m11s44_sample-mEhmAD032x15R4_stain-PV_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220618h21m11s44/micr/sub-U01hm15x_ses-20220618h21m11s44_sample-mEhmAD032x15R4_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220808h22m40s52/micr/sub-U01hm15x_ses-20220808h22m40s52_sample-mEhm11206x15R2_stain-ABETA_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220808h22m40s52/micr/sub-U01hm15x_ses-20220808h22m40s52_sample-mEhm11206x15R2_stain-YO_run-1_SPIM.ome.zarr

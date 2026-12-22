@@ -6,7 +6,10 @@ the same interface as one store: `slab[path]` gives an array for each level of `
 strips' own stores, so that the cache and the mirror apply.
 
 Neighboring strips lie 0.9 of their width apart. In 35 acquisitions this holds only if the translations are read as voxels
-although the metadata says micrometers; they are corrected (`in_micrometers`), or left apart (`configs/faults.yaml`).
+although the metadata says micrometers; they are corrected (`in_micrometers`), or left apart (`configs/faults.yaml`). Two more
+faults of the metadata are corrected: a strip that states a voxel size of 1 um among strips of another size (`_same_voxel_size`),
+and strips whose depth lacks the depth of the slab in the block, a multiple of 1 mm (`_same_depth`). `Slab.positions` names what
+was changed.
 
 The overlap logic is a port of `StreamedSlab` in sensein/allineate, src/hwseg/data.py (Apache-2.0): strips that cover
 more than half of an earlier one are dropped; the smooth difference of log intensity in an overlap is measured on the
@@ -28,6 +31,8 @@ import numpy as np
 from .dandi import Asset
 from .ngff import IncompletePyramidError, Level, Pyramid
 
+PITCH = 0.9  # distance of neighboring strips, in widths of a strip
+DEPTH_STEP_UM = 1000.0  # slabs of a block lie a whole number of these apart
 FEATHER_UM = 780.0  # width over which a strip fades in from its edge
 TISSUE_LOG = np.log(51.0)  # voxels brighter than 50 counts enter the comparison of two strips
 _STRIPS = ThreadPoolExecutor(max_workers=32, thread_name_prefix="strip")  # reads of the strips of one box
@@ -107,11 +112,68 @@ def in_micrometers(pyramids: list[Pyramid]) -> bool:
     steps = steps[steps > 0.1 * width * min(voxel, 1.0)]  # two rows of strips above each other share their y, nearly
     if not len(steps):
         return True
-    step = float(np.median(steps)) / width  # in voxels, if these are voxels
 
-    def fits(s: float) -> bool:
-        return 0.5 < s < 1.05
-    return fits(step / voxel) or not fits(step)
+    def off(s: np.ndarray) -> float:  # from a multiple of 0.9 widths; more than one where strips are missing
+        return float(np.median(np.abs(s / PITCH - np.maximum(np.round(s / PITCH), 1))))
+    micrometers, voxels = off(steps / width / voxel), off(steps / width)
+    return not (voxels < 0.05 and micrometers > 2 * voxels + 0.05)
+
+
+def _neighbors(distance: float) -> bool:
+    """Whether two strips at this distance, in widths of a strip, can be neighbors."""
+    return 0.5 < distance < 1.05
+
+
+def _moved(p: Pyramid, by) -> Pyramid:
+    return replace(p, levels=[replace(lv, translation_um=tuple((np.array(lv.translation_um) + by).tolist())) for lv in p.levels])
+
+
+def _same_voxel_size(pyramids: list[Pyramid]) -> tuple[list[Pyramid | None], int]:
+    """Strips that state another voxel size than most get that of the others if they then lie next to one of them. Otherwise
+    their metadata is wrong in more than the voxel size, and they are None. Also returns how many were changed."""
+    sizes = [tuple(np.round(np.log2(p.levels[0].voxel_um), 2)) for p in pyramids]
+    usual = max(sizes, key=sizes.count)
+    if len(set(sizes)) == 1:
+        return list(pyramids), 0
+    model = pyramids[sizes.index(usual)]
+    voxel, width = model.levels[0].voxel_um[1], model.spatial_shape(0)[1]
+    unit = 1.0 if in_micrometers([p for p, s in zip(pyramids, sizes) if s == usual]) else voxel
+    at = [p.levels[0].translation_um[1] * unit for p in pyramids]
+    out: list[Pyramid | None] = []
+    changed = 0
+    for p, s, y in zip(pyramids, sizes, at):
+        if s == usual:
+            out.append(p)
+            continue
+        nearest = min(abs(y - b) for b, t in zip(at, sizes) if t == usual) / (width * voxel)
+        if not _neighbors(nearest) or sizes.count(usual) <= len(sizes) / 2 or len(p.levels) > len(model.levels):
+            out.append(None)
+            continue
+        base, first = np.array(p.levels[0].translation_um), np.array(model.levels[0].voxel_um)
+        out.append(replace(p, levels=[replace(lv, voxel_um=m.voxel_um, translation_um=tuple(
+            (base + (np.array(m.voxel_um) - first) / 2).tolist())) for lv, m in zip(p.levels, model.levels)]))
+        changed += 1
+    return out, changed
+
+
+def _same_depth(pyramids: list[Pyramid]) -> tuple[list[Pyramid], int]:
+    """Strips far above or below most of the others, moved by a multiple of 1 mm. The depth of a strip is that of its slab in the
+    block plus a tilt of the stage of up to 0.6 mm over the slab. Some strips lack the first part, or state another one."""
+    order = np.argsort([p.levels[0].translation_um[1] for p in pyramids], kind="stable")
+    z = np.array([p.levels[0].translation_um[0] for p in pyramids])
+    thick = pyramids[0].spatial_shape(0)[0] * pyramids[0].levels[0].voxel_um[0]
+    if not thick or np.ptp(z) < thick:
+        return pyramids, 0
+    near = np.abs(z[:, None] - z[None]) < min(thick, DEPTH_STEP_UM)
+    right = near[int(np.argmax(near.sum(1)))]  # the largest group of strips at about one depth
+    rank = np.empty(len(z), int)
+    rank[order] = np.arange(len(z))
+    known, out = np.flatnonzero(right), list(pyramids)
+    for i in np.flatnonzero(~right):
+        beside = known[np.argmin(np.abs(rank[known] - rank[i]))]
+        move = np.round((z[beside] - z[i]) / DEPTH_STEP_UM) * DEPTH_STEP_UM
+        out[i] = _moved(pyramids[i], np.array([move, 0.0, 0.0]))
+    return out, int((~right).sum())
 
 
 def _to_micrometers(pyramids: list[Pyramid]) -> list[Pyramid]:
@@ -133,15 +195,17 @@ class Slab:
     def __init__(self, strips: list[tuple], url: str = "", missing: int = 0):
         if not strips:
             raise IncompletePyramidError(f"{url}: no strip can be read")
-        # strips of another voxel size than most have wrong metadata, so their place is not known either
-        sizes = [tuple(np.round(np.log2(p.levels[0].voxel_um), 2)) for _, p in strips]
-        usual = max(sizes, key=sizes.count)
-        missing += sum(s != usual for s in sizes)
-        strips = [strip for strip, s in zip(strips, sizes) if s == usual]
-        self.positions = "as stated"
-        if not in_micrometers([p for _, p in strips]):
-            self.positions = "voxels, corrected"
-            strips = list(zip([g for g, _ in strips], _to_micrometers([p for _, p in strips])))
+        groups, (pyramids, resized) = [g for g, _ in strips], _same_voxel_size([p for _, p in strips])
+        missing += sum(p is None for p in pyramids)
+        groups, pyramids = [g for g, p in zip(groups, pyramids) if p], [p for p in pyramids if p]
+        changes = []
+        if not in_micrometers(pyramids):
+            changes.append("voxels, corrected")
+            pyramids = _to_micrometers(pyramids)
+        pyramids, deepened = _same_depth(pyramids)
+        changes += [f"voxel size of {resized} strips"] * (resized > 0) + [f"depth of {deepened} strips"] * (deepened > 0)
+        self.positions = "; ".join(changes) or "as stated"
+        strips = list(zip(groups, pyramids))
         n_levels = min(len(p.levels) for _, p in strips)
         top = n_levels - 1
 
