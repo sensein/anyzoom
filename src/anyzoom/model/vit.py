@@ -418,6 +418,14 @@ class ViTEncoder(nn.Module):
             if m.bias is not None:
                 nn.init.zeros_(m.bias)
 
+    def places(self, pos_um: torch.Tensor, spacing_um: torch.Tensor) -> torch.Tensor:
+        """The positions (b, n, 3) that the rotary encoding takes, from micrometres and the voxel size of the crop (b, 3)."""
+        return pos_um
+
+    def standing(self, grid) -> torch.Tensor | None:
+        """An embedding of the place in the crop (1, n, dim) that is added to the tokens of a grid, if the encoder has one."""
+        return None
+
     def conditions(self, groups: list[dict]) -> list[torch.Tensor] | None:
         """(b, 6 * dim) modulation for each group, shared by every block, or None without conditioning. A group with a
         context has b more rows for the tokens of the context: the same instrument at another voxel size and level."""
@@ -449,14 +457,19 @@ class ViTEncoder(nn.Module):
         raw, grid = patchify(x, patch)
         conds = self.conditions([{"spacing_um": spacing_um, "level": level, "modality": modality, "context": context}])
         tokens, pos, rows = self.embed(raw, patch), token_centres_um(grid, patch, spacing_um), None
+        if (at := self.standing(grid)) is not None:
+            tokens = tokens + at
         n = tokens.shape[1]
         if context is not None:
             c_raw, c_grid = patchify(context["image"], context["patch"])
-            tokens = torch.cat([tokens, self.embed(c_raw, context["patch"]) + self.context_mark], 1)
+            around = self.embed(c_raw, context["patch"]) + self.context_mark
+            if (at := self.standing(c_grid)) is not None:
+                around = around + at
+            tokens = torch.cat([tokens, around], 1)
             pos = torch.cat([pos, token_centres_um(c_grid, context["patch"], context["spacing_um"])
                              + context["offset_um"][:, None]], 1)
             rows = [token_rows(len(x), n, c_raw.shape[1], x.device)]
-        out = self.forward_tokens([tokens], [pos], conds, rows)[0]
+        out = self.forward_tokens([tokens], [self.places(pos, spacing_um)], conds, rows)[0]
         return out[:, :n], grid
 
     def features(self, g: dict, taps: list[int] | None = None) -> list[tuple[torch.Tensor, torch.Tensor]]:

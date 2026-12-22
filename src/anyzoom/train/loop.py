@@ -35,15 +35,17 @@ import torch
 import torch.distributed as dist
 from torch.utils.data import DataLoader
 
-from ..config import Config, load_config, resolve_path
+from ..config import Config, expand_env, load_config, resolve_path
 from ..data.augment import render
 from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
+from ..init import initialize
 from ..model.build import build_model
 from ..model.vit import check_rope, compile_blocks, patchify
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
+from .card import model_card
 
 EXIT_REQUEUE = 3
 EXIT_NO_POOL = 4  # the pool stayed below data.min_pool_shards for data.pool_wait_s; no requeue, the GPU would only idle
@@ -207,6 +209,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     if cfg.model.name == "vit":
         for problem in check_rope(encoder.rope, cfg.data.geometries, cfg.model.rope_voxel_um, cfg.pool.max_level_voxel_um):
             log(f"WARNING: rotary position range: {problem}")
+    started_from = initialize(encoder, cfg.model.init, expand_env(cfg.model.init_file), log) if cfg.model.init else None
     n_params = sum(p.numel() for p in encoder.parameters())
     base_lr = cfg.train.lr * global_batch / 256
     decay = [p for n, p in model.named_parameters() if p.ndim >= 2 and not n.startswith("encoder.cond.modality")]
@@ -228,25 +231,25 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
                                                     find_unused_parameters=True) if ddp else model
     if cfg.train.compile:
-        if cfg.model.name == "vit" and (cfg.data.batching == "packed" or cfg.data.context_prob):
+        if cfg.model.name in ("vit", "primus_m") and (cfg.data.batching == "packed" or cfg.data.context_prob):
             compile_blocks(model)  # several token counts per batch
         else:
             net = torch.compile(net, dynamic=True)
 
     heldout = HeldOut.load()
     if is_main:
-        info = {**identity, **_git_commit(), "encoder_params": n_params, "world_size": world,
-                "samples": cfg.train.samples, "global_batch": global_batch, "batch_per_gpu": micro,
-                "accumulate": accumulate, "sampling": "reproducible from the seed and the shard list" if pinned else
-                "not reproducible: depends on which shards the pool held", "pool_at_start": pool_digest(lay.pool),
-                "host": socket.gethostname(), "slurm_job": os.environ.get("SLURM_JOB_ID", ""),
-                "restart": os.environ.get("SLURM_RESTART_COUNT", "0"), "resumed_step": step,
-                "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
-                "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
-                "heldout_sha256": heldout.sha256}
-        (rd / "run.json").write_text(json.dumps(info, indent=1))
+        record = {**identity, **_git_commit(), "encoder_params": n_params, "world_size": world,
+                  "samples": cfg.train.samples, "global_batch": global_batch, "batch_per_gpu": micro,
+                  "accumulate": accumulate, "sampling": "reproducible from the seed and the shard list" if pinned else
+                  "not reproducible: depends on which shards the pool held", "pool_at_start": pool_digest(lay.pool),
+                  "host": socket.gethostname(), "slurm_job": os.environ.get("SLURM_JOB_ID", ""),
+                  "restart": os.environ.get("SLURM_RESTART_COUNT", "0"), "resumed_step": step,
+                  "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+                  "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
+                  "heldout_sha256": heldout.sha256, "init": started_from}
+        (rd / "run.json").write_text(json.dumps(record, indent=1))
         with open(rd / "starts.jsonl", "a") as f:
-            f.write(json.dumps({**info, "time": time.time()}) + "\n")
+            f.write(json.dumps({**record, "time": time.time()}) + "\n")
         log(f"run {rd}; encoder {n_params / 1e6:.1f} M parameters; global batch {global_batch} = "
             f"{world} x {accumulate} x {micro}; {n_steps} steps; base lr {base_lr:.2e}")
 
@@ -283,8 +286,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         for old in _checkpoints(rd)[: -cfg.train.keep_ckpts]:
             old.unlink(missing_ok=True)
         if final:
-            _atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step},
+            card = model_card(cfg, record, step * global_batch)
+            _atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
                          rd / "encoder.pt")
+            (rd / "MODEL_CARD.md").write_text(card)
         used = reserve_bytes(lay)
         if used > reserve:
             log(f"WARNING: runs, logs and masks use {used / 1e9:.1f} GB, over the reserve of {reserve / 1e9:.0f} GB; "

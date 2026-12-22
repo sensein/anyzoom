@@ -67,11 +67,13 @@ class MAE(nn.Module):
             for p, r in zip(crops, ratios):
                 p.keep = make_mask(p.b, p.grid, r, p.raw.device, p.has_data)
                 t = enc.embed(torch.gather(p.raw, 1, p.keep[..., None].expand(-1, -1, p.raw.shape[-1])), p.patch)
+                if (at := enc.standing(p.grid)) is not None:
+                    t = t + torch.gather(at.expand(p.b, -1, -1), 1, p.keep[..., None].expand(-1, -1, t.shape[-1]))
                 shown.append(t if p is crops[0] else t + enc.context_mark)
                 places.append(torch.gather(p.pos, 1, p.keep[..., None].expand(-1, -1, 3)))
             parts.append(crops)
             vis.append(torch.cat(shown, 1))
-            vis_pos.append(torch.cat(places, 1))
+            vis_pos.append(enc.places(torch.cat(places, 1), g["spacing_um"]))
             rows.append(token_rows(crops[0].b, *(p.keep.shape[1] for p in crops), crops[0].raw.device) if c else None)
         latent = enc.forward_tokens(vis, vis_pos, enc.conditions(groups), rows)
 

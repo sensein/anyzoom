@@ -1,0 +1,13 @@
+# Pilot 2b: the shape of Primus-M from random weights, MAE, 30 M samples: the control of pilot2c_openmind.yaml.
+# Set model.mask_ratio and the data options to those of run 2a.
+model:
+  name: primus_m
+  mask_ratio: 0.75
+train:
+  samples: 30_000_000
+  global_batch: 256         # over all GPUs
+  max_batch_per_gpu: 128    # estimate, not measured
+  lr: 1.5e-4
+  warmup_samples: 500_000
+run:
+  name: pilot2b-primusm-mae

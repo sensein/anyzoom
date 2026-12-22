@@ -324,7 +324,7 @@ class Segmenter(nn.Module):
 def build(encoder: nn.Module, cfg: Config, plan: Plan, classes: int, frozen: bool, seed: int, sample: dict) -> Segmenter:
     """The encoder with a decoder whose first weights depend on the seed only."""
     taps = None
-    if cfg.model.name == "vit":  # four depths, evenly spaced
+    if cfg.model.name in ("vit", "primus_m"):  # four depths, evenly spaced
         n = len(encoder.blocks)
         taps = sorted({max(1, round(n * i / 4)) for i in (1, 2, 3, 4)})
     with torch.no_grad():
