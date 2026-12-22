@@ -329,6 +329,19 @@ class DistillConfig:
 
 
 @dataclass
+class StudentConfig:
+    """Training a small encoder to have the features of a large one (model/student.py), instead of masked autoencoding. Off
+    without a teacher."""
+
+    teacher: str = ""  # encoder.pt of a finished run
+    depths: int = 4  # evenly spaced depths at which the features are compared
+
+    def validate(self) -> None:
+        if self.depths < 1:
+            raise ValueError("student.depths must be at least 1")
+
+
+@dataclass
 class TrainConfig:
     samples: int = 30_000_000  # length of the run; steps follow from global_batch
     global_batch: int = 256  # over all GPUs and accumulation steps; part of the run identity
@@ -385,6 +398,7 @@ class Config:
     data: DataConfig = field(default_factory=DataConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     distill: DistillConfig = field(default_factory=DistillConfig)
+    student: StudentConfig = field(default_factory=StudentConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     run: RunConfig = field(default_factory=RunConfig)
 
@@ -400,7 +414,7 @@ class Config:
 
     # Keys added after the first runs, left out while they have their default, so that a run can go on with later code. Every new
     # key belongs here (tests/test_config.py).
-    _LATER = {"sources.datasets": {"url_bytes": ""}}
+    _LATER = {"sources.datasets": {"url_bytes": ""}, "": {"student": {"teacher": "", "depths": 4}}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -504,6 +518,7 @@ def load_config(path: str | os.PathLike | list | None = None, overrides: list[st
     cfg.data.validate()
     cfg.model.validate()
     cfg.distill.validate()
+    cfg.student.validate()
     cfg.train.validate()
     if cfg.model.name != "vit":
         if cfg.data.context_prob:

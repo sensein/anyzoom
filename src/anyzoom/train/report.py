@@ -162,7 +162,7 @@ def report(rd: Path, out: Path, ratio: float = 0.75, examples: int = 2) -> dict:
             count[key] += 1
             chosen.append(c)
     saved = checkpoint.checkpoints(rd)
-    if chosen and saved:
+    if chosen and saved and not cfg.student.teacher:  # a student fills in no patches
         model = build_model(cfg.model, [g.patch for g in cfg.data.geometries], cfg.distill)
         step = checkpoint.load_model(saved[-1], model)
         crops = FixedCrops(Layout.from_config(cfg).pool, chosen, cfg.data, cfg.model.modalities, cfg.model.markers,

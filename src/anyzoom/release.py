@@ -43,8 +43,11 @@ def _free(license_: str) -> bool:
 
 
 def _inputs(rd: Path) -> list[dict]:
-    """Everything that went into the weights of a run: its data and the weights that it started from."""
-    run = json.loads((rd / "run.json").read_text())
+    """Everything that went into the weights of a run: its data, the weights that it started from, and the same of its teacher."""
+    return _of(json.loads((rd / "run.json").read_text()))
+
+
+def _of(run: dict) -> list[dict]:
     out = []
     for name, d in run.get("data", {}).items():
         out.append({"kind": "data", "name": name, "licenses": d["licenses"], "blocks": d["blocks"]})
@@ -53,6 +56,8 @@ def _inputs(rd: Path) -> list[dict]:
     if init := run.get("init"):
         out.append({"kind": "weights", "name": init.get("url") or init.get("name", "initial weights"),
                     "licenses": [init["license"]] if init.get("license") else []})
+    if teacher := run.get("teacher"):
+        out += [{**i, "name": f"{i['name']} (teacher {teacher['run']})"} for i in _of(teacher)]
     return out
 
 
@@ -135,6 +140,10 @@ def card(rd: Path, results: list[dict], cite=citation) -> str:
              "Output: feature maps, for a decoder that is trained on labels. The weights are for research on images of tissue "
              "and of brains. They are not a medical device and must not be used for diagnosis.", "",
              "## Training data", "", *_training_data(cfg, run, cite)]
+    if teacher := run.get("teacher"):
+        lines += ["## Teacher", "",
+                  f"This encoder was trained to have the features of a larger one, `{teacher['run']}` (SHA-256 "
+                  f"`{teacher['sha256']}`), which was trained on:", "", *_training_data(cfg, teacher, cite)]
     init = run.get("init")
     lines += ["## Initialization", "", *([init["attribution"], "", f"Source: {init['url']}, SHA-256 `{init['sha256']}`, license "
                                           f"{init['license']}. This attribution has to stay with the weights and with everything "
