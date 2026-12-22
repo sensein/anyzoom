@@ -42,6 +42,7 @@ from ..config import Config
 from ..heldout import HeldOut
 from ..sources.dandi import Asset, dandiset_license, list_assets, select
 from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
+from ..sources.slab import Slab, SlabAsset, group_strips
 from ..timing import StageClock
 from .shards import PoolPinnedError, ShardWriter, block_codec, encode_block, samples_drawn
 from .tissue import MaskStore, tissue_fraction
@@ -99,6 +100,10 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
                 assets = [a for a in assets if a.size > 0]
             for entry, n in removed.items():
                 log(f"{name}: {n} assets removed as held out ({entry})")
+            if ds.stitch == "slab":
+                assets = group_strips(assets, empty)
+            elif ds.stitch:
+                raise ValueError(f"dataset {name!r}: stitch must be empty or slab, not {ds.stitch!r}")
             assets = assets[: ds.max_assets] if ds.max_assets else assets
         else:
             lic = check_license(name, [ds.license] if ds.license else [], cfg.sources.allowed_licenses)
@@ -186,27 +191,37 @@ class Sampler:
             hit = self._pyramids.get(asset.url)
         if hit is None:
             with self.clock("open"):
-                g = zarr.open_group(store=CachedHTTPStore(asset.url, self.fetcher), mode="r")
-                hit = (g, read_pyramid(g, asset.url))
+                if isinstance(asset, SlabAsset):
+                    strips = [s for s in asset.strips if self.usable(s)]
+                    slab = Slab([self.pyramid(s) for s in strips], asset.url,
+                                missing=len(asset.strips) - len(strips) + len(asset.absent))
+                    hit = (slab, slab.pyramid)
+                else:
+                    g = zarr.open_group(store=CachedHTTPStore(asset.url, self.fetcher), mode="r")
+                    hit = (g, read_pyramid(g, asset.url))
             with self._lock:
                 self._pyramids[asset.url] = hit
         return hit
 
-    def region(self, level_shape, chunks, template: list[int], thin: int, count: int, centre) -> tuple[list, list]:
+    def region(self, level_shape, chunks, template: list[int], thin: int, count: int, centre,
+               grid=(0, 0, 0)) -> tuple[list, list]:
         """Start and end of the read, on chunk boundaries (or the edge of the level), as close to `centre` as they allow.
 
-        The read holds `count` blocks along the thin axis and one along each other axis.
+        The read holds `count` blocks along the thin axis and one along each other axis. `grid` is the position of one
+        chunk boundary on each axis: the strips of a slab start anywhere.
         """
         lo, hi = [], []
         for ax, (n, c, b) in enumerate(zip(level_shape, chunks, template)):
+            before = -grid[ax] % c  # voxels of the first chunk that lie before the level
             extent = min(b * count if ax == thin else b, n)
             k = math.ceil(extent / c)
-            j = min(max(round((centre[ax] - extent / 2) / c), 0), max(math.ceil(n / c) - k, 0))
-            while min((j + k) * c, n) - j * c < min(b, n):  # the last chunk of a level can be short
-                j -= 1
+            last = max(math.ceil((n + before) / c) - k, 0)
+            j = min(max(round((centre[ax] + before - extent / 2) / c), 0), last)
+            while min((j + k) * c - before, n) - max(j * c - before, 0) < min(b, n):  # the outer chunks can be short
+                j -= j > 0
                 k += 1
-            lo.append(j * c)
-            hi.append(min((j + k) * c, n))
+            lo.append(max(j * c - before, 0))
+            hi.append(min((j + k) * c - before, n))
         return lo, hi
 
     def cut(self, lo, hi, template: list[int], thin: int, nrng: np.random.Generator) -> list[tuple[list, list]]:
@@ -241,7 +256,8 @@ class Sampler:
                 centre = [(i + nrng.random()) * n / k for i, n, k in zip(at, shape, mask.shape)]
             else:
                 centre = [nrng.random() * n for n in shape]
-            lo, hi = self.region(shape, chunks, template, thin, count, centre)
+            lo, hi = self.region(shape, chunks, template, thin, count, centre,
+                                 group.grid(level, centre) if isinstance(group, Slab) else (0, 0, 0))
             blocks = [(o, z, tissue_fraction(mask, o, z, shape)) for o, z in self.cut(lo, hi, template, thin, nrng)
                       if tissue_fraction(data, o, z, shape) >= MIN_DATA]
             good = [b for b in blocks if (b[2] >= 0.5) == want_tissue][:count]
@@ -267,7 +283,10 @@ class Sampler:
             asset = s.assets[int(nrng.choice(len(s.assets), p=self.asset_probs[si]))]
             if not self.usable(asset):
                 continue
-            _, pyr = self.pyramid(asset)
+            group, pyr = self.pyramid(asset)
+            # the size of a slab counts overlaps twice; this keeps it in proportion to the volume it covers
+            if isinstance(group, Slab) and nrng.random() > group.covered_share:
+                continue
             thin = rng.randrange(3) if geom.oriented else 0
             # Packed batches take smaller crops from a level that does not hold a full one, and pad one down to half of
             # the smallest crop. Runs with fixed crops leave such blocks out.
@@ -294,6 +313,10 @@ class Sampler:
                 "read_id": "-".join(str(k) for k in key), "tissue_draw": want_tissue,
                 "tissue_fraction": None if fraction is None else round(fraction, 4)}
                 for part, (origin, size, fraction) in enumerate(blocks)]
+            if isinstance(group, Slab):
+                for m in plan[2]:
+                    m["seams_y"] = group.seams(level, m["origin_vox"], [o + n for o, n in zip(m["origin_vox"], m["shape"])])
+                    m["strips"], m["strips_missing"] = len(group.strips), group.missing
             mask = self.masks.get(asset.url, *self.pyramid(asset), s.modality)
             if mask is not None and mask.stats:
                 for m in plan[2]:

@@ -66,6 +66,8 @@ class DatasetConfig:
     license: str = ""
     weight: float = 1.0  # multiplies the dataset's sampling probability
     max_assets: int = 0  # 0: all matching assets
+    # slab: join assets that differ only in `_chunk-<n>` into one volume by their translations (sources/slab.py)
+    stitch: str = ""
 
 
 @dataclass

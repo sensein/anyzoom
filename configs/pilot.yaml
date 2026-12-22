@@ -19,6 +19,7 @@ sources:
       dandiset: "000108"
       include: ["sub-*/ses-*/micr/*_SPIM.ome.zarr"]
       modality: lightsheet
+      stitch: slab            # up to 13 overlapping strips per acquisition become one volume
     - name: dandi-000243
       dandiset: "000243"
       include: ["sub-*/anat/*.ome.zarr"]

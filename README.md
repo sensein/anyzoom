@@ -141,6 +141,15 @@ ND terms. No pretrained weights are used at present. The OpenMind checkpoints (C
 initialisation ablation; share-alike checkpoints such as nnFoundation (CC-BY-SA-4.0) would require the derived
 weights to carry the same license and are not planned.
 
+## Slabs
+
+An acquisition of DANDI:000108 images a slab as up to 13 overlapping strips, one asset each. With `stitch: slab` in the
+dataset entry (set in `configs/pilot.yaml`), strips that differ only in `_chunk-<n>` are read as one volume
+(`src/anyzoom/sources/slab.py`, ported from allineate's `StreamedSlab`): strips are placed by their translations, repeated
+strips are dropped, and brightness is adjusted and blended in the overlaps
+([example](docs/figures/slab-stitching.jpg)). The 4,236 strips form 541 slabs, 476 of them eligible for pretraining. Each
+block records the overlaps it contains (`seams_y`) and how many strips of its slab could not be read.
+
 ## Held-out tissue
 
 `configs/heldout.yaml` lists the donors, slabs and specimens that never enter pretraining, tuning or model selection.
@@ -187,8 +196,7 @@ is shared by all blocks (adaLN-single), so conditioning adds 3 to 6 %.
 
 Not yet implemented from the plan: the L+2 context crop,
 cross-level iBOT for the scale-up, the ResEnc-L and hier1-style baselines, OpenMind initialisation, NIfTI sources
-(DANDI:001278 Ha1 MRI, 001372), stitching of DANDI:000108 strips (each strip is sampled as its own asset), and the
-evaluation harness.
+(DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
 
 ## Running on ORCD
 
