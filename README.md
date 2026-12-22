@@ -160,6 +160,11 @@ wrong unit (35 acquisitions), a strip with a voxel size of 1 um (6), and strips 
 ([example](docs/figures/slab-stitching.jpg)). The 4,236 strips form 541 slabs, 476 of them eligible for pretraining. Each
 block records the overlaps it contains (`seams_y`) and how many strips of its slab could not be read.
 
+Some tissue was expanded before imaging, so its voxels are smaller in the original tissue than the source states. `tissue_scale` in a
+dataset entry gives the factor before a fill. For blocks that are already in the pool, `anyzoom pin --tissue-scale 'PATTERN=2.1'`
+writes the factor into the shard list, and the loader divides the voxel sizes. In training, the size of such crops varies by 10 %,
+because the factor is known only approximately.
+
 ## Held-out tissue
 
 `configs/heldout.yaml` lists the donors, slabs and specimens that never enter pretraining, tuning or model selection.

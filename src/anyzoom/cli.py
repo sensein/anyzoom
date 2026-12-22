@@ -348,12 +348,21 @@ def cmd_verify(args) -> int:
     return 1 if r["different"] else 0
 
 
+def _scale(item: str) -> tuple[str, list[float]]:
+    """PATTERN=F or PATTERN=Z,Y,X"""
+    pattern, _, text = item.rpartition("=")
+    f = [float(x) for x in text.split(",")]
+    if not pattern or len(f) not in (1, 3) or min(f) <= 0:
+        raise SystemExit(f"--tissue-scale {item}: give PATTERN=F or PATTERN=Z,Y,X")
+    return pattern, f * 3 if len(f) == 1 else f
+
+
 def cmd_pin(args) -> int:
     from .pool.pins import file_sha256, write_pin
     from .storage import Layout
     cfg = _cfg(args)
     path = write_pin(Layout.from_config(cfg).pool, args.name, args.shards, args.check, args.workers, data=cfg.data,
-                     crops=args.crops, exclude=args.exclude)
+                     crops=args.crops, exclude=args.exclude, tissue_scale=dict(map(_scale, args.tissue_scale)))
     pin = json.loads(path.read_text())
     shards = pin["shards"]
     per: dict[str, int] = {}
@@ -363,7 +372,8 @@ def cmd_pin(args) -> int:
     print(json.dumps({"shard_list": str(path), "sha256": file_sha256(path), "shards": len(shards),
                       "bytes": sum(s["bytes"] for s in shards), "blocks": sum(s["blocks"] for s in shards),
                       "blocks_per_geometry": per, "check": pin.get("check", "not made"),
-                      "excluded": pin.get("excluded", {}), "validation": pin["validation_summary"]}, indent=1))
+                      "excluded": pin.get("excluded", {}), "rescaled": pin.get("rescaled", {}),
+                      "validation": pin["validation_summary"]}, indent=1))
     return 0
 
 
@@ -543,6 +553,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--workers", type=int, default=0, help="processes for --check (default: all allotted cores)")
     s.add_argument("--exclude", action="append", default=[],
                    help="leave out assets that match, e.g. 'dandi:000108/sub-mEhm/*'; repeat for several")
+    s.add_argument("--tissue-scale", action="append", default=[], metavar="PATTERN=F",
+                   help="the tissue of matching assets was expanded by this factor, or by z,y,x; for blocks stored without it")
     s.add_argument("--crops", type=int, default=2000, help="validation crops to choose (configs/validation.yaml)")
     s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")

@@ -5,9 +5,10 @@ import json
 import numpy as np
 import pytest
 
-from anyzoom import validation
+from anyzoom import cli, validation
 from anyzoom.config import DataConfig, GeometryConfig, load_config
 from anyzoom.heldout import HeldOut
+from anyzoom.pool import pins
 from anyzoom.pool.pins import check_pool, read_index, write_pin
 from anyzoom.pool.shards import ShardWriter, block_codec, encode_block, list_shards
 from anyzoom.validation import region_of, set_aside
@@ -105,6 +106,32 @@ def test_a_list_names_crops_that_no_run_trains_on(tmp_path):
     assert json.loads(again.read_text())["validation"] == crops
     assert check_pool(pool, workers=1, data=data, crops=12, **QUIET)["validation"] == summary
     assert len(list_shards(pool)) > 2
+
+
+def test_blocks_of_expanded_tissue_get_their_size_from_the_list(tmp_path):
+    pool, some = _pool(tmp_path), "dandi:000108/sub-MITU01/*sample-21_*"
+    plain = write_pin(pool, "a", data=DataConfig(geometries=GEOMS), crops=12, **QUIET)
+    wide = write_pin(pool, "b", data=DataConfig(geometries=GEOMS), crops=12,
+                     tissue_scale={some: [2, 2.5, 4], "dandi:000108/*": [1] * 3}, **QUIET)
+    listed = json.loads(wide.read_text())
+    assert listed["rescaled"][some] == 20 and listed["tissue_scale"][some] == [2.0, 2.5, 4.0]
+    seen = []
+
+    def usable(shape, meta):
+        seen.append(meta)  # as the source states it, because regions are set apart by these positions
+        return True
+    a, b = ({(p, o): m for v in read_index(pool, pin, usable).values() for p, o, _, m in v} for pin in (plain, wide))
+    assert a.keys() == b.keys() and not any("tissue_scale" in m for m in seen)
+    for k, m in b.items():
+        f = [2.0, 2.5, 4.0] if "sample-21_" in m["asset"] else [1.0] * 3
+        assert m["voxel_um"] == [v / s for v, s in zip(a[k]["voxel_um"], f)] and m.get("tissue_scale", [1.0] * 3) == f
+        assert m["origin_um"] == [v / s for v, s in zip(a[k]["origin_um"], f)]
+    deep = pins.rescaled({"asset": "x", "voxel_um": [4.0] * 3, "tissue_scale": [2.0] * 3,
+                          "context": {"voxel_um": [16.0] * 3, "origin_um": [8.0] * 3, "level": 2}}, {"x": [2.0] * 3})
+    assert deep["tissue_scale"] == [4.0] * 3 and deep["context"] == {"voxel_um": [8.0] * 3, "origin_um": [4.0] * 3, "level": 2}
+    with pytest.raises(ValueError, match="no block matches"):
+        write_pin(pool, "c", tissue_scale={"nothing": [2, 2, 2]}, **QUIET)
+    assert cli._scale("a=b/*=2") == ("a=b/*", [2.0] * 3) and cli._scale("p=1,2,3")[1] == [1.0, 2.0, 3.0]
 
 
 def test_assets_can_be_left_out_of_one_list(tmp_path):
