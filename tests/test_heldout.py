@@ -71,3 +71,29 @@ def test_a_block_from_slab_155_is_never_cropped(tmp_path):
     it = iter(PoolBatches(tmp_path / "pool", data, ["unknown"], batch_size=4, buffer_blocks=4))
     for _ in range(10):
         assert (next(it)["image"] == 7).all()
+
+
+def test_urls_outside_dandi_are_checked_too():
+    base = "https://example.org/bucket/"
+    h = HeldOut.load()
+    assert h.find_url(f"{base}I58/brain-hemi/15um.ome.zarr/").id == "000026-layers"
+    assert h.find_url(f"{base}I74/brain/x.zarr/") is None and h.find_url(f"{base}MITU01/x.zarr/") is None
+    assert h.find_name(f"{base}I58/a.zarr/") and h.find_name(f"{base}I74/a.zarr/") is None and h.find_name("") is None
+
+    def sets(url, extra=""):
+        spec = f"[{{name: d, urls: ['{url}', '{base}b.zarr/'], license: 'spdx:CC-BY-4.0'{extra}}}]"
+        return fill.resolve_sources(load_config(overrides=[f"sources.datasets={spec}"]), log=lambda m: None)
+    with pytest.raises(ValueError, match="held-out specimen"):
+        sets(f"{base}I58/a.zarr/")
+    (s,) = sets(f"{base}a.zarr/", ", url_bytes: 3TB")
+    assert s.bytes == 3 * 10**12 and [a.name for a in s.assets] == [f"{base}a.zarr/", f"{base}b.zarr/"]
+
+
+def test_the_scaleup_selects_no_heldout_specimen_and_states_a_license():
+    from pathlib import Path
+    cfg = load_config(str(Path(fill.__file__).parents[3] / "configs" / "scaleup.yaml"), ["storage.root=/tmp/x"])
+    h = HeldOut.load()
+    for d in cfg.sources.datasets:
+        assert d.dandiset or d.license == "spdx:CC-BY-4.0"
+        assert not any(h.find_url(u) for u in d.urls)
+    assert cfg.storage.sizes()["max_bytes"] <= 2 * 10**12

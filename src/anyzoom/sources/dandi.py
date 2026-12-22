@@ -43,7 +43,7 @@ class Asset:
 
     @property
     def name(self) -> str:
-        return f"dandi:{self.dandiset}/{self.path}"
+        return f"dandi:{self.dandiset}/{self.path}" if self.dandiset else self.path
 
 
 def list_assets(dandiset: str, version: str = "draft", s3_base: str = S3_BASE) -> list[Asset]:

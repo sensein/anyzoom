@@ -53,6 +53,7 @@ from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
 from ..sources.slab import Slab, SlabAsset, group_strips
 from ..storage import FileSystemFullError, check_free
 from ..timing import StageClock
+from ..units import parse_bytes
 from .faults import data_share, lacks_data, strips_apart
 from .shards import PoolPinnedError, ShardWriter, block_codec, encode_block, samples_drawn
 from .tissue import MaskStore, tissue_fraction
@@ -113,14 +114,17 @@ def check_license(name: str, declared: list[str], allowed: list[str]) -> str:
     return ",".join(declared)
 
 
-def _readable(assets: list[Asset], converted: Path | None, name: str, log) -> list[Asset]:
-    """The Zarr assets and the NIfTI assets that `anyzoom convert` has converted. Says what is left out."""
+def _readable(assets: list[Asset], converted: Path | None, name: str, log, planned: bool = False) -> list[Asset]:
+    """The Zarr assets and the NIfTI assets that `anyzoom convert` has converted, or with `planned` all NIfTI assets. Says what
+    is left out."""
     out, skipped = [], collections.Counter()
     for a in assets:
         if a.kind == "zarr":
             out.append(a)
         elif is_nifti(a.path) and converted and (local := converted_path(converted, a) / "zarr.json").exists():
             out.append(dataclasses.replace(a, kind="converted", url=local.parent.as_uri() + "/"))
+        elif planned and is_nifti(a.path):
+            out.append(a)
         else:
             skipped["NIfTI, not converted yet (anyzoom convert)" if is_nifti(a.path) else "." + a.path.split(".", 1)[-1]] += 1
     for kind, n in skipped.items():
@@ -128,8 +132,9 @@ def _readable(assets: list[Asset], converted: Path | None, name: str, log) -> li
     return out
 
 
-def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> list[SourceSet]:
-    """The assets each dataset selects, without held-out tissue (configs/heldout.yaml), after the license check."""
+def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None, planned: bool = False) -> list[SourceSet]:
+    """The assets each dataset selects, without held-out tissue (configs/heldout.yaml), after the license check. `planned` is for
+    a list only: it includes NIfTI assets that have to be converted before they can be read."""
     heldout = heldout or HeldOut.load()
     try:
         converted = resolve_path(cfg.storage.root) / "converted"
@@ -145,7 +150,7 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
             lic = check_license(name, declared, cfg.sources.allowed_licenses)
             assets = select(list_assets(ds.dandiset, ds.version, cfg.sources.s3_base), ds.include, ds.exclude)
             assets, removed = heldout.split(assets)
-            assets = _readable(assets, converted, name, log)
+            assets = _readable(assets, converted, name, log, planned)
             empty = [a for a in assets if a.size == 0]  # an upload that has not finished
             if empty:
                 log(f"{name}: {len(empty)} assets of size 0 left out, e.g. {empty[0].path}")
@@ -161,7 +166,11 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
             lic = check_license(name, [ds.license] if ds.license else [], cfg.sources.allowed_licenses)
             if any("dandiarchive" in u for u in ds.urls):
                 raise ValueError(f"dataset {name!r}: name DANDI assets by dandiset, so that the held-out list applies")
-            assets = [Asset("", u, u.rstrip("/") + "/", "zarr", u, 1) for u in ds.urls]
+            for u in ds.urls:
+                if entry := heldout.find_url(u):
+                    raise ValueError(f"dataset {name!r}: {u} shows a held-out specimen ({entry.id})")
+            each = max(1, parse_bytes(ds.url_bytes) // len(ds.urls)) if ds.url_bytes and ds.urls else 1
+            assets = [Asset("", u, u.rstrip("/") + "/", "zarr", u, each) for u in ds.urls]
         if not assets:
             raise ValueError(f"dataset {name!r} selects no assets that can be read")
         out.append(SourceSet(name, ds.modality, ds.weight, assets, lic, ds))

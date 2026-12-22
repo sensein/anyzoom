@@ -148,7 +148,8 @@ weights to carry the same license and are not planned.
 An acquisition of DANDI:000108 images a slab as up to 13 overlapping strips, one asset each. With `stitch: slab` in the
 dataset entry (set in `configs/pilot.yaml`), strips that differ only in `_chunk-<n>` are read as one volume
 (`src/anyzoom/sources/slab.py`, ported from allineate's `StreamedSlab`): strips are placed by their translations, repeated
-strips are dropped, and brightness is adjusted and blended in the overlaps
+strips are dropped, and brightness is adjusted and blended in the overlaps. Faults of the metadata are corrected: positions in the
+wrong unit (35 acquisitions), a strip with a voxel size of 1 um (6), and strips without the depth of the slab (10)
 ([example](docs/figures/slab-stitching.jpg)). The 4,236 strips form 541 slabs, 476 of them eligible for pretraining. Each
 block records the overlaps it contains (`seams_y`) and how many strips of its slab could not be read.
 

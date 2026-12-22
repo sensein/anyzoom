@@ -140,7 +140,7 @@ def test_an_unusable_store_is_skipped_once(sampler, capsys):
         return real(asset)
 
     sampler.pyramid = pyramid
-    assert all(sampler.plan((0, 0, 0, i))[2][0]["asset"].endswith("/a") for i in range(20))
+    assert all(sampler.plan((0, 0, 0, i))[2][0]["asset"] == "a" for i in range(20))
     assert opened.count("broken") == 1 and capsys.readouterr().out.count("skipping") == 1
 
 
