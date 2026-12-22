@@ -246,6 +246,9 @@ training reads what the pool holds at the time, and `run.json` says that the sam
 A full pool replaces its oldest blocks only as fast as trainers use them: `storage.min_crops_per_block` crops per block
 (default 64), counted over all runs without a pinned list. Until then the filler waits.
 
+For half of the reads (`pool.context_share`) the filler also stores the surroundings of the blocks from a level with voxels
+four times as large, for samples with a context crop. `anyzoom pool` gives their size as `context_bytes`.
+
 Benchmarks print one JSON object per case, with host, job id, CPU count and commit:
 
 ```bash

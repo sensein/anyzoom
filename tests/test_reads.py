@@ -10,7 +10,8 @@ import zarr
 
 from anyzoom.config import DataConfig, GeometryConfig, load_config
 from anyzoom.pool.fill import Sampler, SourceSet, orient_shape
-from anyzoom.pool.shards import ShardWriter, block_codec, decode_block, encode_block, list_shards, read_shard
+from anyzoom.pool.pins import read_at, read_index, write_pin
+from anyzoom.pool.shards import ShardWriter, block_codec, decode_block, encode_block, list_shards, pool_stats, read_shard
 from anyzoom.sources.dandi import Asset
 from anyzoom.sources.ngff import Level, Pyramid
 
@@ -136,3 +137,73 @@ def test_reuse_is_counted(tmp_path):
     d.load_state_dict(c.state_dict())
     d.add(next(it)["block"])
     assert d.summary()["reuse_mean"] == 22
+
+
+def test_a_read_stores_its_surroundings_once(tmp_path):
+    """The context is centred on the read, from the level with voxels four times as large, in one shard with its blocks."""
+    cfg = load_config(overrides=[f"storage.root={tmp_path}", "pool.context_share=1", "storage.pack_bytes=300kB",
+                                 "storage.pool_bytes=100MB", "pool.tissue_fraction=0.5"])
+    cfg.data.geometries = [GeometryConfig("plane", 0.3, [1, 32, 32], [1, 8, 8]),
+                           GeometryConfig("slab", 0.5, [8, 16, 16], [4, 8, 8]),
+                           GeometryConfig("cube", 0.2, [16, 16, 16], [4, 4, 4])]
+    g = zarr.open_group(store=zarr.storage.MemoryStore(), mode="w")
+    shape, levels = (128, 256, 256), []
+    for i in range(4):
+        n = [s // 2**i for s in shape]
+        t = (2**i - 1) / 2  # centre of the first voxel, in voxels of level 0
+        z, y, x = (np.arange(k) * 2**i + t for k in n)
+        v = 1000 + 100 * z[:, None, None] + 10 * y[None, :, None] + x[None, None]  # the position is in the intensity
+        g.create_array(str(i), data=v.astype(np.float32), chunks=(32, 32, 32))
+        levels.append(Level(i, str(i), tuple(n), (32,) * 3, "float32", (10.0 * 2**i,) * 3, (10.0 * t,) * 3))
+
+    class Sampled(Sampler):
+        def __init__(self, cfg, sets, fetcher, mask_root=None):
+            super().__init__(cfg, sets, type("F", (), {"counts": {}})(), mask_root)
+            self._pyramids["u/"] = (g, Pyramid("u", list("zyx"), [0, 1, 2], levels))
+
+    filler_module = pytest.importorskip("anyzoom.pool.fill")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(filler_module, "Sampler", Sampled)
+        mp.setattr(filler_module, "resolve_sources",
+                   lambda cfg: [SourceSet("d", "mri", 1.0, [Asset("", "a", "u/", "zarr", "u", 1)])])
+        f = filler_module.Filler(cfg, None, tmp_path / "pool")
+        f.run(max_blocks=60, log=lambda m: None)
+        f.close()
+
+    def position(m, shape):  # the intensity expected at the centre of a box
+        c = [o / 10 + (n - 1) / 2 * v / 10 for o, n, v in zip(m["origin_um"], shape, m["voxel_um"])]
+        return 1000 + 100 * c[0] + 10 * c[1] + c[2]
+
+    with_context, reads, n = 0, {}, 0
+    for shard in list_shards(tmp_path / "pool"):
+        here = {}
+        for x, m in read_shard(shard, context=True):
+            n += 1
+            assert x.mean() == pytest.approx(position(m, x.shape), rel=1e-4)
+            c = m.get("context")
+            assert (c is None) == (m["level"] > 1)
+            if c:
+                with_context += 1
+                v = c["voxels"]
+                assert c["level"] == m["level"] + 2 and list(v.shape) == c["shape"]
+                assert v.mean() == pytest.approx(position(c, v.shape), rel=1e-4)
+                assert here.setdefault(m["read_id"], v) is v  # one array for all blocks of the read
+                order = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}[m["thin_axis"] or "z"]
+                geom = next(q for q in cfg.data.geometries if q.name == m["geometry"])
+                for j, ax in enumerate(order):  # a crop around any crop of the block fits, except at the edge of the level
+                    size, whole = v.shape[ax], levels[c["level"]].shape[ax]
+                    for at in (0, x.shape[ax] - geom.crop[j]):
+                        middle = (m["origin_um"][ax] + (at + (geom.crop[j] - 1) / 2) * m["voxel_um"][ax])
+                        k = (middle - c["origin_um"][ax]) / c["voxel_um"][ax]
+                        assert k - (geom.crop[j] - 1) / 2 >= -0.5 or c["origin_vox"][ax] == 0
+                        assert k + (geom.crop[j] - 1) / 2 <= size - 0.5 or c["origin_vox"][ax] + size == whole
+            reads.setdefault(m["read_id"], set()).add(shard)
+    assert n >= 60 and with_context > 10 and all(len(s) == 1 for s in reads.values())
+    assert 0 < pool_stats(tmp_path / "pool")["context_bytes"] < pool_stats(tmp_path / "pool")["bytes"] / 2
+    assert all("voxels" not in (m.get("context") or {}) for _, m in read_shard(shard))  # left out unless asked for
+
+    index = read_index(tmp_path / "pool", write_pin(tmp_path / "pool", "a"), lambda *a: True)
+    for path, _, _, m in [b for blocks in index.values() for b in blocks][:20]:
+        if m.get("context"):
+            v = decode_block(read_at(path, *m["context"]["at"]), m["context"])
+            assert v.mean() == pytest.approx(position(m["context"], v.shape), rel=1e-4)
