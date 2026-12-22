@@ -40,7 +40,7 @@ from ..data.augment import render
 from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
 from ..model.build import build_model
-from ..model.vit import check_rope, patchify
+from ..model.vit import check_rope, compile_blocks, patchify
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
@@ -228,7 +228,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
                                                     find_unused_parameters=True) if ddp else model
     if cfg.train.compile:
-        net = torch.compile(net, dynamic=True)
+        if cfg.model.name == "vit" and (cfg.data.batching == "packed" or cfg.data.context_prob):
+            compile_blocks(model)  # several token counts per batch
+        else:
+            net = torch.compile(net, dynamic=True)
 
     heldout = HeldOut.load()
     if is_main:
