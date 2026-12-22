@@ -146,14 +146,14 @@ def label_loss(out: dict[str, torch.Tensor], labels: torch.Tensor, annotated: li
     return loss, info
 
 
-def answer(out: dict[str, torch.Tensor], g: dict, ontology: Ontology) -> list[dict[str, dict]]:
+def answer(out: dict[str, torch.Tensor], g: dict, ontology: Ontology, modality: str = "") -> list[dict[str, dict]]:
     """For each sample and class what the view can show: `outline` with the probability per voxel, `density` in objects per
     mm^3 per patch, or `none`: not resolvable in this view."""
     p = log_probabilities(out["mask"], ontology).exp()
     results = []
     for i, spacing in enumerate(g["spacing_um"].tolist()):
         row = {}
-        for k, (c, how) in enumerate(zip(ontology.classes, ontology.shown(spacing, g["image"].shape[2:]))):
+        for k, (c, how) in enumerate(zip(ontology.classes, ontology.shown(spacing, g["image"].shape[2:], modality))):
             row[c.name] = {"shown": how}
             if how == "outline":
                 row[c.name]["probability"] = p[i, k]

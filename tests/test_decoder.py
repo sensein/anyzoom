@@ -1,7 +1,10 @@
 """Ontology, decoder and loss (issue 21)."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
+import yaml
 
 torch = pytest.importorskip("torch")
 
@@ -10,7 +13,7 @@ from test_resenc import CROPS, _group
 from anyzoom.config import load_config
 from anyzoom.model import build_encoder
 from anyzoom.model.decoder import LinearProbe, QueryDecoder, answer, label_loss, log_probabilities
-from anyzoom.ontology import BACKGROUND, UNKNOWN, Ontology, density
+from anyzoom.ontology import BACKGROUND, UNKNOWN, Class, Ontology, density
 
 ONT = Ontology.load()
 LAYERS = [f"layer_{i}" for i in range(1, 7)]
@@ -26,15 +29,38 @@ def test_every_class_has_an_identifier_and_a_sourced_size():
 
 @pytest.mark.parametrize("name,shown", [  # cubes of 128 voxels of 1, 4, 25, 150 and 800 um
     ("nucleus_soma", ["outline", "density", "density", "density", "density"]),
-    ("vessel_segment", ["outline", "outline", "density", "density", "density"]),
+    ("vessel_segment", ["outline", "outline", "outline", "density", "density"]),
     ("layer_3", ["none", "outline", "outline", "outline", "none"]),
     ("cortex", ["none", "none", "outline", "outline", "outline"]),
-    ("tissue", ["outline", "outline", "outline", "outline", "none"]),
-    ("white_matter", ["outline", "outline", "outline", "outline", "none"])])
+    ("tissue", ["outline"] * 5), ("white_matter", ["outline"] * 5)])
 def test_what_a_view_shows(name, shown):
     assert [ONT.shown([v] * 3, [128] * 3)[ONT.index[name]] for v in (1, 4, 25, 150, 800)] == shown
     for other in LAYERS:
         assert ONT.shown([25] * 3, [128] * 3)[ONT.index[other]] == "outline"
+
+
+def test_the_rule_agrees_with_what_was_seen():
+    """configs/structure_visibility.yaml names for each sample the largest voxel at which a structure was seen, and the next one
+    at which it was lost."""
+    table = yaml.safe_load((Path(__file__).parents[1] / "configs" / "structure_visibility.yaml").read_text())
+    checked = 0
+    for e in table["entries"]:
+        modality = table["samples"][e["sample"]]["modality"]
+        name = "layer_4" if e["structure"] == "mid_cortical_band" and modality == "lightsheet" else e["structure"]
+        if name in ONT.index and name != "nucleus_soma":  # cells are given as a density at the voxels that were looked at
+            limit = ONT.classes[ONT.index[name]].outlined_to_um(modality)
+            assert e["voxel_um"][1] <= limit < (e["lost_um"] or np.inf), (name, e["sample"])
+            checked += 1
+    assert checked >= 14
+
+
+def test_a_reading_for_the_instrument_replaces_the_rule_for_the_size():
+    def at(voxel, modality=""):
+        return dict(zip(ONT.names, ONT.shown([voxel] * 3, [128] * 3, modality)))
+    assert at(120)["layer_2"] == at(120, "lightsheet")["layer_2"] == "outline" and at(120, "mri")["layer_2"] == "none"
+    assert [at(20, m)["vessel_segment"] for m in ("lightsheet", "xray", "mri")] == ["density", "outline", "outline"]
+    with pytest.raises(ValueError, match="shape"):
+        Ontology([Class("a", "X:1", "a", (1, 2), "s", shape="cube")])
 
 
 def test_thick_sections_do_not_hide_what_is_visible_in_plane():
