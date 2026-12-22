@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--batch", type=int, default=64)
     s = add("model", cmd_bench_model, bench, help="samples/s and peak memory on synthetic batches")
     s.add_argument("--size", action="append", default=[],
-                   help="vit_s, vit_b, vit_l, resenc_l, or config for the model in the config")
+                   help="vit_s, vit_b, vit_l, resenc_l, hier, or config for the model in the config")
     s.add_argument("--seconds", type=float, default=10.0)
     s.add_argument("--start-batch", type=int, default=16)
     s.add_argument("--max-batch", type=int, default=4096)

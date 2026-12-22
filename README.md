@@ -208,8 +208,14 @@ voxels are not much larger than those of the finest axis, takes voxel size, leve
 pretrained with the mask, target and loss of the ViT. Hidden voxels have no influence on its encoder.
 `configs/pilot3_resencl_mae.yaml` trains it. It takes no context crop.
 
-Not yet implemented from the plan: cross-level iBOT for the scale-up, the hier1-style baseline, OpenMind initialisation,
-NIfTI sources (DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
+`model.name: hier` selects a hierarchical transformer of 9.8 M parameters (`src/anyzoom/model/hier.py`), small enough to
+run in a browser without distillation. Five stages merge tokens by two; attention reads the crop on the grid of the last
+stage, with rotary positions in micrometres; voxel size, level and instrument form a global token. It uses only operations
+that ONNX has as standard, with 2-D convolutions. `model.rank_input` replaces intensities by their ranks in the crop, so
+that the result does not depend on the display window. `configs/pilot3_hier_simmim.yaml` trains it.
+
+Not yet implemented from the plan: cross-level iBOT for the scale-up, OpenMind initialisation, NIfTI sources
+(DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
 
 ## Running on ORCD
 

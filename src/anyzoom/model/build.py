@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from torch import nn
 
+from . import hier, resenc
 from .mae import MAE
 from .masked import DenseMIM
-from .resenc import BLOCKS, CHANNELS, ResDecoder, ResEncoder
+from .resenc import ResDecoder, ResEncoder
 from .vit import build_encoder as build_vit
 
 
@@ -19,8 +20,11 @@ def build_encoder(cfg, patches: list) -> nn.Module:
     """The encoder of a `ModelConfig`; `patches` are the patch shapes of the data."""
     if cfg.name == "vit":
         return build_vit(cfg, patches)
-    return ResEncoder(cfg.channels or CHANNELS, cfg.blocks or BLOCKS, len(cfg.modalities), cfg.conditioning,
-                      cfg.modality_dropout)
+    common = len(cfg.modalities), cfg.conditioning, cfg.modality_dropout
+    if cfg.name == "hier":
+        return hier.HierEncoder(cfg.channels or hier.CHANNELS, cfg.blocks or hier.BLOCKS, *common, cfg.rope_min_um,
+                                cfg.rope_max_um, cfg.rank_input)
+    return ResEncoder(cfg.channels or resenc.CHANNELS, cfg.blocks or resenc.BLOCKS, *common)
 
 
 def build_model(cfg, patches: list) -> nn.Module:
@@ -29,4 +33,5 @@ def build_model(cfg, patches: list) -> nn.Module:
     if cfg.name == "vit":
         return MAE(encoder, patches, cfg.decoder_dim, cfg.decoder_depth, cfg.mask_ratio, cfg.norm_pix_loss,
                    cfg.context_concentration)
-    return DenseMIM(encoder, ResDecoder(encoder.channels), cfg.mask_ratio, cfg.norm_pix_loss)
+    decoder = (hier.HierDecoder if cfg.name == "hier" else ResDecoder)(encoder.channels)
+    return DenseMIM(encoder, decoder, cfg.mask_ratio, cfg.norm_pix_loss)
