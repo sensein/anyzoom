@@ -186,7 +186,9 @@ of mEhm may be higher than the table says: about 2.7 to 4.3 if the cut was 0.75 
 
 ## The rule of issue 21
 
-`Ontology.shown` compared with what I saw:
+`Ontology.shown`, as it was before these readings, compared with what I saw. `configs/ontology.yaml` has since taken over the sizes,
+the 1.5 voxels for sheets and strings, and a largest voxel per instrument for layers and vessels (`seen_to_um`). The two layer
+groups are classes of the evaluation set `cortical_layers` only.
 
 | View | Rule | Seen | Proposed change |
 | --- | --- | --- | --- |

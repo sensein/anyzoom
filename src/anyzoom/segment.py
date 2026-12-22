@@ -144,7 +144,7 @@ class Labeler:
         self.starts = [starts(n, c, s, p) for n, c, s, p in zip(self.shape, self.crop, stride, self.patch)]
         self.block = [math.lcm(CHUNK, p) * math.ceil(max(BLOCK, c) / math.lcm(CHUNK, p)) for c, p in zip(self.crop, self.patch)]
         self.grid = [math.ceil(n / b) for n, b in zip(self.shape, self.block)]
-        self.shown = dict(zip(ontology.names, ontology.shown([self.voxel[i] for i in self.order], plan.crop)))
+        self.shown = dict(zip(ontology.names, ontology.shown([self.voxel[i] for i in self.order], plan.crop, modality)))
         self.shown.update({n: "outline" for n in labeled})
         self.outlines = np.array([how == "outline" for how in self.shown.values()])
         self.counted = [i for i, how in enumerate(self.shown.values()) if how == "density"]
