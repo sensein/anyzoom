@@ -202,6 +202,14 @@ def cmd_finetune(args) -> int:
     return 0
 
 
+def cmd_incontext_report(args) -> int:
+    from pathlib import Path
+
+    from .incontext import report
+    print(report([json.loads(p.read_text()) for p in sorted(Path(args.dir).glob("*.json")) if p.name != "settings.json"]))
+    return 0
+
+
 def cmd_incontext(args) -> int:
     from dataclasses import asdict
     from pathlib import Path
@@ -214,11 +222,6 @@ def cmd_incontext(args) -> int:
     from .fetchd import make_fetcher
     from .storage import Layout
     out = Path(args.out)
-    if args.report:
-        print(ic.report([json.loads(p.read_text()) for p in sorted(out.glob("*.json")) if p.name != "settings.json"]))
-        return 0
-    if not args.set:
-        raise SystemExit("--set is needed, except with --report")
     cfg, plan = _cfg(args), ft.plan_from(args.plan)
     s = load_sets()[args.set]
     s.require()
@@ -625,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--keep-weights", action="store_true", help="about 0.4 GB per run for a ViT-B")
     s.add_argument("--device", default="")
     s = add("incontext", cmd_incontext, help="labels from a few example views with a frozen encoder, without training")
-    s.add_argument("--set", help="an evaluation set (anyzoom evalset)")
+    s.add_argument("--set", required=True, help="an evaluation set (anyzoom evalset)")
     s.add_argument("--encoder", action="append", default=[], metavar="NAME=PATH", help="encoder.pt of a finished run")
     s.add_argument("--out", required=True, help="directory of the results; finished cells are skipped")
     s.add_argument("--views", type=int, nargs="+", default=[1, 2, 4, 8], help="numbers of example views")
@@ -635,8 +638,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--plan", nargs="+", default=[], metavar="KEY=VALUE", help="fields of finetune.Plan, e.g. level=1")
     s.add_argument("--export", metavar="DIR", help="write the views for another program and stop (scripts/segmento)")
     s.add_argument("--score", metavar="NAME=DIR", help="score the labels that another program has written there")
-    s.add_argument("--report", action="store_true", help="print the tables of the results in --out")
     s.add_argument("--device", default="")
+    s = sub.add_parser("incontext-report", help="tables of all results in a directory of anyzoom incontext")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_incontext_report)
     s = add("segment", cmd_segment, help="label a whole volume with a decoder of anyzoom finetune, as an OME-Zarr label image")
     s.add_argument("--encoder", required=True, help="encoder.pt that the decoder was trained on")
     s.add_argument("--decoder", required=True, help="NAME.pt of anyzoom finetune --keep-weights, with NAME.json beside it")
