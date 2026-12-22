@@ -202,6 +202,14 @@ of visible tokens is fixed, and its split between the two crops is drawn from a 
 with the same weights. Only blocks with a stored context have one (`pool.context_share`, half of the reads), so
 `data.context_prob=1` gives a context to about half of the samples.
 
+`configs/distill.yaml` adds self-distillation between pyramid levels, meant for the scale-up
+(`src/anyzoom/model/distill.py`). A teacher, the moving average of the encoder, sees the coarse crop of a sample whole. The
+student predicts the teacher's assignments to learned prototypes at hidden tokens of that crop (`distill.patch`, as in iBOT)
+and, from the fine crop alone, for the mean of the teacher's tokens at the same place (`distill.pooled`). Tokens of two levels
+are matched by position in micrometers, with a tolerance of two coarse voxels. The log has `teacher_entropy`,
+`prototype_use` and `feature_rank` to detect collapse. With both weights at zero the model is the MAE. The teacher is saved as
+`teacher.pt`.
+
 `model.name: primus_m` selects a transformer with the block structure of Primus-M (`src/anyzoom/model/primus.py`, 157 M
 parameters with conditioning). It can start from the OpenMind weights, which were trained on head and neck MRI:
 

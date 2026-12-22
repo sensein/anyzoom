@@ -54,7 +54,7 @@ def test_both_crops_share_their_centre(batching):
     for i in range(60):
         block, meta, context, around = _read(i, rng)
         g = next(q for q in GEOMS if q.name == meta["geometry"])
-        t, _, vox, _, _, _, patch, c = crops.sample(block, {**meta, "context": {**context, "voxels": around}}, g, rng)
+        t, _, vox, _, _, _, patch, c, _ = crops.sample(block, {**meta, "context": {**context, "voxels": around}}, g, rng)
         ct, _, c_vox, c_level, offset, c_patch = c
         assert list(ct.shape) == g.crop and c_level == 3 and sorted(c_vox) == sorted(context["voxel_um"])
         assert (ct > 0).all()  # inside the stored context
@@ -70,7 +70,7 @@ def test_context_beyond_the_edge_of_its_level_holds_no_data():
     rng = np.random.default_rng(1)
     crops = _Crops(DataConfig(geometries=GEOMS, context_prob=1.0), ["unknown", "mri"], 0, None, None)
     block, meta, context, around = _read(2, rng, edge=True)
-    *_, c = crops.sample(block, {**meta, "context": {**context, "voxels": around}}, GEOMS[2], rng)
+    *_, c, _ = crops.sample(block, {**meta, "context": {**context, "voxels": around}}, GEOMS[2], rng)
     assert 0.4 < (c[0] > 0).float().mean() < 0.8
 
 

@@ -277,6 +277,38 @@ class ModelConfig:
 
 
 @dataclass
+class DistillConfig:
+    """Self-distillation between levels (model/distill.py). Off unless `patch` or `pooled` is above 0."""
+
+    mae: float = 1.0  # weights of the three losses
+    patch: float = 0.0
+    pooled: float = 0.0
+    prototypes: int = 4096
+    hidden: int = 2048
+    bottleneck: int = 256
+    balance: str = "center"  # or sinkhorn
+    student_temperature: float = 0.1
+    # At the start, and after a tenth of the run. In short trials 0.07 let all assignments drift to uniform.
+    teacher_temperature: list[float] = field(default_factory=lambda: [0.04, 0.04])
+    momentum: float = 0.996  # of the teacher at the start; rises to 1
+    patch_tokens: int = 64  # hidden tokens per sample that the patch loss uses
+    local_keep: float = 0.5  # share of the tokens of the fine crop that the student sees
+    tolerance: float = 2.0  # misalignment between levels that the matching allows, in voxels of the coarse crop
+
+    @property
+    def on(self) -> bool:
+        return self.patch > 0 or self.pooled > 0
+
+    def validate(self) -> None:
+        if min(self.mae, self.patch, self.pooled, self.tolerance) < 0:
+            raise ValueError("the weights and the tolerance of distill cannot be negative")
+        if self.balance not in ("sinkhorn", "center"):
+            raise ValueError(f"distill.balance must be sinkhorn or center, not {self.balance!r}")
+        if not 0 < self.local_keep <= 1 or not 0 <= self.momentum <= 1:
+            raise ValueError("distill.local_keep must be above 0 and at most 1, and distill.momentum between 0 and 1")
+
+
+@dataclass
 class TrainConfig:
     samples: int = 30_000_000  # length of the run; steps follow from global_batch
     global_batch: int = 256  # over all GPUs and accumulation steps; part of the run identity
@@ -323,6 +355,7 @@ class Config:
     pool: PoolConfig = field(default_factory=PoolConfig)
     data: DataConfig = field(default_factory=DataConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
+    distill: DistillConfig = field(default_factory=DistillConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
     run: RunConfig = field(default_factory=RunConfig)
 
@@ -428,6 +461,7 @@ def load_config(path: str | os.PathLike | list | None = None, overrides: list[st
     cfg.storage.validate()
     cfg.data.validate()
     cfg.model.validate()
+    cfg.distill.validate()
     if cfg.model.name != "vit":
         if cfg.data.context_prob:
             raise ValueError(f"model.name={cfg.model.name} has no input for a context crop; set data.context_prob=0")
