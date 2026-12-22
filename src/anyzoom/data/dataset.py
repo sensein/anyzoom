@@ -34,11 +34,9 @@ from ..heldout import HeldOut
 from ..pool.faults import data_share, lacks_data, misplaced
 from ..pool.pins import read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
+from ..validation import set_aside
 from .augment import N_PARAMS, draw
-from .shapes import crop_shapes, draw_shape, patch_for, spread
-
-# axis orders that put the thin axis first: xy (z normal), xz (y normal), yz (x normal)
-ORIENTATIONS = {"z": (0, 1, 2), "y": (1, 0, 2), "x": (2, 0, 1)}
+from .shapes import ORIENTATIONS, crop_shapes, draw_region, draw_shape, max_zoom, patch_for, spread
 
 
 def block_id(meta: dict) -> int:
@@ -90,25 +88,6 @@ def wait_for_pool(pool_root: Path, min_shards: int, timeout_s: float = 6 * 3600,
         time.sleep(60)
 
 
-def max_zoom(shape, crop) -> float:
-    """The largest common magnification at which a crop still fits a block (both thin axis first)."""
-    return min(n / c for n, c in zip(shape, crop) if c > 1)
-
-
-def draw_region(shape, crop, zoom, rng: np.random.Generator) -> tuple[list[int], list[int]]:
-    """Origin and size of the source region for one crop. Shapes are thin axis first; `zoom` is (low, high).
-
-    The region has at least as many voxels as the crop on every axis; a block too small for that is an error.
-    """
-    top = min(max_zoom(shape, crop), zoom[1])
-    if top < zoom[0] or any(n < c for n, c in zip(shape, crop)):
-        raise ValueError(f"block {tuple(shape)} is too small for crop {tuple(crop)} at magnification {zoom[0]}")
-    f = math.exp(rng.uniform(math.log(zoom[0]), math.log(top)))
-    region = [1 if c == 1 else min(max(round(c * f), c), n) for c, n in zip(crop, shape)]
-    origin = [int(rng.integers(0, n - r + 1)) for n, r in zip(shape, region)]
-    return origin, region
-
-
 def _resample(t: torch.Tensor, crop) -> torch.Tensor:
     if crop[0] == 1:  # a plane: resample in 2-D
         return F.interpolate(t[None], size=tuple(crop[1:]), mode="bilinear", align_corners=False)[0]
@@ -116,13 +95,13 @@ def _resample(t: torch.Tensor, crop) -> torch.Tensor:
 
 
 def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis: str | None, zoom,
-               rng: np.random.Generator) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
-    """Crop and resample one z, y, x block. Returns the crop, its voxel size in um and the position of its first corner in
-    um from the first corner of the block, all thin axis first."""
+               rng: np.random.Generator | None = None, place=None) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
+    """Crop and resample one z, y, x block, at `place` (origin and size of the source region) or at random. Returns the crop,
+    its voxel size in um and the position of its first corner in um from the first corner of the block, all thin axis first."""
     order = ORIENTATIONS[thin_axis or "z"]
     x = np.transpose(block, order)
     vox = np.asarray(voxel, dtype=np.float64)[list(order)]
-    origin, region = draw_region(x.shape, crop, zoom, rng)
+    origin, region = place or draw_region(x.shape, crop, zoom, rng)
     sub = x[tuple(slice(o, o + r) for o, r in zip(origin, region))]
     t = torch.from_numpy(np.ascontiguousarray(sub).astype(np.float32))
     if list(t.shape) != list(crop):
@@ -207,9 +186,8 @@ class _Crops:
         """The embedding of the i-th channel: 0 for unknown, or 1 + its place in `markers`."""
         return self.markers.index(names[i]) + 1 if names and names[i] in self.markers else 0
 
-    def usable(self, shape, meta: dict) -> bool:
-        """Whether a block may serve its geometry. Blocks of older pools name no geometry and are left out."""
-        shape = shape[-3:]  # without channels
+    def allowed(self, meta: dict) -> bool:
+        """Whether a block may be shown to the model at all."""
         lic = [x for x in str(meta.get("license", "")).split(",") if x]
         if self.allowed_licenses and not (lic and all(x in self.allowed_licenses for x in lic)):
             return False  # a block from a source outside the license rule never reaches the model
@@ -217,6 +195,13 @@ class _Crops:
             return False  # nor does held-out tissue in a pool filled before it was listed
         if misplaced(meta):
             return False  # nor strips joined at the wrong place
+        return True
+
+    def usable(self, shape, meta: dict) -> bool:
+        """Whether a block may be trained on. Blocks of older pools name no geometry and are left out."""
+        shape = shape[-3:]  # without channels
+        if not self.allowed(meta) or set_aside(meta):  # not the tissue on which runs are compared
+            return False
         g = self.geom.get(meta.get("geometry"))
         if g is None or g.oriented != (meta.get("thin_axis") is not None):
             return False
@@ -256,7 +241,8 @@ class _Crops:
                patch)
         # from a generator of its own, so that all other numbers stay the same
         names = meta.get("markers")
-        more = {"marker": self._marker(names, use[0]),
+        more = {"of": (whole["dataset"], whole["level"], g.name) if "dataset" in whole else None,
+                "marker": self._marker(names, use[0]),
                 "again": self._params(t, modality, level, meta, [seed, 1]) if self.second_view else None,
                 "channels": [(x, self._params(x, modality, level, others, [seed, 2, c]), self._marker(names, c))
                              for c, (x, *_) in zip(use[1:], crops[1:])]}
@@ -304,6 +290,8 @@ class _Crops:
         takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them."""
         imgs, params, spacing, level, modality, ids, patches, around, *more = zip(*samples)
         more, context = more[0] if more else ({},) * len(samples), {}
+        if more[0].get("of"):
+            context["of"] = [m["of"] for m in more]  # dataset, level and geometry, for the log
         if any(m.get("marker") for m in more):
             context["marker"] = torch.tensor([m["marker"] for m in more], dtype=torch.long)
 
@@ -511,6 +499,8 @@ class PinnedBatches(_Crops, IterableDataset):
             return {"groups": groups, "geometry": parts[0]["geometry"], "block": torch.cat([g["block"] for g in groups])}
         per_sample = ("image", "augment", "augment_local", "spacing_um", "level", "modality", "block", "offset_um", "marker")
         out = {k: torch.cat([p[k] for p in parts]) if k in per_sample else v for k, v in parts[0].items()}
+        if "of" in out:
+            out["of"] = [x for p in parts for x in p["of"]]
         if "channels" in out:
             out["channels"] = [PinnedBatches.join([p["channels"][i] for p in parts]) for i in range(len(out["channels"]))]
         if "context" in out:

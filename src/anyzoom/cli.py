@@ -249,7 +249,9 @@ def cmd_verify(args) -> int:
 def cmd_pin(args) -> int:
     from .pool.pins import file_sha256, write_pin
     from .storage import Layout
-    path = write_pin(Layout.from_config(_cfg(args)).pool, args.name, args.shards, args.check, args.workers)
+    cfg = _cfg(args)
+    path = write_pin(Layout.from_config(cfg).pool, args.name, args.shards, args.check, args.workers, data=cfg.data,
+                     crops=args.crops)
     pin = json.loads(path.read_text())
     shards = pin["shards"]
     per: dict[str, int] = {}
@@ -258,14 +260,16 @@ def cmd_pin(args) -> int:
             per[g] = per.get(g, 0) + n
     print(json.dumps({"shard_list": str(path), "sha256": file_sha256(path), "shards": len(shards),
                       "bytes": sum(s["bytes"] for s in shards), "blocks": sum(s["blocks"] for s in shards),
-                      "blocks_per_geometry": per, "check": pin.get("check", "not made")}, indent=1))
+                      "blocks_per_geometry": per, "check": pin.get("check", "not made"),
+                      "validation": pin["validation_summary"]}, indent=1))
     return 0
 
 
 def cmd_check_pool(args) -> int:
     from .pool.pins import check_pool
     from .storage import Layout
-    print(json.dumps(check_pool(Layout.from_config(_cfg(args)).pool, args.shards, args.workers), indent=1))
+    cfg = _cfg(args)
+    print(json.dumps(check_pool(Layout.from_config(cfg).pool, args.shards, args.workers, data=cfg.data), indent=1))
     return 0
 
 
@@ -405,6 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--check", action="store_true",
                    help="read every block and leave those out that lack the data their tissue mask promises")
     s.add_argument("--workers", type=int, default=0, help="processes for --check (default: all allotted cores)")
+    s.add_argument("--crops", type=int, default=2000, help="validation crops to choose (configs/validation.yaml)")
     s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")
     s.add_argument("--workers", type=int, default=0, help="processes (default: all allotted cores)")
