@@ -83,7 +83,7 @@ def run_dir(cfg: Config) -> Path:
     return resolve_path(cfg.run.root) / f"{cfg.run.name}-{suffix}"
 
 
-def _git_commit() -> dict:
+def git_commit() -> dict:
     here = Path(__file__).resolve().parent
     try:
         commit = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True, text=True,
@@ -262,7 +262,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     heldout = HeldOut.load()
     if is_main:
-        record = {**identity, **_git_commit(), "encoder_params": n_params, "world_size": world,
+        record = {**identity, **git_commit(), "encoder_params": n_params, "world_size": world,
                   "samples": cfg.train.samples, "global_batch": global_batch, "batch_per_gpu": micro,
                   "accumulate": accumulate, "sampling": "reproducible from the seed and the shard list" if pinned else
                   "not reproducible: depends on which shards the pool held", "pool_at_start": pool_digest(lay.pool),
