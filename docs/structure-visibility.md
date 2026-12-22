@@ -11,7 +11,8 @@ between tools, or between a tool and my labels, is called agreement.
 
 1. **Use voxel sizes of the tissue, not of the microscope, for donor mEhm.** Its slabs were cut at 1 mm but are 3.2 to 3.4 mm
    thick in the images (3 of 4 measured), so the tissue is expanded about 3.3 times. MITU01 slabs are 0.7 to 1.15 mm thick. The
-   model is told 2.4 um where the tissue voxel is about 0.75 um. This affects the pretraining pool, not only labels.
+   model is told 2.4 um where the tissue voxel is about 0.75 um. This affects the pretraining pool, not only labels. Since #72 a data source can
+   state this as `tissue_scale`; no config sets it yet, and mEhm would need an entry of its own.
 2. **Loosen the visibility rule, and let it depend on contrast.** The rule of #21 says "none" for tissue, white matter and
    cortex at 1 mm, where all three are plainly visible. It says "outline" for six cortical layers at 120 um in MRI and HiP-CT,
    where I see two groups in MRI and almost nothing in HiP-CT. Numbers are [below](#the-rule-of-issue-21).
