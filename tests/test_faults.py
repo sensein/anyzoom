@@ -22,7 +22,7 @@ def test_share_of_data_against_tissue():
 
 def test_acquisitions_with_positions_in_voxels():
     names = misplaced_strips()
-    assert len(strips_apart()) == 9 and strips_apart() < names
+    assert len(strips_apart()) == 26 and len(strips_apart() & names) == 9
     assert len(names) == 35 and not any("_chunk-" in n for n in names)
     old = {"asset": f"dandi:000108/{min(names)}"}
     assert misplaced(old) and not misplaced({**old, "positions": "voxels, corrected"}) and not misplaced({"asset": "dandi:1/a"})

@@ -14,7 +14,7 @@ integers, except OCT and some MRI (32-bit floating point).
 
 | Source | Specimens | Modality | Finest voxel | Levels | Channels | Chunks (shards) | Images | Share |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| DANDI:000108 (pilot) | human MITU01, mEhm | light-sheet, 15 stains | 2.56 x 3.63 x 2.56; 0.34 x 0.48 x 0.34 in `sub-U01hm15x` | 7 | 1 per image | 128^3 | 511 slabs and strips, 360 TB | 24.5 % |
+| DANDI:000108 (pilot) | human MITU01, mEhm | light-sheet, 15 stains | 2.56 x 3.63 x 2.56; 0.34 x 0.48 x 0.34 in `sub-U01hm15x` | 7 | 1 per image | 128^3 | 606 slabs and strips, 360 TB | 24.5 % |
 | DANDI:000026 SPIM | human I45, I57, Broca's area | light-sheet; NeuN, Calretinin, Somatostatin | 3.6 | 5 | 1 per image | 128^3 | 276, 6.5 TB | 3.3 % |
 | DANDI:001769 | human I65, I80 | light-sheet, 4 wavelengths | 1.43 x 1.16 x 1.0; I80 1.09 x 1.0 x 0.77 | 9 to 11 | 1 per image | 16 x 256 x 256 (16 x 2048 x 2048); I80 128^3 (2048^3) | 25 slices, 15 TB | 5.0 % |
 | DANDI:001412 macaque | MF283, MF284 | light-sheet, 4 wavelengths | 1.43 x 1.16 x 1.0 | 10 to 11 | 1 per image | 128^3 (2048^3) | 1,071 slices, 296 TB | 22.2 % |

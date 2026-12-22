@@ -15,24 +15,29 @@ NAME = "sub-A/ses-1/micr/sub-A_ses-1_sample-{}_stain-{}_run-1_chunk-{}_SPIM.ome.
 VOXEL = (2.0, 4.0, 2.0)
 
 
+@pytest.fixture(autouse=True)
+def _pitch(monkeypatch):
+    monkeypatch.setattr("anyzoom.sources.slab.PITCH", 64 / 96)  # the strips here overlap more than those of the dandiset
+
+
 def _truth(shape=(32, 224, 128)):
     """Smooth tissue, bright enough to take part in the comparison of strips."""
     z, y, x = np.meshgrid(*(np.arange(n) for n in shape), indexing="ij")
     return 2000 + 800 * np.sin(y / 17) + 500 * np.cos(x / 11) + 5 * z
 
 
-def _strip(v, y0, gain=1.0, voxel=VOXEL, levels=3, zero=None, per_um=1.0):
+def _strip(v, y0, gain=1.0, voxel=VOXEL, levels=3, zero=None, per_um=1.0, z0=100, says=None):
     """A strip store of 96 voxels in y from y0, with levels by averaging, as in DANDI:000108 (five axes)."""
     a = v[:, y0:y0 + 96] * gain
     if zero:
         a = a.copy()
         a[:, zero[0]:zero[1]] = 0
     g = zarr.open_group(zarr.storage.MemoryStore(), mode="w", zarr_format=2)
-    sets = []
+    sets, says = [], says or voxel
     for i in range(levels):
         g.create_array(str(i), data=np.rint(a).astype(np.uint16)[None, None], chunks=(1, 1, 16, 16, 16))
-        tr = [{"type": "scale", "scale": [1, 1, *(s * 2**i for s in voxel)]},
-              {"type": "translation", "translation": [0, 0, 100, y0 * voxel[1] / per_um, 0]}] if voxel else []
+        tr = [{"type": "scale", "scale": [1, 1, *(s * 2**i for s in says)]},
+              {"type": "translation", "translation": [0, 0, z0, y0 * voxel[1] / per_um, 0]}] if voxel else []
         sets.append({"path": str(i), "coordinateTransformations": tr})
         n = [s // 2 * 2 for s in a.shape]
         a = a[: n[0], : n[1], : n[2]].reshape(n[0] // 2, 2, n[1] // 2, 2, n[2] // 2, 2).mean((1, 3, 5))
@@ -69,7 +74,7 @@ def test_strips_are_joined_at_every_level():
     assert s.seams(0, [0, 60, 0], [8, 140, 8]) == [[4, 36], [68, 80]] and s.seams(0, [0, 100, 0], [8, 120, 8]) == []
 
 
-@pytest.mark.parametrize("voxel", [(2.0, 4.0, 2.0), (0.5, 0.5, 0.5)])
+@pytest.mark.parametrize("voxel", [(2.0, 4.0, 2.0), (0.4, 0.4, 0.4)])
 def test_positions_in_voxels_are_corrected(voxel):
     """35 acquisitions of DANDI:000108 state the positions in voxels and call them micrometers."""
     v = _truth()
@@ -79,6 +84,29 @@ def test_positions_in_voxels_are_corrected(voxel):
     assert np.array_equal(right["0"][:], wrong["0"][:]) and np.array_equal(right["2"][:], wrong["2"][:])
     for a, b in zip(right.pyramid.levels, wrong.pyramid.levels):
         assert a.shape == b.shape and np.allclose(a.translation_um, b.translation_um)
+
+
+def test_a_missing_strip_does_not_change_the_unit():
+    v = _truth((32, 288, 128))
+    for voxel in ((2.0, 4.0, 2.0), (0.4, 0.4, 0.4)):
+        for per_um, positions in ((1.0, "as stated"), (voxel[1], "voxels, corrected")):
+            s = Slab(_open(*(_strip(v, y, voxel=voxel, per_um=per_um) for y in (0, 128, 192))), missing=1)
+            assert s.positions == positions and s.pyramid.levels[0].shape == v.shape
+
+
+def test_a_strip_with_another_voxel_size_or_depth_is_put_in_place():
+    """Six acquisitions of DANDI:000108 have a strip that states 1 um, and ten have strips without the depth of the slab."""
+    v = _truth((32, 288, 128))
+    y = (0, 64, 128, 192)
+    right = Slab(_open(*(_strip(v, k, z0=240_012) for k in y)))
+    for per_um in (1.0, VOXEL[1]):
+        size = Slab(_open(*(_strip(v, k, per_um=per_um, says=(1.0, 1.0, 1.0) if k == 0 else None) for k in y)))
+        assert size.positions.endswith("voxel size of 1 strips") and size.missing == 0 and len(size.strips) == 4
+        assert all(np.array_equal(size[str(i)][:], right[str(i)][:]) for i in range(3))
+    depth = Slab(_open(*(_strip(v, k, z0=240_012 if k else 8) for k in y)))
+    assert depth.positions == "depth of 1 strips" and depth.pyramid.levels[0].translation_um[0] == 240_008
+    assert depth.pyramid.levels[0].shape == (34, 288, 128) and depth.pyramid.levels[2].shape[0] in (8, 9)
+    assert (depth["0"][2:32, 200:] == right["0"][:30, 200:]).all()
 
 
 def test_brightness_of_a_strip_is_adjusted_in_the_overlap_only():
@@ -145,14 +173,16 @@ def test_verify_tells_rounding_from_a_difference(tmp_path, monkeypatch):
     m = {"asset": "a", "level": 0, "origin_vox": [0, 0, 0], "seams_y": [[64, 96]]}
     monkeypatch.setattr(verify, "Sampler", lambda *a, **k: type("S", (), {
         "sets": [SourceSet("d", "mri", 1.0, [Asset("", "a", "u/", "zarr", "u", 1)])],
-        "read": lambda self, asset, level, lo, hi: slab})())
+        "read": lambda self, asset, level, lo, hi: slab,
+        "pyramid": lambda self, asset: (type("Joined", (), {"positions": "as stated"}), None)})())
     monkeypatch.setattr(verify, "resolve_sources", lambda cfg, log=None: [])
     monkeypatch.setattr(verify, "list_shards", lambda root: [tmp_path / "w00" / "shard-000000.tar"])
-    for off, seams, kind in ((0, [[64, 96]], "equal"), (1, [[64, 96]], "rounding"), (2, [[64, 96]], "different"),
-                             (1, None, "different")):
+    for off, seams, kind, more in ((0, [[64, 96]], "equal", {"strips": 2}), (1, [[64, 96]], "rounding", {}),
+                                   (2, [[64, 96]], "different", {}), (1, None, "different", {}),
+                                   (2, [[64, 96]], "moved", {"strips": 2, "positions": "depth of 1 strips"})):
         have = slab.copy()
         have[0, 70, 5] += off
-        monkeypatch.setattr(verify, "read_shard", lambda p, context, x=have, s=seams: [(x, {**m, "seams_y": s})])
+        monkeypatch.setattr(verify, "read_shard", lambda p, context, x=have, s=seams, e=more: [(x, {**m, "seams_y": s, **e})])
         r = verify.verify_blocks(load_config(), None, tmp_path, blocks=1, log=lambda _: None)
         assert r["fillers"] == {f"w00 {kind}": 1} and r["checked"] == 1 and len(r["examples"]) == (kind == "different")
 
