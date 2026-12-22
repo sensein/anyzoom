@@ -1,0 +1,60 @@
+# The structures a decoder can label, one query each. Names, meanings and parents follow docs/labels/SCHEMA.md of
+# sensein/allineate.
+#
+# term      identifier in UBERON (obophenotype/uberon, c2b056a, 2026-12-05) or the Cell Ontology (obophenotype/cell-ontology,
+#           7c762af, 2026-12-21), looked up in these repositories on 2026-12-21. Link: http://purl.obolibrary.org/obo/UBERON_...
+# size_um   smallest and largest extent across the structure (diameter or thickness). It decides whether a view shows the
+#           structure as an outline, as a density, or not at all (src/anyzoom/ontology.py). An open end (null) means that a
+#           view inside the structure can still be labeled.
+# source    where the size comes from; `derived` says how, when the source does not state the range itself.
+classes:
+  - name: tissue
+    term: UBERON:0000479
+    label: tissue
+    size_um: [1500, null]
+    source: docs/pretraining-plan.md, Table C1
+    derived: visible at voxels of 0.25 to 1 mm, geometric mean 0.5 mm, times three voxels
+  - name: cortex
+    term: UBERON:0000956
+    label: cerebral cortex
+    parent: tissue
+    size_um: [1800, 4500]
+    source: https://www.biorxiv.org/content/10.1101/580597v3.full  # Wagstyl et al., PLOS Biology 2020, Figure 3
+  - name: white_matter
+    term: UBERON:0002316
+    label: white matter
+    parent: tissue
+    size_um: [1500, null]
+    source: docs/pretraining-plan.md, Table C1
+    derived: as for tissue
+  - &layer
+    name: layer_1
+    term: UBERON:0005390
+    label: cortical layer I
+    parent: cortex
+    size_um: [300, 750]
+    source: https://www.biorxiv.org/content/10.1101/580597v3.full
+    derived: a sixth of the thickness of the cortex; single layers differ from this
+  - {<<: *layer, name: layer_2, term: "UBERON:0005391", label: cortical layer II}
+  - {<<: *layer, name: layer_3, term: "UBERON:0005392", label: cortical layer III}
+  - {<<: *layer, name: layer_4, term: "UBERON:0005393", label: cortical layer IV}
+  - {<<: *layer, name: layer_5, term: "UBERON:0005394", label: cortical layer V}
+  - {<<: *layer, name: layer_6, term: "UBERON:0005395", label: cortical layer VI}
+  - name: nucleus_soma
+    term: CL:0000000
+    label: cell
+    parent: tissue
+    countable: true
+    size_um: [3.9, 12.9]
+    # human white and gray matter: glial nuclei of 3.85 um (fixed, stained) to neuronal nuclei of 130 um2
+    source: https://pmc.ncbi.nlm.nih.gov/articles/PMC3904371/
+    derived: diameter of a circle with that area for the upper end
+  - name: vessel_segment
+    term: UBERON:0001981
+    label: blood vessel
+    parent: tissue
+    countable: true
+    size_um: [4.9, 40]
+    # human cortex: lower quartile of the capillary diameter, and penetrating arterioles
+    source: https://www.zib.de/userpage//prohaska/2005/docs/Cassot_et_al_Microcirculation2006.pdf
+    also: https://pmc.ncbi.nlm.nih.gov/articles/PMC3878164/

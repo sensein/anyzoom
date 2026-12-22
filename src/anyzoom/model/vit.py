@@ -410,10 +410,20 @@ class ViTEncoder(nn.Module):
         out = self.forward_tokens([tokens], [pos], conds, rows)[0]
         return out[:, :n], grid
 
-    def features(self, g: dict) -> list[tuple[torch.Tensor, torch.Tensor]]:
-        """The tokens of a group as one feature map (b, dim, gz, gy, gx) with its voxel size in um (b, 3)."""
-        x, grid = self(g["image"], g["spacing_um"], g["level"], g["modality"], g["patch"], g.get("context"))
-        return [(x.transpose(1, 2).reshape(len(x), -1, *grid), g["spacing_um"] * g["spacing_um"].new_tensor(g["patch"]))]
+    def features(self, g: dict, taps: list[int] | None = None) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """The tokens of a group as feature maps (b, dim, gz, gy, gx) with their voxel size in um (b, 3): after each of the
+        blocks `taps`, counted from 1, or after the last."""
+        kept: dict[int, torch.Tensor] = {}
+        hooks = [self.blocks[i - 1].register_forward_hook(lambda m, a, out, i=i: kept.__setitem__(i, out))
+                 for i in taps or []]
+        try:
+            x, grid = self(g["image"], g["spacing_um"], g["level"], g["modality"], g["patch"], g.get("context"))
+        finally:
+            for h in hooks:
+                h.remove()
+        spacing = g["spacing_um"] * g["spacing_um"].new_tensor(g["patch"])
+        maps = [self.norm(kept[i])[:, :x.shape[1]] for i in taps] if taps else [x]
+        return [(m.transpose(1, 2).reshape(len(m), -1, *grid), spacing) for m in maps]
 
 
 def build_encoder(model_cfg, patches: list) -> ViTEncoder:

@@ -214,6 +214,19 @@ stage, with rotary positions in micrometres; voxel size, level and instrument fo
 that ONNX has as standard, with 2-D convolutions. `model.rank_input` replaces intensities by their ranks in the crop, so
 that the result does not depend on the display window. `configs/pilot3_hier_simmim.yaml` trains it.
 
+## Labels
+
+`configs/ontology.yaml` lists the structures, each with an UBERON or Cell Ontology identifier, a parent, and a size range
+with its source. The size decides what a view can show of a structure (`Ontology.shown`): an outline if it is at least three
+voxels across and fits in the view, a density if it is countable and smaller, and otherwise nothing.
+
+`src/anyzoom/model/decoder.py` turns the feature maps of any encoder into labels. `QueryDecoder` has one learned query per
+structure and reads voxel size and level; `LinearProbe` is one linear layer, which separates the quality of the encoder from
+the capacity of the decoder. The probability of a structure is the product over the structure and those that contain it. In
+the loss, each image counts only for the structures that its source annotates, unlabeled voxels are unknown, and a coarse
+label (cortex) says nothing about the finer ones inside it (layers). `anyzoom.model.load_encoder(path)` loads a trained
+encoder, and `encoder.features(group, taps)` returns its maps after chosen blocks or stages.
+
 Not yet implemented from the plan: cross-level iBOT for the scale-up, OpenMind initialisation, NIfTI sources
 (DANDI:001278 Ha1 MRI, 001372), and the evaluation harness.
 
