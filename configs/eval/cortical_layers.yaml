@@ -1,0 +1,59 @@
+title: White matter and two groups of cortical layers in Brodmann areas 44 and 45, ex vivo FLASH MRI
+source: {dandiset: "000026", version: draft, url: "https://dandiarchive.org/dandiset/000026"}
+license: CC-BY-4.0
+license_source: metadata of the dandiset (dandiset.jsonld), read 2026-12-22
+modality: mri
+roles: [external_test, label_efficiency]
+provenance: human
+provenance_note: >-
+  Partly by a program. "Manual labels are drawn on every 10th slice of the MRI volume and input to the SmartInterpol program
+  which propogates labels through the rest of the BA 44/45 volume. Labels are then manually touched up for accuracy."
+  (dataset_description.json of the labels). Only a block around Brodmann areas 44 and 45 is labeled.
+zero: unknown                 # outside the labeled block nobody looked, and the file does not mark the block
+# The layer groups have no term of their own in UBERON; the term is that of the cortex, which contains them.
+# size_um of the layer groups: half the thickness of the cortex in configs/ontology.yaml
+classes:
+  1: white_matter
+  2: {name: infragranular_layers, term: "UBERON:0000956", size_um: [900, 2250]}
+  3: {name: supragranular_layers, term: "UBERON:0000956", size_um: [900, 2250]}
+# Left out of the 18 labeled specimens: KC001, which is donor MITU01 of DANDI:000108 and in the pretraining pool, and I55, I57,
+# I63, I64, EXC022, on which the label agent calibrates its method (issue 56). The image is the source that the JSON file beside
+# the labels names.
+cases:
+  - specimen: HCPA1
+    image: derivatives/EPIC/sub-HCPA1/ses-MRI/anat/sub-HCPA1_ses-MRI_flip-3_VFA.nii.gz
+    labels: derivatives/Labels/sub-HCPA1/ses-MRI/anat/sub-HCPA1_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I38
+    image: derivatives/EPIC/sub-I38/ses-MRI/anat/sub-I38_ses-MRI_flip-2_VFA.nii.gz
+    labels: derivatives/Labels/sub-I38/ses-MRI/anat/sub-I38_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I41
+    image: derivatives/mri_average/sub-I41/ses-MRI/anat/sub-I41_ses-MRI_flip-1_VFA.nii.gz
+    labels: derivatives/Labels/sub-I41/ses-MRI/anat/sub-I41_ses-MRI_space-mriaverage_label-infrasupra_dseg.nii.gz
+  - specimen: I46
+    image: derivatives/EPIC/sub-I46/ses-MRI/anat/sub-I46_ses-MRI_flip-2_VFA.nii.gz
+    labels: derivatives/Labels/sub-I46/ses-MRI/anat/sub-I46_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+    figure: {level: 0, start: [383, 757, 56], crop: [269, 1, 238]}
+  - specimen: I48
+    image: derivatives/EPIC/sub-I48/ses-MRI/anat/sub-I48_ses-MRI_flip-1_VFA.nii.gz
+    labels: derivatives/Labels/sub-I48/ses-MRI/anat/sub-I48_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I52
+    image: derivatives/EPIC/sub-I52/ses-MRI/anat/sub-I52_ses-MRI_flip-2_VFA.nii.gz
+    labels: derivatives/Labels/sub-I52/ses-MRI/anat/sub-I52_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I53
+    image: derivatives/EPIC/sub-I53/ses-MRI/anat/sub-I53_ses-MRI_flip-3_VFA.nii.gz
+    labels: derivatives/Labels/sub-I53/ses-MRI/anat/sub-I53_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I58
+    image: derivatives/EPIC_Average/sub-I58/ses-MRI/anat/sub-I58_ses-MRI_flip-4_VFA.nii.gz
+    labels: derivatives/Labels/sub-I58/ses-MRI/anat/sub-I58_ses-MRI_space-EPICAverage_label-infrasupra_dseg.nii.gz
+  - specimen: I59
+    image: derivatives/EPIC_Average/sub-I59/ses-MRI/anat/sub-I59_ses-MRI_flip-1_VFA.nii.gz
+    labels: derivatives/Labels/sub-I59/ses-MRI/anat/sub-I59_ses-MRI_space-EPICAverage_label-infrasupra_dseg.nii.gz
+  - specimen: I60
+    image: derivatives/EPIC_Average/sub-I60/ses-MRI/anat/sub-I60_ses-MRI_flip-2_VFA.nii.gz
+    labels: derivatives/Labels/sub-I60/ses-MRI/anat/sub-I60_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I61
+    image: derivatives/EPIC/sub-I61/ses-MRI/anat/sub-I61_ses-MRI_flip-4_VFA.nii.gz
+    labels: derivatives/Labels/sub-I61/ses-MRI/anat/sub-I61_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I62
+    image: derivatives/EPIC/sub-I62/ses-MRI/anat/sub-I62_ses-MRI_flip-3_VFA.nii.gz
+    labels: derivatives/Labels/sub-I62/ses-MRI/anat/sub-I62_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz

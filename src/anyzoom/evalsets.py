@@ -23,7 +23,7 @@ import yaml
 import zarr
 
 from .cache.zarrstore import CachedHTTPStore
-from .convert import convert_asset, is_nifti
+from .convert import UNITS_UM, convert_asset, is_nifti
 from .heldout import HeldOut
 from .ontology import Class, Ontology
 from .sources.dandi import Asset, list_assets
@@ -70,6 +70,7 @@ class EvalSet:
     cases: tuple[Case, ...]
     background: tuple[int, ...] = ()  # label values besides 0 that count as background
     ignore: tuple[int, ...] = ()  # label values that are neither right nor wrong
+    zero: str = "background"  # or "unknown": 0 means that nobody labeled the voxel, not that none of the classes is there
     not_loadable: str = ""
 
     @property
@@ -156,20 +157,63 @@ class Volume:
             a, b = ([p.axes[i] for i in p.spatial if i >= 0] for p in (self.image[1], other[1]))
             if a != b:
                 raise EvalSetError(f"{self.set.id}, {self.case.specimen}: image and labels have the axes {a} and {b}")
-            turned = [g.attrs.get("anyzoom", {}).get("affine_xyz_to_ras") for g in (self.image[0], other[0])]
-            if all(turned):
-                u, v = (np.asarray(m)[:3, :3] / np.linalg.norm(np.asarray(m)[:3, :3], axis=0) for m in turned)
-                if np.abs(u - v).max() > 1e-3:
-                    raise EvalSetError(f"{self.set.id}, {self.case.specimen}: the labels are rotated against the image")
+        self.labels = self._aligned(self.labels)
+        self.mask = self._aligned(self.mask) if self.mask else None
 
-    def cached(self, levels: list[int]) -> Volume:
-        """The same volume with these levels of the image, and the labels, in memory."""
-        def load(what, keep):
+    def _aligned(self, other: tuple[zarr.Group, Pyramid]) -> tuple[zarr.Group, Pyramid]:
+        """`other` with its position along the axes of the image. A NIfTI file can be tilted, and then the position of its
+        first voxel in the scanner is not the position along its axes."""
+        attrs = [dict(getattr(g, "attrs", {})).get("anyzoom", {}) for g in (self.image[0], other[0])]
+        if not all("affine_xyz_to_ras" in a for a in attrs):
+            return other
+        a, b = (np.asarray(x["affine_xyz_to_ras"], float) for x in attrs)
+        u, v = (m[:3, :3] / np.linalg.norm(m[:3, :3], axis=0) for m in (a, b))
+        if np.abs(u - v).max() > 2e-3:
+            raise EvalSetError(f"{self.set.id}, {self.case.specimen}: the labels are rotated against the image")
+        group, pyr = other
+        first, fine = self.pyramid.levels[0].translation_um, pyr.levels[0].translation_um
+        shift = (u.T @ (b[:3, 3] - a[:3, 3]))[::-1] * UNITS_UM.get(attrs[0].get("unit"), 1000.0)
+        move = [f + s - t for f, s, t in zip(first, shift, fine)]
+        levels = [replace(lv, translation_um=tuple(t + m for t, m in zip(lv.translation_um, move))) for lv in pyr.levels]
+        return group, replace(pyr, levels=levels)
+
+    def cached(self, levels: list[int], margin_um: float | None = None) -> Volume:
+        """The same volume with these levels of the image, and the labels, in memory. With `margin_um` only the part around the
+        voxels above 0 in the labels, with this much around it. Voxel numbers then count from the corner of that part."""
+        def load(what, keep, box):
             group, pyr = what
-            return {pyr.levels[i].path: np.asarray(group[pyr.levels[i].path][...]) for i in keep}, pyr
-        out = replace(self, image=self.image, labels=self.labels, mask=self.mask)
-        out.image, out.labels = load(self.image, levels), load(self.labels, [0])
-        out.mask = load(self.mask, [0]) if self.mask else None
+            arrays, new = {}, []
+            for i, lv in enumerate(pyr.levels):
+                shape, lo, hi = pyr.spatial_shape(i), [0, 0, 0], list(pyr.spatial_shape(i))
+                if box is not None:
+                    lo = [min(max(int((a - t) / v + 0.5), 0), n - 1) for a, t, v, n in
+                          zip(box[0], lv.translation_um, lv.voxel_um, shape)]
+                    hi = [min(max(math.ceil((b - t) / v + 0.5), a + 1), n) for b, t, v, n, a in
+                          zip(box[1], lv.translation_um, lv.voxel_um, shape, lo)]
+                if i in keep:
+                    arrays[lv.path] = _read(group, pyr, i, lo, hi)
+                new.append(replace(lv, shape=tuple(b - a for a, b in zip(lo, hi)),
+                                   translation_um=tuple(t + a * v for t, a, v in zip(lv.translation_um, lo, lv.voxel_um))))
+            return arrays, Pyramid(pyr.url, [pyr.axes[i] if i >= 0 else "z" for i in pyr.spatial], [0, 1, 2], new)
+
+        box = None
+        if margin_um is not None:
+            group, pyr = self.labels
+            lv, shape = pyr.levels[0], pyr.spatial_shape(0)
+            lo, hi, step = np.array(shape), np.zeros(3, int), 256
+            for z in range(0, shape[0], step):  # in slabs, because whole-brain labels need gigabytes
+                x = _read(group, pyr, 0, [z, 0, 0], [min(z + step, shape[0]), *shape[1:]]) > 0
+                if x.any():
+                    for ax in range(3):
+                        at = np.flatnonzero(x.any(tuple(i for i in range(3) if i != ax))) + (z if ax == 0 else 0)
+                        lo[ax], hi[ax] = min(lo[ax], at[0]), max(hi[ax], at[-1])
+            if (hi < lo).any():
+                raise EvalSetError(f"{self.set.id}, {self.case.specimen}: the labels hold no voxel above 0")
+            box = [[t + o * v + side * margin_um for t, o, v in zip(lv.translation_um, at, lv.voxel_um)]
+                   for at, side in ((lo, -1), (hi, 1))]
+        out = replace(self)
+        out.image, out.labels = load(self.image, levels, box), load(self.labels, [0], box)
+        out.mask = load(self.mask, [0], box) if self.mask else None
         return out
 
     @property
@@ -215,7 +259,7 @@ class Volume:
         values, ok, k = self._nearest(self.labels, level, start, crop)
         values = np.rint(values).astype(np.int64) if values.dtype.kind == "f" else values.astype(np.int64)
         index = {n: i for i, n in enumerate(s.names)}
-        ok &= ~np.isin(values, s.ignore)
+        ok &= ~np.isin(values, [*s.ignore, 0] if s.zero == "unknown" else s.ignore)
         if "any" in s.classes:
             classes = np.where(values > 0, index[s.classes["any"]], 0)
         else:
@@ -294,6 +338,8 @@ def load_set(path: Path, ontology: Ontology | None = None, heldout: HeldOut | No
                 **{k: tuple(v) if isinstance(v, list) else v for k, v in d.items()})
     if s.provenance not in PROVENANCE or not s.provenance_note:
         raise EvalSetError(f"{path}: provenance is one of {list(PROVENANCE)}, with a note on how the labels were made")
+    if s.zero not in ("background", "unknown"):
+        raise EvalSetError(f"{path}: zero is background or unknown")
     if not s.roles or set(s.roles) - set(ROLES):
         raise EvalSetError(f"{path}: roles are among {ROLES}")
     for case in s.cases:

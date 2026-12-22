@@ -177,7 +177,10 @@ def cmd_finetune(args) -> int:
     fetcher = make_fetcher(cfg, mode="direct")
     try:
         root = Layout.from_config(cfg).converted
-        volumes = [s.open(c.specimen, fetcher, root, training=True).cached([plan.level]) for c in s.cases]
+        volumes = []
+        for c in s.cases:
+            v = s.open(c.specimen, fetcher, root, training=True)
+            volumes.append(v.cached([plan.level], max(plan.crop) * max(v.pyramid.levels[plan.level].voxel_um)))
     finally:
         fetcher.close()
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")

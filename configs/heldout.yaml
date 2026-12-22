@@ -67,3 +67,13 @@ heldout:
     patterns: ["*sub-I46/*", "*sub-I46_*"]
     reason: carries the vessel labels drawn by hand
     used_by: external tests (issue 22)
+
+  - id: 000026-layers
+    dandiset: "000026"
+    donor: HCPA1, I38, I41, I46, I48, I52, I53, I58, I59, I60, I61, I62
+    subjects: [sub-HCPA1, sub-I38, sub-I41, sub-I46, sub-I48, sub-I52, sub-I53, sub-I58, sub-I59, sub-I60, sub-I61, sub-I62]
+    unit: twelve whole specimens
+    patterns: ["*sub-HCPA1[/_]*", "*sub-I38[/_]*", "*sub-I41[/_]*", "*sub-I46[/_]*", "*sub-I48[/_]*", "*sub-I52[/_]*",
+               "*sub-I53[/_]*", "*sub-I58[/_]*", "*sub-I59[/_]*", "*sub-I60[/_]*", "*sub-I61[/_]*", "*sub-I62[/_]*"]
+    reason: carry the labels of cortical layers in BA 44 and 45 (issue 22)
+    used_by: label efficiency (issue 24)
