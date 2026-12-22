@@ -69,11 +69,20 @@ class FixedCrops(_Crops):
         more = {"marker": self._marker(meta.get("markers")), "channels": []}
         return t, params, vox, meta["level"], self._mod(modality), i, self.geom[meta["geometry"]].patch, None, more
 
-    @torch.no_grad()
     def score(self, model, prepare, autocast) -> dict:
         """Mean losses, over all crops and for each dataset, level and geometry. `prepare` makes the model's input of a batch.
         Every process has to call this."""
-        t0, was = time.monotonic(), model.training
+        t0 = time.monotonic()
+        loss, ok = self.losses(model, prepare, autocast)
+        out = {"loss": means(loss, ok, ["all"] * len(self.crops)).get("all")}
+        for key in ("dataset", "level", "geometry"):
+            out[f"loss_by_{key}"] = means(loss, ok, [str(c["meta"][key]) for c in self.crops])
+        return {**out, "crops": len(self.crops), "seconds": round(time.monotonic() - t0, 2)}
+
+    @torch.no_grad()
+    def losses(self, model, prepare, autocast) -> tuple[np.ndarray, np.ndarray]:
+        """The loss of every crop at each of `RATIOS`, and whether it had anything to predict, both (ratios, crops)."""
+        was = model.training
         model.eval()
         core = getattr(model, "mae", model)  # of a self-distillation model, the reconstruction
         found = torch.zeros(2, len(RATIOS), len(self.crops), device=next(model.parameters()).device)
@@ -90,7 +99,4 @@ class FixedCrops(_Crops):
         if dist.is_available() and dist.is_initialized() and dist.get_world_size() > 1:
             dist.all_reduce(found)
         loss, ok = found.cpu().double().numpy()
-        out = {"loss": means(loss, ok, ["all"] * len(self.crops)).get("all")}
-        for key in ("dataset", "level", "geometry"):
-            out[f"loss_by_{key}"] = means(loss, ok, [str(c["meta"][key]) for c in self.crops])
-        return {**out, "crops": len(self.crops), "seconds": round(time.monotonic() - t0, 2)}
+        return loss, ok

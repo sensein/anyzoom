@@ -253,7 +253,7 @@ def test_from_the_store_to_a_trained_encoder(monkeypatch, tmp_path, batching):
     cfg.data.geometries, cfg.pool.context_share, cfg.pool.tissue_fraction, cfg.pool.readers = geoms, 1.0, 0.0, 2
     two, one = store(2), store(1)
     monkeypatch.setattr(fill, "CachedHTTPStore", lambda url, fetcher: (two if "two" in url else one).store)
-    monkeypatch.setattr(fill, "resolve_sources", lambda cfg: [
+    monkeypatch.setattr(fill, "resolve_sources", lambda cfg, **_: [
         SourceSet("two", "lightsheet", 1.0, [Asset("1", "p", "two/", "zarr", "a", 1)], "spdx:CC-BY-4.0",
                   DatasetConfig(channels={0: "BRN2", 1: "POPO"})),
         SourceSet("one", "mri", 1.0, [Asset("1", "q", "one/", "zarr", "b", 1)], "spdx:CC-BY-4.0")])

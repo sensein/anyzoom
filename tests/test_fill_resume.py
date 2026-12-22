@@ -72,7 +72,7 @@ class FlakySampler:
 @pytest.mark.parametrize("blocks", [(7, 9), (1, 30)])
 def test_no_index_is_written_twice_after_failed_reads(tmp_path, monkeypatch, blocks):
     monkeypatch.setattr(fill, "Sampler", FlakySampler)
-    monkeypatch.setattr(fill, "resolve_sources", lambda cfg: [])
+    monkeypatch.setattr(fill, "resolve_sources", lambda cfg, **_: [])
     cfg = load_config(overrides=[f"storage.root={tmp_path}", "storage.pack_bytes=100kB", "pool.readers=2"])
     messages = []
     for n in blocks:

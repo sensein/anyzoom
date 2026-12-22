@@ -540,13 +540,13 @@ class Filler:
     """Fill the pool continuously until stopped (SIGTERM/SIGUSR1/SIGINT) or at least `max_blocks` are written."""
 
     def __init__(self, cfg: Config, fetcher: Fetcher, pool_root, worker: int = 0, n_workers: int = 1,
-                 refresh_id: int = 0):
+                 refresh_id: int = 0, heldout: HeldOut | None = None):
         self.cfg = cfg
         sizes = cfg.storage.sizes()
         self.writer = ShardWriter(pool_root / f"w{worker:02d}", max_bytes=sizes["pool_bytes"] // n_workers,
                                   shard_bytes=sizes["pack_bytes"], refresh_id=refresh_id,
                                   codec=block_codec(cfg.pool.compression, cfg.pool.compression_level))
-        self.sampler = Sampler(cfg, resolve_sources(cfg), fetcher, mask_root=pool_root.parent / "masks")
+        self.sampler = Sampler(cfg, resolve_sources(cfg, heldout=heldout), fetcher, mask_root=pool_root.parent / "masks")
         self.worker = worker
         self.n_workers = n_workers
         self.pool_root = pool_root

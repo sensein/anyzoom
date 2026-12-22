@@ -193,6 +193,18 @@ as the mean and the number of samples since the last line.
 and draws two figures: the losses, and validation crops with the hidden patches as the newest checkpoint predicts them. It needs the
 shards of the list, but no GPU, and it can be used while the run goes on.
 
+At the end, `anyzoom transfer` scores finished runs on tissue that no run has seen: the donor SChmi53 (light-sheet) and the specimen
+Hb1 (HiP-CT). The blocks are read once, on a node with network access, and kept under `runs/transfer`, apart from the pool:
+
+```bash
+"$PY" -m anyzoom.cli transfer-draw -c configs/pilot.yaml -c configs/transfer.yaml     # 1,500 blocks, about 8 GB, 1,000 crops
+"$PY" -m anyzoom.cli transfer <run> [<run> ...]                                       # writes <run>/transfer.json
+```
+
+The loss is compared with that of the validation crops at equal modality, geometry, and voxel size (to a factor of two), because
+the loss depends on all three. The result is reported and is not used to choose settings
+([docs/pilot-analysis.md](docs/pilot-analysis.md)).
+
 ## Batches
 
 `data.batching` sets how crops are combined:

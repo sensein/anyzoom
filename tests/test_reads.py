@@ -185,7 +185,7 @@ def test_a_read_stores_its_surroundings_once(tmp_path):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(filler_module, "Sampler", Sampled)
         mp.setattr(filler_module, "resolve_sources",
-                   lambda cfg: [SourceSet("d", "mri", 1.0, [Asset("", "a", "u/", "zarr", "u", 1)])])
+                   lambda cfg, **_: [SourceSet("d", "mri", 1.0, [Asset("", "a", "u/", "zarr", "u", 1)])])
         f = filler_module.Filler(cfg, None, tmp_path / "pool")
         f.run(max_blocks=60, log=lambda m: None)
         f.close()
