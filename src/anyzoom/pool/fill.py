@@ -51,6 +51,7 @@ from ..sources.ngff import IncompletePyramidError, Pyramid, read_pyramid
 from ..sources.slab import Slab, SlabAsset, group_strips
 from ..storage import FileSystemFullError, check_free
 from ..timing import StageClock
+from .faults import data_share, lacks_data, strips_apart
 from .shards import PoolPinnedError, ShardWriter, block_codec, encode_block, samples_drawn
 from .tissue import MaskStore, tissue_fraction
 
@@ -128,7 +129,7 @@ def resolve_sources(cfg: Config, log=print, heldout: HeldOut | None = None) -> l
             for entry, n in removed.items():
                 log(f"{name}: {n} assets removed as held out ({entry})")
             if ds.stitch == "slab":
-                assets = group_strips(assets, empty)
+                assets = group_strips(assets, empty, strips_apart())
             elif ds.stitch:
                 raise ValueError(f"dataset {name!r}: stitch must be empty or slab, not {ds.stitch!r}")
             assets = assets[: ds.max_assets] if ds.max_assets else assets
@@ -183,6 +184,10 @@ def coarsest_fitting_level(pyr: Pyramid, need: list[int]) -> int:
 
 class ReadError(RuntimeError):
     """The voxels of a planned read could not be had. Names the asset and the region."""
+
+
+class MissingDataError(RuntimeError):
+    """A read that holds far less data than its tissue mask promises. Trying again does not help."""
 
 
 class Sampler:
@@ -272,7 +277,7 @@ class Sampler:
         shape = pyr.spatial_shape(level)
         chunks = [pyr.levels[level].chunks[i] if i >= 0 else 1 for i in pyr.spatial]
         with self.clock("mask"):
-            packed = self.masks.get(asset.url, group, pyr, modality)
+            packed = self.masks.get(self.mask_key(asset, group), group, pyr, modality)
         if packed is None:
             if want_tissue:
                 return None
@@ -301,6 +306,11 @@ class Sampler:
                 if packed.fraction > 0.98 * packed.data_fraction:
                     break  # nothing else in this asset
         return spare
+
+    @staticmethod
+    def mask_key(asset: Asset, group) -> str:
+        """Masks are kept by URL. A slab whose strips were moved has another shape than in the masks made before."""
+        return asset.url + ("" if getattr(group, "positions", "as stated") == "as stated" else "#moved")
 
     def plan(self, key: tuple) -> tuple[Asset, tuple[list, list], list[dict]]:
         """Everything about read `key` except its voxels: the asset, the region and the metadata of its blocks."""
@@ -350,7 +360,8 @@ class Sampler:
                 for m in plan[2]:
                     m["seams_y"] = group.seams(level, m["origin_vox"], [o + n for o, n in zip(m["origin_vox"], m["shape"])])
                     m["strips"], m["strips_missing"] = len(group.strips), group.missing
-            mask = self.masks.get(asset.url, *self.pyramid(asset), s.modality)
+                    m["positions"] = group.positions
+            mask = self.masks.get(self.mask_key(asset, group), group, pyr, s.modality)
             if mask is not None and mask.stats:
                 for m in plan[2]:
                     m["log_stats"] = [round(x, 4) for x in mask.stats]
@@ -415,10 +426,18 @@ class Sampler:
             raise ReadError(f"{asset.name} ({asset.url}), level {level}, voxels {list(a)} to {list(b)}: {exc!r}") from exc
         if context:
             context = {**context, "voxels": around}
-        out = []
+        out, blank = [], []
         for m in metas:
             inner = tuple(slice(o - a, o - a + n) for o, a, n in zip(m["origin_vox"], lo, m["shape"]))
-            out.append((x[inner], {**m, "dtype": str(x.dtype), "context": context}))
+            share = data_share(x[inner])
+            if lacks_data(share, m):
+                blank.append(share)
+            else:
+                out.append((x[inner], {**m, "dtype": str(x.dtype), "data_fraction": round(share, 4), "context": context}))
+        if not out:
+            raise MissingDataError(f"{asset.name} ({asset.url}), level {metas[0]['level']}, voxels {list(lo)} to {list(hi)}: "
+                                   f"{max(blank):.0%} of the voxels have data where the mask shows "
+                                   f"{metas[0]['tissue_fraction'] or 0:.0%} tissue. Chunks may be missing in the archive")
         return out
 
 

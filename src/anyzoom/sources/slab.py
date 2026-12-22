@@ -5,6 +5,9 @@ An acquisition images a slab as up to 13 overlapping strips, one asset each (`..
 the same interface as one store: `slab[path]` gives an array for each level of `slab.pyramid`, and reads go through the
 strips' own stores, so that the cache and the mirror apply.
 
+Neighboring strips lie 0.9 of their width apart. In 35 acquisitions this holds only if the translations are read as voxels
+although the metadata says micrometers; they are corrected (`in_micrometers`), or left apart (`configs/faults.yaml`).
+
 The overlap logic is a port of `StreamedSlab` in sensein/allineate, src/hwseg/data.py (Apache-2.0): strips that cover
 more than half of an earlier one are dropped; the smooth difference of log intensity in an overlap is measured on the
 coarsest level and removed from the second strip with a taper, so strip interiors keep their values; overlaps are
@@ -18,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -37,9 +40,10 @@ class SlabAsset(Asset):
     absent: list[str] = field(default_factory=list)  # strips known to hold no data
 
 
-def group_strips(assets: list[Asset], empty: list[Asset] | None = None) -> list[Asset]:
+def group_strips(assets: list[Asset], empty: list[Asset] | None = None, apart=()) -> list[Asset]:
     """One asset per acquisition: strips whose paths differ only in the chunk. Subject, session, sample, stain and run
-    are all in the path. The slab's size is the sum over its strips."""
+    are all in the path. The slab's size is the sum over its strips. The strips of acquisitions named in `apart` stay assets of
+    their own, because their order is not known."""
     groups: dict[str, list[Asset]] = {}
     for a in assets:
         groups.setdefault(_CHUNK.sub("", a.path), []).append(a)
@@ -49,6 +53,9 @@ def group_strips(assets: list[Asset], empty: list[Asset] | None = None) -> list[
     out = []
     for path, strips in sorted(groups.items()):
         strips.sort(key=lambda a: a.path)
+        if path in apart:
+            out += strips
+            continue
         ident = hashlib.sha1("\n".join(a.url for a in strips).encode()).hexdigest()
         out.append(SlabAsset(strips[0].dandiset, path, f"slab:{ident}", "zarr", ident, sum(a.size for a in strips),
                              strips, gone.get(path, [])))
@@ -91,6 +98,35 @@ class SlabArray:
         return v[tuple(slice(None) if isinstance(i, slice) else 0 for i in index)]
 
 
+def in_micrometers(pyramids: list[Pyramid]) -> bool:
+    """False if the distance between neighboring strips fits their width only when the translations are taken as voxels."""
+    first = pyramids[0].levels[0]
+    voxel, width = first.voxel_um[1], pyramids[0].spatial_shape(0)[1]
+    y = np.unique([p.levels[0].translation_um[1] for p in pyramids])
+    steps = np.diff(y)
+    steps = steps[steps > 0.1 * width * min(voxel, 1.0)]  # two rows of strips above each other share their y, nearly
+    if not len(steps):
+        return True
+    step = float(np.median(steps)) / width  # in voxels, if these are voxels
+
+    def fits(s: float) -> bool:
+        return 0.5 < s < 1.05
+    return fits(step / voxel) or not fits(step)
+
+
+def _to_micrometers(pyramids: list[Pyramid]) -> list[Pyramid]:
+    """The strips with their distances from the first corner multiplied by the voxel size. The center of the first voxel of a
+    coarse level keeps its distance from that of level 0."""
+    origin = np.min([p.levels[0].translation_um for p in pyramids], 0)
+    out = []
+    for p in pyramids:
+        at = np.array(p.levels[0].translation_um)
+        move = (at - origin) * (np.array(p.levels[0].voxel_um) - 1)
+        out.append(replace(p, levels=[replace(lv, translation_um=tuple((np.array(lv.translation_um) + move).tolist()))
+                                      for lv in p.levels]))
+    return out
+
+
 class Slab:
     """Strips as one volume. `strips` are (group, pyramid) pairs in the order of their paths."""
 
@@ -102,6 +138,10 @@ class Slab:
         usual = max(sizes, key=sizes.count)
         missing += sum(s != usual for s in sizes)
         strips = [strip for strip, s in zip(strips, sizes) if s == usual]
+        self.positions = "as stated"
+        if not in_micrometers([p for _, p in strips]):
+            self.positions = "voxels, corrected"
+            strips = list(zip([g for g, _ in strips], _to_micrometers([p for _, p in strips])))
         n_levels = min(len(p.levels) for _, p in strips)
         top = n_levels - 1
 

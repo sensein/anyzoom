@@ -1,0 +1,54 @@
+# Acquisitions of DANDI:000108 whose metadata gives the positions of the strips in voxels and states micrometers. Found on
+# 22 December 2026 from the metadata of 3,865 strips: neighboring strips lie 0.90 of their width apart, and in these 35 of 476
+# acquisitions only if the numbers are read as voxels. `Slab` corrects them. Blocks that were written before have no `positions`
+# in their metadata, may join two strips at the wrong place, and are not used for training.
+strips_in_voxels:
+  - sub-MITU01/ses-20210524h18m29s31/micr/sub-MITU01_ses-20210524h18m29s31_sample-179_stain-YO_run-1_SPIM.ome.zarr
+  - sub-MITU01/ses-20210910h16m27s07/micr/sub-MITU01_ses-20210910h16m27s07_sample-110_stain-NN_run-1_SPIM.ome.zarr
+  - sub-MITU01/ses-20211112h12m13s25/micr/sub-MITU01_ses-20211112h12m13s25_sample-88_stain-LEC_run-1_SPIM.ome.zarr
+  - sub-MITU01/ses-20211112h12m13s25/micr/sub-MITU01_ses-20211112h12m13s25_sample-88_stain-NN_run-1_SPIM.ome.zarr
+  - sub-MITU01/ses-20211112h12m13s25/micr/sub-MITU01_ses-20211112h12m13s25_sample-88_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220516h16m00s20/micr/sub-U01hm15x_ses-20220516h16m00s20_sample-mEhmAD021x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220602h17m44s08/micr/sub-U01hm15x_ses-20220602h17m44s08_sample-mEhmAD032x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220731h17m24s47/micr/sub-U01hm15x_ses-20220731h17m24s47_sample-mEhmAD031x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220819h15m29s47/micr/sub-U01hm15x_ses-20220819h15m29s47_sample-mEhmAD06x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220902h11m49s46/micr/sub-U01hm15x_ses-20220902h11m49s46_sample-mEhm11206x15R4_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220904h22m58s53/micr/sub-U01hm15x_ses-20220904h22m58s53_sample-mEhmAD062x15R4_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220907h15m24s27/micr/sub-U01hm15x_ses-20220907h15m24s27_sample-mEhm11206x15R5_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220910h15m31s26/micr/sub-U01hm15x_ses-20220910h15m31s26_sample-mEhmAD06x15R4_stain-PTAU_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220925h17m20s20/micr/sub-U01hm15x_ses-20220925h17m20s20_sample-mEhmAD06x15R8_stain-MBP_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220807h18m51s02/micr/sub-mEhm_ses-20220807h18m51s02_sample-112O6R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220818h13m16s11/micr/sub-mEhm_ses-20220818h13m16s11_sample-112O6R3_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220819h12m59s17/micr/sub-mEhm_ses-20220819h12m59s17_sample-ADO6R2_stain-ABETA_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220819h12m59s17/micr/sub-mEhm_ses-20220819h12m59s17_sample-ADO6R2_stain-IBA1_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220819h12m59s17/micr/sub-mEhm_ses-20220819h12m59s17_sample-ADO6R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220825h13m50s21/micr/sub-mEhm_ses-20220825h13m50s21_sample-ADO6R3_stain-NPY_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220825h13m50s21/micr/sub-mEhm_ses-20220825h13m50s21_sample-ADO6R3_stain-SST_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220825h13m50s21/micr/sub-mEhm_ses-20220825h13m50s21_sample-ADO6R3_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220904h13m08s05/micr/sub-mEhm_ses-20220904h13m08s05_sample-ADO6R4_stain-GFAP_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220904h13m08s05/micr/sub-mEhm_ses-20220904h13m08s05_sample-ADO6R4_stain-PV_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220904h13m08s05/micr/sub-mEhm_ses-20220904h13m08s05_sample-ADO6R4_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220910h12m52s48/micr/sub-mEhm_ses-20220910h12m52s48_sample-ADO6R5_stain-CR_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220910h12m52s48/micr/sub-mEhm_ses-20220910h12m52s48_sample-ADO6R5_stain-PTAU_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220910h12m52s48/micr/sub-mEhm_ses-20220910h12m52s48_sample-ADO6R5_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220915h14m33s36/micr/sub-mEhm_ses-20220915h14m33s36_sample-ADO6R6_stain-ABETA_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220915h14m33s36/micr/sub-mEhm_ses-20220915h14m33s36_sample-ADO6R6_stain-CD31_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220915h14m33s36/micr/sub-mEhm_ses-20220915h14m33s36_sample-ADO6R6_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220923h14m06s10/micr/sub-mEhm_ses-20220923h14m06s10_sample-112O6R8_stain-YO_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220924h14m39s16/micr/sub-mEhm_ses-20220924h14m39s16_sample-ADO6R8_stain-MBP_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220924h14m39s16/micr/sub-mEhm_ses-20220924h14m39s16_sample-ADO6R8_stain-SMI_run-1_SPIM.ome.zarr
+  - sub-mEhm/ses-20220924h14m39s16/micr/sub-mEhm_ses-20220924h14m39s16_sample-ADO6R8_stain-YO_run-1_SPIM.ome.zarr
+
+# Of these, acquisitions whose strips are not joined at all; each strip is an asset of its own. Their positions rise with the
+# number of the strip, but fall in all other acquisitions of this donor, and the images of neighboring strips agree no better in
+# the stated order than in the reverse one (correlation in the overlap: up to 0.34 against 0.36).
+strips_apart:
+  - sub-U01hm15x/ses-20220516h16m00s20/micr/sub-U01hm15x_ses-20220516h16m00s20_sample-mEhmAD021x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220602h17m44s08/micr/sub-U01hm15x_ses-20220602h17m44s08_sample-mEhmAD032x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220731h17m24s47/micr/sub-U01hm15x_ses-20220731h17m24s47_sample-mEhmAD031x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220819h15m29s47/micr/sub-U01hm15x_ses-20220819h15m29s47_sample-mEhmAD06x15R2_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220902h11m49s46/micr/sub-U01hm15x_ses-20220902h11m49s46_sample-mEhm11206x15R4_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220904h22m58s53/micr/sub-U01hm15x_ses-20220904h22m58s53_sample-mEhmAD062x15R4_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220907h15m24s27/micr/sub-U01hm15x_ses-20220907h15m24s27_sample-mEhm11206x15R5_stain-YO_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220910h15m31s26/micr/sub-U01hm15x_ses-20220910h15m31s26_sample-mEhmAD06x15R4_stain-PTAU_run-1_SPIM.ome.zarr
+  - sub-U01hm15x/ses-20220925h17m20s20/micr/sub-U01hm15x_ses-20220925h17m20s20_sample-mEhmAD06x15R8_stain-MBP_run-1_SPIM.ome.zarr

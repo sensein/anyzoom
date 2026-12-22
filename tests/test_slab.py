@@ -21,7 +21,7 @@ def _truth(shape=(32, 224, 128)):
     return 2000 + 800 * np.sin(y / 17) + 500 * np.cos(x / 11) + 5 * z
 
 
-def _strip(v, y0, gain=1.0, voxel=VOXEL, levels=3, zero=None):
+def _strip(v, y0, gain=1.0, voxel=VOXEL, levels=3, zero=None, per_um=1.0):
     """A strip store of 96 voxels in y from y0, with levels by averaging, as in DANDI:000108 (five axes)."""
     a = v[:, y0:y0 + 96] * gain
     if zero:
@@ -32,7 +32,7 @@ def _strip(v, y0, gain=1.0, voxel=VOXEL, levels=3, zero=None):
     for i in range(levels):
         g.create_array(str(i), data=np.rint(a).astype(np.uint16)[None, None], chunks=(1, 1, 16, 16, 16))
         tr = [{"type": "scale", "scale": [1, 1, *(s * 2**i for s in voxel)]},
-              {"type": "translation", "translation": [0, 0, 100, y0 * voxel[1], 0]}] if voxel else []
+              {"type": "translation", "translation": [0, 0, 100, y0 * voxel[1] / per_um, 0]}] if voxel else []
         sets.append({"path": str(i), "coordinateTransformations": tr})
         n = [s // 2 * 2 for s in a.shape]
         a = a[: n[0], : n[1], : n[2]].reshape(n[0] // 2, 2, n[1] // 2, 2, n[2] // 2, 2).mean((1, 3, 5))
@@ -51,6 +51,8 @@ def test_grouping_by_acquisition():
          for c in (1, 2, 10)]
     out = group_strips(a[1:], empty=a[:1])
     assert [len(g.strips) for g in out] == [2, 3, 3, 3] and out[0].absent == [a[0].path] and out[1].size == 30
+    left = group_strips(a, apart={out[1].path})
+    assert [getattr(g, "strips", None) is None for g in left] == [False, True, True, True, False, False]
     assert out[0].path == NAME.format(1, "LEC", 0).replace("_chunk-0", "") and len({g.url for g in out}) == 4
 
 
@@ -65,6 +67,18 @@ def test_strips_are_joined_at_every_level():
     assert np.array_equal(s["0"][3, 50:120, 5:9], s["0"][:][3, 50:120, 5:9])
     assert s.pyramid.levels[1].translation_um == (101.0, 2.0, 1.0)  # centre of the first voxel of the level
     assert s.seams(0, [0, 60, 0], [8, 140, 8]) == [[4, 36], [68, 80]] and s.seams(0, [0, 100, 0], [8, 120, 8]) == []
+
+
+@pytest.mark.parametrize("voxel", [(2.0, 4.0, 2.0), (0.5, 0.5, 0.5)])
+def test_positions_in_voxels_are_corrected(voxel):
+    """35 acquisitions of DANDI:000108 state the positions in voxels and call them micrometers."""
+    v = _truth()
+    right = Slab(_open(*(_strip(v, y, voxel=voxel) for y in (0, 64, 128))))
+    wrong = Slab(_open(*(_strip(v, y, voxel=voxel, per_um=voxel[1]) for y in (0, 64, 128))))
+    assert right.positions == "as stated" and wrong.positions == "voxels, corrected" and wrong.dropped == 0
+    assert np.array_equal(right["0"][:], wrong["0"][:]) and np.array_equal(right["2"][:], wrong["2"][:])
+    for a, b in zip(right.pyramid.levels, wrong.pyramid.levels):
+        assert a.shape == b.shape and np.allclose(a.translation_um, b.translation_um)
 
 
 def test_brightness_of_a_strip_is_adjusted_in_the_overlap_only():

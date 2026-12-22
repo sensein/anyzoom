@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from ..config import Config
+from .faults import misplaced
 from .fill import Sampler, resolve_sources
 from .shards import list_shards, read_shard
 
@@ -29,6 +30,8 @@ def verify_blocks(cfg: Config, fetcher, pool_root, blocks: int = 200, filler: in
                     "examples": []}
 
     def check(where: str, x: np.ndarray, m: dict) -> str:
+        if misplaced(m):  # its place in the slab was corrected since
+            return ""
         parts = [("block", x, m["level"], m["origin_vox"])]
         if m.get("context"):
             c = m["context"]
