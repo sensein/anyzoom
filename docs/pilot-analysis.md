@@ -83,7 +83,7 @@ The reconstruction loss on the fixed validation crops of the shard list, with th
 
 1. A cell is a dataset and an octave of the voxel size of the crop: the geometric mean of its three sides, from 2^n up to 2^(n+1)
    um.
-2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 30 crops for it.
+2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 40 crops for it.
 3. The mean over the cells of a dataset, then over the three datasets, then over the mask ratios 0.5 and 0.75, is R.
 
 R is read at the end of a run. It is compared only between runs on the same list with the same patches and the same normalization.
@@ -131,7 +131,24 @@ group (issue 92), so the place and the preparation cannot be told apart. It is r
 was trained on these slabs.
 
 The ends of the MRI and the HiP-CT scans that serve for validation are blanked in every training block at every level, with a gap.
-Before, blocks at coarse levels showed them.
+Before, blocks at coarse levels showed them. The HiP-CT scans of one hemisphere show the same tissue at several voxel sizes, so the
+validation tissue of one scan is blanked in all the others too, by the positions that the archive publishes. These were compared
+with the images: the largest error found is 0.6 mm, and the gap allows for 1 mm.
+
+### Limits of the validation crops
+- **Neighbors.** Consecutive light-sheet slabs lie 2.0 mm apart by the positions in the files, with no gap. Validation slabs 20,
+  115 and 150 of `sub-MITU01` have direct neighbors in training. They are other pieces of tissue, but near ones. Only the region
+  held out within the donor has a gap, of about 10 mm on each side.
+- **Coarse levels of the archive.** Which filter made them was not checked. The nearest training voxel is at least 7 voxels of the
+  coarser level away from a validation crop, so only a wide filter could carry tissue across.
+- **MRI.** The scan is one brainstem. Whether its donor is also one of the light-sheet or HiP-CT donors is not known. It cannot
+  show the held-out slabs, which are from a hemisphere.
+- **Reproducibility.** Batches are the same on one CPU type. Between types a few voxels differ slightly. Runs that are compared
+  should use the same GPU and CPU type where possible, and each run records both.
+
+### Later
+The same tissue of one hemisphere is scanned at 15.7, 7.9, 2.4, 1.8 and 0.86 um. That allows a rare test of what the size input does:
+true resolution against down-sampled images of the same place. No work on this now.
 
 ### Test with three inputs
 On frozen features, with the same labels and the same linear head: local brightness and contrast without a model, the encoder with
@@ -152,6 +169,11 @@ are scored, decides nothing, and neither does the repeat on 64 principal compone
 ## Changes
 All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the pilot had been scored on labels.
 
+- **A cell needs 40 crops,** not 30, before it counts in R. Reason: 40 is what the shard list aims for in every cell. One cell stays
+  below it, HiP-CT at 256 to 512 um with 9 crops, and does not count under either number. Set before any R was read.
+- **HiP-CT tissue shared by several scans** is blanked in all of them. Reason: the validation tissue of one scan was in training
+  blocks of another, which would have made HiP-CT losses look too good, most for a sampling with more HiP-CT.
+- **Limits of the validation crops** are written down.
 - **Score R, the rule, and the stop rules** are added. Reason: a review of the plan found that the runs had no measure fixed in
   advance, and that the mean loss over all crops moves with the mixture of the crops.
 - **Development donors** I55, I63, I64 and EXC022 are added and held out from pretraining. Reason: settings should also be checked
