@@ -3,18 +3,20 @@ frozen trained weights (issue 26; section 6 of the plan of 23 December 2026).
 
 Same places for all: neighboring crops over the labels, one display (the one scores use), one token grid, one prediction per
 token, spread over its voxels. 384 numbers per token for every input. The head is one linear layer; its weight decay, and for
-the networks the depth of the features, are chosen on donors that are not scored.
+the networks the depth of the features, are chosen from a grid: 24 settings for a network (4 depths, 6 decays), 6 for
+brightness and contrast.
 
 Only development donors are read: every path is checked with `HeldOut.for_development` before it is opened. Two tables. The
-main one: two donors in the head, one that chooses the settings and one that is scored. The early check, settings tuned on the
-same donors: each donor left out once, the other three in the head, with the settings that are best on average over these same
-donors, so it leans to the good side.
+main one decides: two donors in the head, one that chooses the settings and one that is scored. The early check, settings tuned
+on the same donors, decides nothing: each donor left out once, the other three in the head, with the settings that are best on
+average over these same donors, so it leans to the good side. The verdict (`verdict`) is read from the main table only.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +35,7 @@ DECAYS = (1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0)
 DEPTHS = 4  # taps of the networks
 DIM = 384
 SEEDS = (0, 1, 2)  # weights of the random networks
+MAX_ITER = 300  # steps of the head
 WINDOWS = (1, 2, 4, 8, 0)  # side of the window around a token, in tokens; 0: the whole crop
 PERCENTILES = (10, 25, 50, 75, 90)
 
@@ -114,7 +117,7 @@ def head(x: torch.Tensor, counts: torch.Tensor, decay: float):
     target = counts / counts.sum()
     w = torch.zeros(x.shape[1], counts.shape[1], device=x.device, requires_grad=True)
     b = torch.zeros(counts.shape[1], device=x.device, requires_grad=True)
-    opt = torch.optim.LBFGS([w, b], max_iter=300, line_search_fn="strong_wolfe", tolerance_grad=1e-7)
+    opt = torch.optim.LBFGS([w, b], max_iter=MAX_ITER, line_search_fn="strong_wolfe", tolerance_grad=1e-7)
 
     def closure():
         opt.zero_grad()
@@ -123,7 +126,9 @@ def head(x: torch.Tensor, counts: torch.Tensor, decay: float):
         return loss
 
     opt.step(closure)
-    return lambda y: F.softmax(y @ w.detach() + b.detach(), 1)
+    state = opt.state[w]  # L-BFGS keeps its counts with the first parameter
+    converged = state["n_iter"] < MAX_ITER and state["func_evals"] < opt.param_groups[0]["max_eval"]
+    return lambda y: F.softmax(y @ w.detach() + b.detach(), 1), bool(converged)
 
 
 def evaluate(prob: torch.Tensor, counts: torch.Tensor, names: list[str]) -> dict:
@@ -140,6 +145,12 @@ def evaluate(prob: torch.Tensor, counts: torch.Tensor, names: list[str]) -> dict
         hist[i, 1] = np.bincount(b, c[:, i], BINS)
         hist[i, 0] = np.bincount(b, total - c[:, i], BINS)
     return scores(cm, hist, names)
+
+
+def ceiling(counts: torch.Tensor, names: list[str]) -> dict:
+    """One label per token, taken from the truth (its most frequent class): what one prediction per token can reach. It gets
+    the most voxels right; a few other choices could give a slightly higher Dice."""
+    return evaluate(counts / counts.sum(1, keepdim=True), counts, names)
 
 
 def majority(train_counts: torch.Tensor, counts: torch.Tensor, names: list[str]) -> dict:
@@ -165,7 +176,8 @@ class Inputs:
 
         counts = torch.cat([self.data[d][1] for d in train]).to(self.device)
         a, b = prepare(torch.cat([x(d) for d in train]), [x(test)], depth is None, self.components)
-        return evaluate(head(a, counts, decay)(b), self.data[test][1], classes)
+        predict, converged = head(a, counts, decay)
+        return {**evaluate(predict(b), self.data[test][1], classes), "converged": converged}
 
     def settings(self) -> list[tuple]:
         return [(n, d, w) for n in self.names for d in self.depths(n) for w in DECAYS]
@@ -197,9 +209,14 @@ def development(inputs: Inputs, donors: list[str], classes: list[str]) -> list[d
             _, depth, decay = max(found, key=lambda t: t[0])
             rows.append({"donor": test, "input": name, "depth": depth, "decay": decay,
                          "test": inputs.run(name, depth, decay, train, test, classes)})
-        counts = torch.cat([inputs.data[d][1] for d in train])
-        rows.append({"donor": test, "input": "majority", "test": majority(counts, inputs.data[test][1], classes)})
+        rows += floors(inputs, train, test, classes)
     return rows
+
+
+def floors(inputs: Inputs, train: list[str], test: str, classes: list[str]) -> list[dict]:
+    counts = torch.cat([inputs.data[d][1] for d in train])
+    return [{"donor": test, "input": "majority", "test": majority(counts, inputs.data[test][1], classes)},
+            {"donor": test, "input": "ceiling", "test": ceiling(inputs.data[test][1], classes)}]
 
 
 def early_check(inputs: Inputs, settings: dict, donors: list[str], classes: list[str]) -> list[dict]:
@@ -209,10 +226,52 @@ def early_check(inputs: Inputs, settings: dict, donors: list[str], classes: list
         train = [d for d in donors if d != test]
         for name in inputs.names:
             s = settings[name]
-            rows.append({"donor": test, "input": name, "test": inputs.run(name, s["depth"], s["decay"], train, test, classes)})
-        counts = torch.cat([inputs.data[d][1] for d in train])
-        rows.append({"donor": test, "input": "majority", "test": majority(counts, inputs.data[test][1], classes)})
+            rows.append({"donor": test, "input": name, "depth": s["depth"], "decay": s["decay"],
+                         "test": inputs.run(name, s["depth"], s["decay"], train, test, classes)})
+        rows += floors(inputs, train, test, classes)
     return rows
+
+
+def per_donor(rows: list[dict]) -> dict[str, dict[str, float]]:
+    """donor -> mean Dice over the classes of `trained`, `brightness` (contrast over the whole crop) and `random` (the mean over
+    the seeds)."""
+    out = {}
+    for d in dict.fromkeys(r["donor"] for r in rows):
+        mine = {r["input"]: r["test"]["mean_dice"] for r in rows if r["donor"] == d}
+        out[d] = {"trained": mine["trained"], "brightness": mine["crop"],
+                  "random": float(np.mean([v for n, v in mine.items() if n.startswith("random")]))}
+    return out
+
+
+def verdict(rows: list[dict]) -> dict:
+    """The rule of docs/pilot-analysis.md (23 December 2026): A is better than B if the mean Dice over the classes, without
+    background, is higher in at least 3 of 4 donors and the mean of the differences of the donors is above zero."""
+    scores_of = per_donor(rows)
+    need = math.ceil(0.75 * len(scores_of))
+    out = {}
+    for other in ("brightness", "random"):
+        diff = [v["trained"] - v[other] for v in scores_of.values()]
+        higher = sum(x > 0 for x in diff)
+        out[f"trained against {other}"] = {"higher": higher, "donors": len(diff), "needed": need, "mean_difference":
+                                           float(np.mean(diff)), "better": bool(higher >= need and np.mean(diff) > 0)}
+    return out
+
+
+def differences(rows: list[dict]) -> str:
+    """Markdown: per donor the differences of the mean Dice."""
+    lines = ["| Donor | Random minus brightness | Trained minus random | Trained minus brightness |", "| --- | --- | --- | --- |"]
+    for d, v in per_donor(rows).items():
+        lines.append(f"| {d} | {v['random'] - v['brightness']:+.3f} | {v['trained'] - v['random']:+.3f} | "
+                     f"{v['trained'] - v['brightness']:+.3f} |")
+    return "\n".join(lines) + "\n"
+
+
+def words(found: dict) -> str:
+    whom = {"trained against brightness": "brightness and contrast over the whole crop",
+            "trained against random": "random weights"}
+    return "".join(f"- Trained features are {'' if v['better'] else 'NOT '}better than {whom[k]}: higher in {v['higher']} of "
+                   f"{v['donors']} donors (needed: {v['needed']}), mean difference {v['mean_difference']:+.3f} Dice.\n"
+                   for k, v in found.items())
 
 
 def table(rows: list[dict], classes: list[str]) -> str:
@@ -221,18 +280,25 @@ def table(rows: list[dict], classes: list[str]) -> str:
     def f(x):
         return "none" if x is None else f"{x:.3f}"
 
-    lines = ["| Donor | Input | " + " | ".join(f"Dice {c}" for c in classes) + " | Mean Dice | Balanced acc. | "
-             + " | ".join(f"PR-AUC {c}" for c in classes) + " |", "|" + " --- |" * (4 + 2 * len(classes))]
+    columns = 6 + 2 * len(classes)
+    lines = ["| Donor | Input | " + " | ".join(f"Dice {c}" for c in classes) + " | Mean Dice | Balanced acc. | MCC | "
+             + " | ".join(f"PR-AUC {c}" for c in classes) + " | Depth, decay | Head |", "|" + " --- |" * (columns + 1)]
     for d in dict.fromkeys(r["donor"] for r in rows):
         mine = {r["input"]: r["test"] for r in rows if r["donor"] == d}
-        for name, t in mine.items():
+        for r in (r for r in rows if r["donor"] == d):
+            name, t = r["input"], r["test"]
+            setting, state = "", ""
+            if "decay" in r:
+                depth = "" if r["depth"] is None else f"{r['depth'] + 1}, "
+                setting = f"{depth}{r['decay']:g}" + (" (end of grid)" if r["decay"] in (DECAYS[0], DECAYS[-1]) else "")
+                state = "converged" if t["converged"] else f"NOT converged in {MAX_ITER} steps"
             lines.append(f"| {d} | {name} | " + " | ".join(f(t["classes"][c]["dice"]) for c in classes)
-                         + f" | {f(t['mean_dice'])} | {f(t['balanced_accuracy'])} | "
-                         + " | ".join(f(t["classes"][c]["pr_auc"]) for c in classes) + " |")
+                         + f" | {f(t['mean_dice'])} | {f(t['balanced_accuracy'])} | {f(t['mcc'])} | "
+                         + " | ".join(f(t["classes"][c]["pr_auc"]) for c in classes) + f" | {setting} | {state} |")
         random = [t["mean_dice"] for n, t in mine.items() if n.startswith("random")]
         share = ", ".join(f"{c} {f(mine['majority']['classes'][c]['prevalence'])}" for c in classes)
         lines.append(f"| {d} | random, {len(random)} seeds: mean Dice {f(float(np.mean(random)))} "
-                     f"(range {f(min(random))} to {f(max(random))}); prevalence: {share} |" + " |" * (2 + 2 * len(classes)))
+                     f"(range {f(min(random))} to {f(max(random))}); prevalence: {share} |" + " |" * columns)
     return "\n".join(lines) + "\n\n" + spread(rows, classes)
 
 
@@ -244,18 +310,19 @@ def spread(rows: list[dict], classes: list[str]) -> str:
         return f"{np.mean(x):.3f} ({min(x):.3f} to {max(x):.3f})" if x else "none"
 
     def pick(t, what, c):
-        return t["mean_dice"] if c is None else t["classes"][c][what]
+        return t[what] if c is None else t["classes"][c][what]
 
     of: dict[str, dict[str, list]] = {}
     for r in rows:
         name = "random" if r["input"].startswith("random") else r["input"]
         of.setdefault(name, {}).setdefault(r["donor"], []).append(r["test"])
     lines = ["Over donors: mean (smallest to largest).", "",
-             "| Input | " + " | ".join(f"Dice {c}" for c in classes) + " | Mean Dice | "
-             + " | ".join(f"PR-AUC {c}" for c in classes) + " |", "|" + " --- |" * (2 + 2 * len(classes))]
+             "| Input | " + " | ".join(f"Dice {c}" for c in classes) + " | Mean Dice | Balanced acc. | MCC | "
+             + " | ".join(f"PR-AUC {c}" for c in classes) + " |", "|" + " --- |" * (4 + 2 * len(classes))]
     for name, donors in of.items():
         cells = []
-        for what, c in [("dice", c) for c in classes] + [("dice", None)] + [("pr_auc", c) for c in classes]:
+        overall = [("mean_dice", None), ("balanced_accuracy", None), ("mcc", None)]
+        for what, c in [("dice", c) for c in classes] + overall + [("pr_auc", c) for c in classes]:
             values = []
             for tests in donors.values():
                 x = [v for t in tests if (v := pick(t, what, c)) is not None]
@@ -263,8 +330,19 @@ def spread(rows: list[dict], classes: list[str]) -> str:
             cells.append(over(values))
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
     share = [over([t["test"]["classes"][c]["prevalence"] for t in rows if t["input"] == "majority"]) for c in classes]
-    lines += ["| prevalence of the class | " + " | ".join(share) + " |" + " |" * (1 + len(classes))]
+    lines += ["| prevalence of the class | " + " | ".join(share) + " |" + " |" * (3 + len(classes))]
     return "\n".join(lines) + "\n"
+
+
+def report(strict: list[dict], early: list[dict], classes: list[str], components: int = 0) -> str:
+    head_line = "**Early check on development donors, not a validation.**\n\n"
+    out = f"{head_line}## Main table: settings chosen on another donor, two donors in the head\n\n"
+    out += ("The repeat on principal components decides nothing.\n" if components else words(verdict(strict)))
+    out += "\n" + differences(strict) + "\n" + table(strict, classes)
+    out += f"\n{head_line}## Early check, settings tuned on the same donors (decides nothing)\n\n"
+    out += differences(early) + "\n" + table(early, classes)
+    out += "\nNetworks choose among 24 settings (4 depths, 6 weight decays), brightness and contrast among 6. "
+    return out + "`ceiling` is one label per token taken from the truth; `majority` is the most frequent training class.\n"
 
 
 def development_paths(which, donors: list[str]) -> None:
@@ -319,9 +397,8 @@ def main(argv=None) -> None:
     early, strict = early_check(inputs, settings, a.donors, classes), development(inputs, a.donors, classes)
     (a.out / f"three-inputs{tag}.json").write_text(json.dumps(
         {"encoder": a.encoder, "plan": {"crop": plan.crop, "patch": plan.patch}, "donors": a.donors, "settings": settings,
-         "early_check": early, "strict": strict}, indent=1))
-    text = ("Main table: settings chosen on another donor, two donors in the head\n\n" + table(strict, classes)
-            + "\nEarly check, settings tuned on the same donors\n\n" + table(early, classes))
+         "verdict": None if a.components else verdict(strict), "early_check": early, "strict": strict}, indent=1))
+    text = report(strict, early, classes, a.components)
     (a.out / f"three-inputs{tag}.md").write_text(text)
     print(text)
 

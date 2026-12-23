@@ -142,6 +142,13 @@ It runs on the four development donors, first with run 1a. The settings of the t
 check and no evidence about new donors. It is reported as differences for each donor, without a p-value. All twelve donors of
 `cortical_layers` stay closed until gate A.
 
+**Which table decides** (23 December 2026). The test gives two tables, and the main one decides: two donors train the head, depth
+and weight decay are chosen on a third, and the fourth is scored. "Trained features are better than brightness" means that the
+mean Dice over the three classes, without background, is higher than with brightness and contrast over the whole crop in at
+least 3 of the 4 donors, **and** that the mean of the differences of the donors is above zero. "Trained is better than random"
+is defined the same way, with the mean over the random networks. The second table, with the settings tuned on the donors that
+are scored, decides nothing, and neither does the repeat on 64 principal components.
+
 ## Changes
 All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the pilot had been scored on labels.
 
@@ -158,3 +165,5 @@ All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the
   the runs counted them as two.
 - **A region held out within MITU01,** and the blanked ends of the MRI and HiP-CT scans. Reason: generalization to other parts of
   a brain can be measured only if it is fixed before the runs.
+- **The table that decides the test with three inputs, and what "better" means,** are written down before the test is run.
+  Reason: the code reports two tables, and the rule named none.

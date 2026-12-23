@@ -37,7 +37,7 @@ def donor(seed):
     said = noise.clone()
     said[:, :, :3] += 6 * torch.from_numpy(np.eye(3)[y]).float()[:, None]
     flat = torch.from_numpy(rng.normal(size=(300, 10))).float()
-    return {"patch": flat, "trained": said, "random-0": noise}, counts
+    return {"patch": flat, "crop": flat, "trained": said, "random-0": noise}, counts
 
 
 def test_both_tables_find_the_input_that_holds_the_classes():
@@ -49,9 +49,34 @@ def test_both_tables_find_the_input_that_holds_the_classes():
     assert best["trained"] > 0.95 and best["patch"] < 0.5 and best["random-0"] < 0.5
     settings = ti.choose(inputs, dev, CLASSES)
     early = ti.early_check(inputs, settings, dev, CLASSES)
-    assert {r["input"] for r in early} == {"patch", "trained", "random-0", "majority"}
-    text = ti.table(early, CLASSES)
-    assert "random, 1 seeds" in text and "prevalence of the class" in text
+    assert {r["input"] for r in early} == {"patch", "crop", "trained", "random-0", "majority", "ceiling"}
+    text = ti.report(rows, early, CLASSES)
+    assert "random, 1 seeds" in text and "prevalence of the class" in text and "Trained minus random" in text
+    assert text.count("Early check on development donors, not a validation.") == 2
+    assert "| ceiling |" in text
+    found = ti.verdict(rows)
+    assert found["trained against brightness"]["better"] and found["trained against random"]["better"]
+    top = next(r for r in rows if r["input"] == "ceiling")
+    assert top["test"]["mean_dice"] == 1.0
+
+
+def rows_of(trained, brightness, random):
+    """Rows with these mean Dice, one value per donor."""
+    out = []
+    for d, values in enumerate(zip(trained, brightness, random)):
+        for name, v in zip(("trained", "crop", "random-0"), values):
+            out.append({"donor": str(d), "input": name, "test": {"mean_dice": v}})
+    return out
+
+
+def test_the_verdict_needs_three_donors_and_a_positive_mean():
+    def better(trained):
+        return ti.verdict(rows_of(trained, [0.5] * 4, [0.5] * 4))["trained against brightness"]["better"]
+
+    assert better([0.6, 0.6, 0.6, 0.4])
+    assert not better([0.6, 0.6, 0.4, 0.4])  # two donors only
+    assert not better([0.51, 0.51, 0.51, 0.1])  # three donors, but the mean difference is below zero
+    assert not better([0.5] * 4)
 
 
 def test_components_and_baseline_shapes():
