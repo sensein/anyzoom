@@ -120,6 +120,7 @@ def derive_pin(pool_root: str | os.PathLike, name: str, spec: dict, data, log=pr
         pin[key], pin[f"{key}_summary"] = choose(index, pin["left_out"], data, crops[role],
                                                  lambda m, role=role: rules.region_of(m, role), crops["least"])
     atomic_write_json(out, pin)
+    _keep_index(out, _blocks(root, base))  # the same shards: the first run need not scan them while it holds a GPU
     return out
 
 
@@ -227,6 +228,29 @@ class Blocks:
         return str(self.paths[path]), offset, size, json.loads(self.text[self.ends[i]:self.ends[i + 1]].tobytes())
 
 
+def _keep_index(shard_list: Path, blocks: list[list]) -> None:
+    saved = {"shard_list_sha256": file_sha256(shard_list), "blocks": blocks}
+    try:
+        atomic_write_bytes(shard_list.with_suffix(".index.gz"), gzip.compress(json.dumps(saved).encode(), 1))
+    except OSError:
+        pass  # a list in a read-only place; the next start scans again
+
+
+def _blocks(root: Path, shard_list: Path) -> list[list]:
+    """All blocks in the shards of a list, from the scan kept next to it or from a new one."""
+    cache = shard_list.with_suffix(".index.gz")
+    if cache.is_file():
+        try:
+            saved = json.loads(gzip.decompress(cache.read_bytes()))
+            if saved["shard_list_sha256"] == file_sha256(shard_list):
+                return saved["blocks"]
+        except (OSError, EOFError, ValueError, KeyError):
+            pass
+    blocks = _scan(root, shard_list)
+    _keep_index(shard_list, blocks)
+    return blocks
+
+
 def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usable) -> dict[str, list[tuple]]:
     """Where each usable block is: geometry -> [(shard path, data offset, data bytes, metadata)], in list order.
 
@@ -238,20 +262,7 @@ def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usab
     missing = [s["path"] for s in json.loads(shard_list.read_text())["shards"] if not (root / s["path"]).exists()]
     if missing:
         raise FileNotFoundError(f"{shard_list} names {len(missing)} shards that are not in {root}, e.g. {missing[0]}")
-    cache, sha = shard_list.with_suffix(".index.gz"), file_sha256(shard_list)
-    blocks = None
-    if cache.is_file():
-        try:
-            saved = json.loads(gzip.decompress(cache.read_bytes()))
-            blocks = saved["blocks"] if saved["shard_list_sha256"] == sha else None
-        except (OSError, EOFError, ValueError, KeyError):
-            pass
-    if blocks is None:
-        blocks = _scan(root, shard_list)
-        try:
-            atomic_write_bytes(cache, gzip.compress(json.dumps({"shard_list_sha256": sha, "blocks": blocks}).encode(), 1))
-        except OSError:
-            pass  # a list in a read-only place; the next start scans again
+    blocks = _blocks(root, shard_list)
     out: dict[str, list[tuple]] = {}
     pin = json.loads(shard_list.read_text())
     left_out, scales = {(p, o) for p, v in pin.get("left_out", {}).items() for o in v}, pin.get("tissue_scale", {})

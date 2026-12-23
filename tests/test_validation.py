@@ -318,6 +318,9 @@ def test_a_derived_list_has_its_own_regions_and_the_old_one_stays_the_same(tmp_p
     spec = {**SPEC, "exclude": {}, "regions": [*SPEC["regions"][:2], {**SPEC["regions"][2], "box_mm": {"x": [50.5, 100]}}]}
     new = pins.derive_pin(pool, "b", spec, data, **QUIET)
     listed = json.loads(new.read_text())
+    kept, everything = pins._blocks(pool, new), lambda *_: True
+    assert new.with_suffix(".index.gz").is_file() and kept == pins._scan(pool, new)
+    assert read_index(pool, new, everything) == read_index(pool, old, everything)
     assert listed["left_out"] == {} and listed["base"]["sha256"] == pins.file_sha256(old)
     assert [r["id"] for r in listed["regions"]] == ["s20", "gap", "scan"]
     assert {c["meta"]["asset"] for c in listed["heldout_region"]} == {SLAB.format("MITU01", "20")}
