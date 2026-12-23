@@ -32,11 +32,12 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import IterableDataset, get_worker_info
 
-from ..config import DataConfig
+from ..config import DataConfig, resolve_path
 from ..heldout import HeldOut
 from ..pool.faults import data_share, lacks_data, misplaced
 from ..pool.pins import Blocks, read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
+from ..sources.light import Light
 from ..validation import set_aside
 from .augment import N_PARAMS, draw
 from .shapes import ORIENTATIONS, crop_shapes, draw_region, draw_shape, max_zoom, patch_for, spread
@@ -181,6 +182,12 @@ class _Crops:
         self.geom = {g.name: g for g in data.geometries}
         self.weights = np.array([g.weight for g in data.geometries], float)
         self.packed = data.batching == "packed"
+        self.light = Light(resolve_path(data.even_light)) if data.even_light else None
+
+    def decoded(self, data: bytes, meta: dict, part: dict | None = None) -> np.ndarray:
+        """The voxels of a block, or of its context `part`, with even light if the run uses that."""
+        block = decode_block(data, part or meta)
+        return self.light.apply(block, meta, part) if self.light else block
 
     def _mod(self, name: str) -> int:
         return self.modalities.index(name) if name in self.modalities else 0
@@ -460,6 +467,8 @@ class PinnedBatches(_Crops, IterableDataset):
         self.plain = not self.packed and not data.context_prob and all(
             len(b[3]["shape"]) == 3 for blocks in self.index.values() for b in blocks)
         self.index = {name: Blocks(blocks) for name, blocks in self.index.items()}
+        if self.light:
+            self.light.check(data.shard_list, (b[3] for blocks in self.index.values() for b in blocks))
         missing = [g.name for g in data.geometries if g.weight > 0 and not self.index.get(g.name)]
         if missing:
             raise ValueError(f"{data.shard_list} holds no usable blocks for {missing}")
@@ -530,10 +539,10 @@ class PinnedBatches(_Crops, IterableDataset):
 
     def _read(self, name: str, b: int) -> tuple[np.ndarray, dict]:
         path, offset, size, meta = self.index[name][b]
-        block = decode_block(read_at(path, offset, size), meta)
+        block = self.decoded(read_at(path, offset, size), meta)
         c = meta.get("context") if self.data.context_prob else None
         if c:
-            meta = {**meta, "context": {**c, "voxels": decode_block(read_at(path, *c["at"]), c)}}
+            meta = {**meta, "context": {**c, "voxels": self.decoded(read_at(path, *c["at"]), meta, c)}}
         return block, meta
 
     def _plan(self, taken: list[int], part: range, pool: ThreadPoolExecutor):

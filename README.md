@@ -231,6 +231,23 @@ scripts/orcd.sh train configs/pilot1_vits_mae.yaml data.batching=packed model.pa
 `model.attention` chooses between two ways to run samples of different length, `groups` and `mask`. They give the same result;
 `anyzoom bench model` shows which one is faster on a GPU.
 
+## Even light
+
+In the slabs of DANDI 000108 the light varies along each strip and with depth. sensein/allineate has measured this, and its viewer
+shows the slabs corrected. `anyzoom light-table` collects those corrections for the slabs of a pinned list, and with
+`data.even_light: <file>` the loader applies them to blocks and validation crops, so the pool stays as it is
+([light.py](src/anyzoom/sources/light.py)). Blocks without a correction are used as stored; `run.json` and
+the log count them. The file belongs to its list: a run on another list stops.
+
+* The joints between strips stay as they are in the pool: blurred, and shifted by the offset between the strips.
+* The validation crops are corrected too, so the validation losses of runs with and without this option cannot be compared.
+* The segment and transfer tests still see light-sheet images as stored.
+
+```bash
+anyzoom light-table -c configs/pilot.yaml --pin pool/pins/a.json --corrections allineate/demo/illumination \
+  --source sensein/allineate@<commit> --out even-light.npz
+```
+
 ## Intensity augmentation
 
 `src/anyzoom/data/augment.py` changes each crop (on the GPU, with numbers that the loader draws) as an instrument and a

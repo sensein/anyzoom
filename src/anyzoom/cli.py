@@ -18,9 +18,11 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import itertools
 import json
 import sys
+from pathlib import Path
 
 from .config import load_config, resolve_path
 from .units import format_bytes
@@ -373,6 +375,25 @@ def cmd_verify(args) -> int:
     return 1 if r["different"] else 0
 
 
+def cmd_light_table(args) -> int:
+    from .fetchd import make_fetcher
+    from .pool.fill import Sampler, resolve_sources
+    from .sources.light import build
+    cfg = _cfg(args)
+    pin = json.loads(Path(args.pin).read_text())
+    index = json.loads(gzip.decompress(Path(args.pin).with_suffix(".index.gz").read_bytes()))["blocks"]
+    out = {(p, o) for p, v in pin.get("left_out", {}).items() for o in v}
+    metas = [m for p, o, _, m in index if (p, o) not in out] + [c["meta"] for c in pin.get("validation", [])]
+    names = {m["asset"] for m in metas if m.get("modality") == "lightsheet" and "strips" in m}
+    fetcher = make_fetcher(cfg, mode="direct")
+    try:
+        print(json.dumps(build(Sampler(cfg, resolve_sources(cfg), fetcher), args.corrections, names, args.out,
+                               args.source, args.pin)))
+    finally:
+        fetcher.close()
+    return 0
+
+
 def _scale(item: str) -> tuple[str, list[float]]:
     """PATTERN=F or PATTERN=Z,Y,X"""
     pattern, _, text = item.rpartition("=")
@@ -616,6 +637,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--filler", type=int, help="only the shards of this filler (w00, w01, ...)")
     s.add_argument("--last-shard", type=int, help="only shards up to this number, the last part of the file name")
     s.add_argument("--seed", type=int, default=0)
+    s = add("light-table", cmd_light_table, help="write the file for data.even_light: the light correction of the slabs of a pin")
+    s.add_argument("--pin", required=True, help="a file from `anyzoom pin`; only its slabs are opened")
+    s.add_argument("--corrections", required=True, help="demo/illumination of a clone of sensein/allineate")
+    s.add_argument("--source", required=True, help="where the corrections come from, e.g. sensein/allineate@<commit>")
+    s.add_argument("--out", required=True)
     s = add("pin", cmd_pin)
     s.add_argument("--name", required=True, help="name of the list, written to <root>/pool/pins/<name>.json")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to pin (default: all)")

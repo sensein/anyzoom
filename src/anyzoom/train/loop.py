@@ -84,6 +84,8 @@ def run_dir(cfg: Config) -> Path:
     ident = cfg.hash()
     if cfg.data.shard_list:  # the same config on another shard list is another run
         ident = hashlib.sha256((ident + file_sha256(resolve_path(cfg.data.shard_list))).encode()).hexdigest()
+    if cfg.data.even_light:
+        ident = hashlib.sha256((ident + file_sha256(resolve_path(cfg.data.even_light))).encode()).hexdigest()
     suffix = cfg.run.id or ident[:10]
     return resolve_path(cfg.run.root) / f"{cfg.run.name}-{suffix}"
 
@@ -347,6 +349,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     if pinned:
         cfg.data.shard_list = str(pinned)
     identity = {"config_hash": cfg.hash(), "shard_list_sha256": file_sha256(pinned) if pinned else ""}
+    if cfg.data.even_light:
+        if not pinned:
+            raise SystemExit("data.even_light needs data.shard_list: the file is made for the slabs of a pinned list")
+        identity["even_light_sha256"] = file_sha256(resolve_path(cfg.data.even_light))
     if is_main:
         (rd / "checkpoints").mkdir(parents=True, exist_ok=True)
         (rd / "REQUEUE").unlink(missing_ok=True)
@@ -443,12 +449,20 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if is_main:  # what the weights are made of, for the license check and the model card
             data = ds.sources()
             (rd / "data.json").write_text(json.dumps(data, indent=1))
+            record["even_light"] = {"training": ds.light.record(b[3] for v in ds.index.values() for b in v)} if ds.light else "no"
+            if ds.light:
+                log(f"even light, training blocks: {record['even_light']['training']['blocks']}")
             record["data"] = {k: {**d, "assets": len(d["assets"])} for k, d in data.items()}
             (rd / "run.json").write_text(json.dumps(record, indent=1))
         chosen = json.loads(pinned.read_text()).get("validation", [])
         if cfg.train.val_every and chosen:
             fixed = FixedCrops(lay.pool, chosen, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses,
                                heldout, rank, world)
+            if is_main and fixed.light:
+                fixed.light.check(pinned, [c["meta"] for c in fixed.crops])
+                record["even_light"]["validation"] = fixed.light.record(c["meta"] for c in fixed.crops)
+                log(f"even light, validation crops: {record['even_light']['validation']['blocks']}")
+                (rd / "run.json").write_text(json.dumps(record, indent=1))
             log(f"validation: {len(fixed.crops)} of the {len(chosen)} crops in the list, every {cfg.train.val_every} samples")
         elif cfg.train.val_every:
             log("WARNING: the shard list names no validation crops, so none are scored; write a new one with `anyzoom pin`")
