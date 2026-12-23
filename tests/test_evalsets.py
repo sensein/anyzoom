@@ -150,3 +150,8 @@ def test_a_tilted_label_file_lands_on_its_image(tmp_path):
     u = small.view(0, (0, 0, 0), shape)
     assert (u.image == image.T[18:46, 10:34, 3:23]).all() and u.known.sum() == np.prod(size)
     assert (u.labels[u.known] == labels.T.ravel()).all()
+
+
+def test_the_unexplained_label_of_a_development_donor_is_ignored():
+    s = load_sets()["development_layers"]
+    assert s.ignore == (99,) and s.zero == "unknown" and sorted(s.classes) == [1, 2, 3]
