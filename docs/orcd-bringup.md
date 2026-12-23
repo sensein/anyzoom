@@ -131,3 +131,20 @@ All numbers measured on ORCD unless marked as an estimate.
   `abbac45` it found voxel differences below 0.01 % in blocks written at `df6c210`. Where two strips overlap, processors
   with and without AVX-512 round the blend differently, by 1 at most; since #78 `verify` counts this as `rounding`
   (see #10).
+
+## Tools used during the pilot runs
+
+`scripts/orcd_tools/` holds the small tools that the pilot runs needed, each with its usage at the top. All of them read
+`$ANYZOOM_ROOT`; the ones that need a GPU or read many shards run in Slurm jobs, not in a login shell.
+
+| Tool | Use |
+| --- | --- |
+| `diagnose_stats.py` | Compares checkpoints of a run on the same 256 validation crops: attention logits and entropy, norms of queries, keys and the residual stream, modulation values, weight norms, gradient norm per block, optimizer second moments, in bf16 and float32 (#26). |
+| `diagnose_modulation.py` | Output of the shared modulation layer for every voxel size, level and modality of the validation crops. |
+| `run_table.py`, `run_report.sh` | Table (and plot) of validation scores of runs `sw-*`; figures of one run. |
+| `voxscan.py` | Voxel sizes, held-out specimens and suspicious metadata in a pinned list. |
+| `loader_bench_commit.py`, `loader_bench_commits.sbatch` | Loader speed, memory and sample hashes at two commits on the same node. |
+| `train_mon.sbatch` | Wraps `slurm/train.sbatch` and logs the memory of the job's cgroup once a minute. |
+| `watch_run.py` | Watches a run and says when to stop it (gradient alarm, validation rising, worse than a reference run, target reached). |
+
+`tests/test_orcd_tools.py` tests the stop rules and the table.
