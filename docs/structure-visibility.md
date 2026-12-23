@@ -289,13 +289,15 @@ test of the second labels.**
 - The largest misses: a torn rim of cortex above white matter was not seen (24-4), and a stretch had been left unlabeled (127-6).
 - My own readings before the check agreed at 8 of 16 places. I was more lenient at 5 and stricter at 3.
 
-Three versions are kept for each of the two slabs:
+Three versions are kept for each of the three slabs:
 
 1. `_round2`: the label as it was checked.
 2. `_round2_margin`: the same with 0.3 mm on both sides of the border set to unknown. **This is the one to train on.**
-3. `_final`: moved to the lines of both rounds, with the same margin. It changes 1 % of the area, and **it was not tested again.**
+3. `_final`: moved to the lines of the person, with the same margin. It changes 1 % of the area (slab 164: 0.2 %), and **it was not tested again.**
 
-Slab 164 waits for its own check.
+**Slab 164, round 3:** of 9 random places 8 are right and 1 is off by a little. The 3 doubtful ones are off by a little, a median of 0.26 mm. My own readings agreed at 7 of 9 and were stricter at 2.
+At 164-7 the person asked what the bright area beside the border is (x 38, y 33 mm). It is smooth in YO (half the grain of the cortex next to it), dark in NN, and gets brighter with depth in YO: superficial white
+matter, by my reading. The label says white matter there.
 
 **Graininess separates cortex from white matter where brightness does not.** Cells make cortex grainy at 40 um, and fibers are smooth. The
 chance that a voxel of cortex has the higher value, in masks of the MRI at least 1 mm from the border:
@@ -432,9 +434,9 @@ label images in the coordinates of their source, except where the table says oth
 | HiP-CT midbrain: red nucleus, crus, mammillary body, oculomotor nerve | 76 um | (a) | unchecked: cut by the field of view |
 | Slabs 24 and 127 of MITU01: cortex, white matter, three planes around the middle of the slab | 73 to 82 um | (a) | **not usable:** [a person found](#check-by-a-person) 13 of 17 random border places off or wrong |
 | Slabs 24 and 127, second label from the MRI and the slab | 37 to 41 um | (a) with the links of allineate#237 | **with limits: checked by a person.** At 18 random places 8 right, 9 off by a little, 0 wrong, 1 undecided. Use the version with a margin of 0.3 mm |
-| Slab 164, second label by the same method | 41 um | (a) | **not checked by a person, do not use yet** |
+| Slab 164, second label by the same method | 41 um | (a) with the links of allineate#237 | **with limits: checked by a person.** At 9 random places 8 right, 1 off by a little. Use the version with a margin of 0.3 mm |
 | Slab 164 of MITU01, first label | 82 um | (a) | **not usable:** a person found all 9 random border places off by a little |
-| Lines of the border drawn by a person, slabs 24, 127 and 164 | vector, mm | drawn by the project lead on 22 December 2026 | reference for the border; round 1 guided the second labels, round 2 tested those of slabs 24 and 127 |
+| Lines of the border drawn by a person, slabs 24, 127 and 164 | vector, mm | drawn by the project lead on 22 December 2026 | reference for the border; round 1 guided the second labels, round 2 tested those of slabs 24 and 127, round 3 that of slab 164 |
 | Slab 164, YO: nuclei in a block of 1 mm | 2.6 um | Cellpose-SAM (b) | unchecked: places and counts seen by a model. Marked as made by a tool with non-commercial training data |
 | YO band and rim, on the curved mid-surface and not in source coordinates | 41 um | (a) | not usable until the layer is named |
 | Vessels in three crops: HiP-CT midbrain and block, brainstem MRI | 19, 32 and 100 um | VesSynth (b) | seen by a model, **not for training**: weights without a license |
@@ -478,7 +480,6 @@ No annotation is planned, and nothing above depends on it. Times are guesses.
 | Name the bands of the cortex in YO on the mid-surface of slab 127, and say where white matter starts | 4 | 20 |
 | Confirm the expansion per sample of mEhm and U01hm15x with the group that made the data | none | 10 |
 | Mark cells in YO at 2.6 um, in slabs 127 and 164 | 4 of 0.3 mm | 40 |
-| Check the second label of cortex and white matter in slab 164 | 12 crops | 6 |
 | Check the brainstem labels, above all the ends of nigra, lemniscus and peduncle | 9 | 30 |
 | Check the HiP-CT cortex labels at fused sulci and in the insula | 6 | 20 |
 

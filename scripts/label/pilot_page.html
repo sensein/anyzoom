@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Labeling agent: 8 crops</title>
+<style>
+:root{--bg:#1b1d20;--panel:#26292d;--text:#e8e9ea;--dim:#a9aeb4;--edge:#444a51;--on:#f2c14e;--mine:#4fd1ff}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+header{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+h1{font-size:17px;margin:0 8px 0 0}h2{font-size:20px;margin:0}h3{font-size:16px;margin:12px 0 4px}a{color:var(--mine)}
+button,select{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--edge);border-radius:6px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--dim)}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--mine);outline-offset:1px}
+button.on{background:var(--on);color:#1b1d20;border-color:var(--on)}
+#tabs{display:flex;gap:4px;margin-left:auto}#tabs button{padding:3px 9px}#tabs .done{background:#3c5a46}
+main{flex:1;min-height:0;display:flex;gap:16px;padding:12px 14px}
+#left{flex:1 1 58%;min-width:0;display:flex;flex-direction:column;gap:8px}
+#stage{flex:1;min-height:200px;position:relative;overflow:hidden;background:#000;border-radius:4px;touch-action:none;cursor:grab}
+#stage canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.dim{color:var(--dim);font-size:14px}
+#side{flex:1 1 42%;min-width:360px;max-width:640px;overflow:auto;padding-right:6px}
+.item{border:1px solid var(--edge);border-radius:6px;padding:7px 9px;margin:7px 0;background:var(--panel)}.item.cur{border-color:var(--on)}
+.item .top{display:flex;gap:8px;align-items:center}.sw{width:14px;height:14px;border-radius:3px;flex:none}.item label{font-weight:600;cursor:pointer;flex:1}
+.ans{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}.ans button{padding:3px 8px;font-size:14px}
+.item input[type=text],textarea{width:100%;margin-top:5px;background:var(--bg);color:var(--text);border:1px solid var(--edge);border-radius:6px;padding:5px 8px;font:inherit;font-size:14px}
+kbd{font:12px ui-monospace,monospace;border:1px solid var(--edge);border-radius:4px;padding:0 5px}
+input[type=range]{width:110px}details{margin:6px 0}summary{cursor:pointer}
+#text{height:45vh}#start,#end{max-width:760px;overflow:auto;margin:0 auto;padding:12px 0}
+#scale{position:absolute;left:12px;bottom:10px;background:rgba(0,0,0,.65);padding:2px 6px;font-size:13px;border-radius:3px;pointer-events:none}#scale i{display:block;height:3px;background:#fff}
+#pl{position:absolute;right:12px;bottom:10px;background:rgba(0,0,0,.65);padding:2px 8px;font-size:13px;border-radius:3px;pointer-events:none}
+@media(max-width:900px){body{height:auto}main{flex-direction:column}#stage{height:60vh;flex:none}#side{max-width:none;min-width:0}}
+</style></head><body>
+<header><h1>Labeling agent: 8 crops</h1><button data-go="start">Help</button><button data-go="end">Copy my answers</button><span id="count" class="dim"></span><nav id="tabs" aria-label="Crops"></nav></header>
+<main id="start" style="display:block"><h2>What is in these crops, and are the labels right?</h2>
+<p>An agent looked at 8 crops of very different kinds, said which structures are in them, and labeled them. No person has checked any of it. There are __N__ structures, which should take about 15 minutes.</p>
+<ol><li>Turn a label off and on with its checkbox, or all of them with <kbd>L</kbd>.</li>
+<li>Move through the neighboring planes with the mouse wheel or <kbd>↑</kbd> <kbd>↓</kbd>. Zoom with <kbd>+</kbd> <kbd>−</kbd> or Ctrl and the wheel, and drag to move.</li>
+<li>Give each structure one answer. <kbd>1</kbd> to <kbd>5</kbd> answer the marked one and go to the next.</li>
+<li>If the agent missed something, name it in the box at the end of the list.</li>
+<li>Press "Copy my answers" at the end and paste the text into the chat.</li></ol>
+<p><b>Right</b>: it is there and the label fits. <b>Label off</b>: it is there, but the outline is not good. <b>Not there</b>: nothing like this is here. <b>Something else</b>: the outline follows a real thing with another name. <b>Can't tell</b> is a good answer too.</p>
+<p>Labels drawn by hand cover only the planes near the middle. "To compare" lists what a second tool says; you do not need to rate it. The agent wrote down its own rating before this page was shown, and will compare it with yours.</p>
+<p class="dim">Your answers stay in this browser. Images: DANDI:000108 and DANDI:001278, CC BY 4.0.</p><p><button class="on" data-go="0">Start</button></p></main>
+<main id="work" hidden><div id="left"><div class="row"><h2 id="title"></h2><span id="views" class="row"></span></div><div id="stage"><canvas id="c" aria-label="Image with labels"></canvas><div id="scale"></div><div id="pl"></div></div>
+<div class="row"><button id="all">Labels <kbd>L</kbd></button><button id="fill">Fill <kbd>F</kbd></button><button id="up" aria-label="Plane before">↑</button><button id="down" aria-label="Plane after">↓</button><button id="fit">Fit <kbd>0</kbd></button><label class="row dim">Brightness <input id="br" type="range" min="40" max="300" value="100"></label><label class="row dim">Contrast <input id="co" type="range" min="50" max="250" value="100"></label></div></div>
+<div id="side"></div></main>
+<main id="end" style="display:block" hidden><h2>Your answers</h2><p id="left_"></p><textarea id="text" readonly aria-label="Answers"></textarea><p class="row"><button id="copy" class="on">Copy</button><span id="said" class="dim" role="status"></span></p></main>
+<script>
+const D=__DATA__,KEY='labeling-agent-8-v1',A=[['right','Right'],['off','Label off'],['not there','Not there'],['something else','Something else'],["can't tell","Can't tell"]];
+let S={};try{S=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+const $=q=>document.querySelector(q),save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+let k=0,v=0,p=0,cur=0,show={},labels=true,fill=false,zoom=1,ox=0,oy=0;const cache=new Map();
+const id=(i,a,b)=>`${i+1}${D[i].views.length>1?'ab'[a]:''}-${b+1}`,flat=i=>D[i].views.flatMap((w,a)=>w.items.map((t,b)=>({t,a,b,id:id(i,a,b)})).filter(q=>!q.t.alt));
+const img=s=>{if(!cache.has(s)){const m=new Image();m.src=s;m.onload=draw;cache.set(s,m)}return cache.get(s)};
+function layer(w,t,z,edge){const key=t.uid+'/'+z+'/'+edge;if(cache.has(key))return cache.get(key);const m=img(t.mask);if(!m.complete||!m.width)return null;
+ const c=document.createElement('canvas');c.width=w.w;c.height=w.h;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(m,0,-z*w.h);const d=g.getImageData(0,0,w.w,w.h),s=new Uint8Array(w.w*w.h);for(let i=0;i<s.length;i++)s[i]=d.data[4*i]>127;
+ const [r,gg,b]=t.color,W=w.w,H=w.h;for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){let a=0;if(s[i]){const e=x&&!s[i-1]||x<W-1&&!s[i+1]||y&&!s[i-W]||y<H-1&&!s[i+W];a=e?255:edge?0:70}d.data[4*i]=r;d.data[4*i+1]=gg;d.data[4*i+2]=b;d.data[4*i+3]=a}
+ g.putImageData(d,0,0);cache.set(key,c);return c}
+function draw(){const w=D[k].views[v],c=$('#c'),q=$('#stage').getBoundingClientRect();if(!q.width)return;const dpr=devicePixelRatio||1;c.width=q.width*dpr;c.height=q.height*dpr;const g=c.getContext('2d'),f=Math.min(c.width/w.w,c.height/w.h)*zoom,x=(c.width-w.w*f)/2+ox*dpr,y=(c.height-w.h*f)/2+oy*dpr;
+ const m=img(w.planes[p]);if(m.complete&&m.width){g.filter=`brightness(${$('#br').value}%) contrast(${$('#co').value}%)`;g.drawImage(m,x,y,w.w*f,w.h*f);g.filter='none'}
+ if(labels)w.items.forEach((t,i)=>{if(show[t.uid]??!t.alt){const l=layer(w,t,p,!fill);if(l)g.drawImage(l,x,y,w.w*f,w.h*f)}});
+ let um=w.um*dpr/f*120,n=10**Math.floor(Math.log10(um));n*=um/n>=5?5:um/n>=2?2:1;$('#scale').innerHTML=(n>=1000?n/1000+' mm':n+' µm')+`<i style="width:${n/(w.um*dpr/f)}px"></i>`;
+ $('#pl').textContent=`plane ${p+1} of ${w.planes.length}, ${w.offset[p]>0?'+':''}${Math.round(w.offset[p])} µm`+(w.offset[p]===0?' (middle)':'')}
+function side(){const c=D[k],w=c.views[v];$('#title').textContent=`${k+1}. ${c.title}`;$('#views').innerHTML='';if(c.views.length>1)c.views.forEach((q,i)=>{const b=document.createElement('button');b.textContent=q.name;b.className=i==v?'on':'';b.onclick=()=>go(k,i);$('#views').append(b)});
+ const s=$('#side');s.innerHTML=`<p class="dim" style="margin:0">${c.what}</p><details open><summary>What I expected and saw</summary><p><b>As a neuroscientist.</b> ${c.neuro}</p><p><b>As an image person.</b> ${c.image}</p><p><b>Plan.</b> ${c.plan}</p><p><b>What failed.</b> ${c.failed}</p></details>`+(w.expected?`<details><summary>Regions expected from the MRI</summary><p class="dim">${w.expected}</p></details>`:'')+'<h3>Structures</h3>';
+ const add=(t,b)=>{const e=document.createElement('div'),me=id(k,v,b);e.className='item'+(!t.alt&&b==cur?' cur':'');e.innerHTML=`<div class="top"><input type="checkbox" id="s${b}" ${(show[t.uid]??!t.alt)?'checked':''}><span class="sw" style="background:rgb(${t.color})"></span><label for="s${b}"></label><span class="dim">${Math.round(t.conf*100)} % sure</span></div><div class="dim why"></div>`;e.querySelector('label').textContent=t.name;e.querySelector('.why').textContent=`${t.why}. Made with: ${t.tool}.`+(t.term?' '+t.term:'');
+  e.querySelector('input').onchange=x=>{show[t.uid]=x.target.checked;draw()};
+  if(!t.alt){e.addEventListener('pointerdown',()=>{if(cur!=b){cur=b;document.querySelectorAll('.item').forEach(q=>q.classList.toggle('cur',q==e))}});const r=document.createElement('div');r.className='ans';A.forEach(([a,n],i)=>{const q=document.createElement('button');q.innerHTML=n;q.className=(S[me]||{}).a==a?'on':'';q.setAttribute('aria-pressed',(S[me]||{}).a==a);q.onclick=()=>{cur=b;answer(a)};r.append(q)});e.append(r);
+   if((S[me]||{}).a&&S[me].a!='right'){const n=document.createElement('input');n.type='text';n.placeholder=S[me].a=='something else'?'What is it?':'Comment, if you like';n.setAttribute('aria-label','Comment on '+t.name);n.value=S[me].c||'';n.oninput=()=>{S[me].c=n.value;save()};e.append(n)}}
+  s.append(e)};
+ w.items.forEach((t,b)=>{if(!t.alt)add(t,b)});const m=document.createElement('div');m.innerHTML='<h3>Missed</h3><textarea rows="2" aria-label="Missed structures" placeholder="Name what is there and not in the list"></textarea>';const ta=m.querySelector('textarea'),mk='m'+(k+1)+(c.views.length>1?'ab'[v]:'');ta.value=(S[mk]||{}).c||'';ta.oninput=()=>{S[mk]={c:ta.value};save()};s.append(m);
+ if(w.items.some(t=>t.alt)){const h=document.createElement('h3');h.textContent='To compare';s.append(h);w.items.forEach((t,b)=>{if(t.alt)add(t,b)})}
+ if(c.compare.length){const u=document.createElement('p');u.className='dim';u.innerHTML='<b>Agreement of my labels with the second tool</b> (no accuracy)<br>'+c.compare.map(q=>q[0]+': '+q[1]).join('<br>');s.append(u)}
+ const n=document.createElement('p');n.innerHTML=`<button class="on" id="next">${k==D.length-1&&v==c.views.length-1?'Finish':'Next'}</button>`;s.append(n);$('#next').onclick=()=>v<c.views.length-1?go(k,v+1):k<D.length-1?go(k+1):page('end');count()}
+function count(){const all=D.flatMap((c,i)=>flat(i)),n=all.filter(q=>(S[q.id]||{}).a).length;$('#count').textContent=`${n} of ${all.length} answered`;$('#tabs').innerHTML='';D.forEach((c,i)=>{const b=document.createElement('button'),f=flat(i);b.textContent=i+1;b.title=c.title;b.className=!$('#work').hidden&&i==k?'on':f.every(q=>(S[q.id]||{}).a)?'done':'';b.onclick=()=>go(i);$('#tabs').append(b)})}
+function answer(a){const w=D[k].views[v],me=id(k,v,cur);S[me]={...(S[me]||{}),a};save();if(a=='right'){let n=w.items.findIndex((t,b)=>b>cur&&!t.alt&&!(S[id(k,v,b)]||{}).a);if(n>=0)cur=n}const y=$('#side').scrollTop;side();$('#side').scrollTop=y;const e=$('.item.cur');if(e)e.scrollIntoView({block:'nearest'})}
+function page(n){$('#start').hidden=n!='start';$('#start').style.display=n=='start'?'block':'none';$('#end').hidden=n!='end';$('#end').style.display=n=='end'?'block':'none';$('#work').hidden=n!='work';if(n=='end'){let o=['Labeling agent, 8 crops, version 1.'],miss=[];D.forEach((c,i)=>{flat(i).forEach(q=>{const s=S[q.id]||{};if(s.a)o.push(`${q.id} ${q.t.name}: ${s.a}`+(s.c?` | ${s.c.replace(/\s+/g,' ')}`:''));else miss.push(q.id)});c.views.forEach((w,a)=>{const m='m'+(i+1)+(c.views.length>1?'ab'[a]:'');if((S[m]||{}).c)o.push(`${m.slice(1)} missed: ${S[m].c.replace(/\s+/g,' ')}`)})});o.push(miss.length?'No answer: '+miss.join(' '):'All answered.');$('#text').value=o.join('\n');$('#left_').textContent=miss.length?`${miss.length} structures have no answer yet. You can send what you have.`:'All structures have an answer.'}count()}
+function go(i,a=0){k=i;v=a;p=D[k].views[v].offset.indexOf(0);cur=Math.max(0,D[k].views[v].items.findIndex((t,b)=>!t.alt&&!(S[id(k,v,b)]||{}).a));zoom=1;ox=oy=0;page('work');side();$('#side').scrollTop=0;draw()}
+const plane=d=>{p=Math.min(Math.max(p+d,0),D[k].views[v].planes.length-1);draw()},zm=f=>{const n=Math.min(Math.max(zoom*f,1),12);ox*=n/zoom;oy*=n/zoom;zoom=n;if(n==1)ox=oy=0;draw()};
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>isNaN(b.dataset.go)?page(b.dataset.go):go(+b.dataset.go));
+$('#all').onclick=()=>{labels=!labels;draw()};$('#fill').onclick=()=>{fill=!fill;draw()};$('#up').onclick=()=>plane(-1);$('#down').onclick=()=>plane(1);$('#fit').onclick=()=>{zoom=1;ox=oy=0;draw()};$('#br').oninput=$('#co').oninput=draw;
+let wh=0;$('#stage').addEventListener('wheel',e=>{e.preventDefault();if(e.ctrlKey||e.metaKey)return zm(e.deltaY<0?1.15:1/1.15);wh+=e.deltaY;if(Math.abs(wh)>40){plane(Math.sign(wh));wh=0}},{passive:false});
+let dr=null;$('#stage').onpointerdown=e=>{dr=[e.clientX-ox,e.clientY-oy];$('#stage').setPointerCapture(e.pointerId)};$('#stage').onpointermove=e=>{if(dr&&zoom>1){ox=e.clientX-dr[0];oy=e.clientY-dr[1];draw()}};$('#stage').onpointerup=()=>dr=null;
+$('#copy').onclick=async()=>{const t=$('#text');try{await navigator.clipboard.writeText(t.value);$('#said').textContent='Copied.'}catch(e){t.select();$('#said').textContent=document.execCommand('copy')?'Copied.':'Select the text and copy it.'}};
+addEventListener('keydown',e=>{if($('#work').hidden||/^(TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.type=='text'||e.target.type=='range'||e.ctrlKey||e.metaKey||e.altKey)return;const f={l:()=>$('#all').click(),f:()=>$('#fill').click(),ArrowUp:()=>plane(-1),ArrowDown:()=>plane(1),'+':()=>zm(1.3),'=':()=>zm(1.3),'-':()=>zm(1/1.3),0:()=>$('#fit').click()}[e.key]||(/^[1-5]$/.test(e.key)&&(()=>answer(A[e.key-1][0])));if(f){e.preventDefault();f()}});
+addEventListener('resize',()=>{if(!$('#work').hidden)draw()});count();
+</script></body></html>

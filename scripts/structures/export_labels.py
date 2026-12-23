@@ -394,9 +394,10 @@ from final import margin
 CH = {
     24: "random places: 4 right, 5 off by a little, 0 wrong of 9; doubtful: 3 off by a little of 3",
     127: "random places: 4 right, 4 off by a little, 0 wrong, 1 undecided of 9; doubtful: 2 off by a little, 1 undecided of 3",
+    164: "random places: 8 right, 1 off by a little, 0 wrong of 9; doubtful: 3 off by a little of 3",
 }
 for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO"), (164, "NN", "NN")):
-    for ver in ("tested", "margin", "final") if n != 164 else ("tested",):
+    for ver in ("tested", "margin", "final"):
         d = np.load(f"{W}redo/new_{n}.npz" if ver != "final" else f"{W}redo/final_{n}.npz")
         L = d["L"]
         sp = d["sp"]
@@ -452,20 +453,18 @@ for n, st, used in ((24, "NN", "NN and LEC"), (127, "YO", "YO"), (164, "NN", "NN
             if n == 24
             else "the tip of the sulcus near x 27, y 21 mm is up to 0.5 mm too thick, because white matter is as bright as cortex there",
             unknown_note="Labeled are three planes of level 4 around the surface halfway between the two faces of the slab. Everything above and below is unknown.",
-            training_use="with limits"
-            if n == 164
-            else {
+            training_use={
                 "tested": "with limits: checked by a person. For training use the version with a margin, _round2_margin",
                 "margin": "with limits: checked by a person; 0.3 mm on both sides of the border are unknown",
                 "final": "with limits: the checked label, corrected at the lines of the person, 0.3 mm on both sides of the border unknown. This version was not tested again",
             }[ver],
-            checked_by_a_person=None if n == 164 else CH[n],
-            version_note=None
-            if n == 164
-            else {
+            checked_by_a_person=CH[n],
+            version_note={
                 "tested": "as the person saw it, unchanged",
                 "margin": "the tested label with a margin",
-                "final": "made from the tested label and the lines of rounds 1 and 2 (labels/reference)",
+                "final": "made from the tested label and "
+                + ("the lines of round 3" if n == 164 else "the lines of rounds 1 and 2")
+                + " (labels/reference)",
             }[ver],
         )
 json.dump(rows, open(O + "manifest.json", "w"), indent=1)

@@ -75,6 +75,10 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 68 | slab 127 | dark band of YO, read as white matter from round 1 | **not confirmed**: in round 2 the lines run along its darkest point | statement withdrawn |
 | 69 | slab 24 | shift the whole border by the bias of round 2 | round 1 gives the opposite sign (+0.14 and -0.09 mm) | no |
 | 70 | slabs 24, 127 | border moved to all drawn lines, two places painted, one set to unknown | 1 % of the area changes | final version, not tested again |
+| 71 | slab 164 | border moved to the lines of round 3 | 0.2 % of the area changes | final version, not tested again |
+| 72 | 8 pilot crops of the labeling agent | outlines by hand and by eye, one or two tools each | [table](labeling-agent.md#tools-and-what-happened-in-the-first-8-crops) | waits for a person |
+| 73 | strips in slab 58, 40 um | rows off the running median | half of all rows marked | not used; the strip edge was drawn by hand |
+| 74 | cortex at 80 um, slab 105 | graininess | white matter comes out as cortex | not used |
 
 **Resources.** GPU: 1.8 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download and 0.17 to a setting that was too large. Disk: 30 GB, of which the labels take less than 10 MB.
 GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth), 34040256 (canceled), 34044847 and 34047175 (Cellpose-SAM, stopped when the runs that count were done).
