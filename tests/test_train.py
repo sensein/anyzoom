@@ -48,7 +48,7 @@ def test_crop_block_spacing():
     rng = np.random.default_rng(0)
     block = np.zeros((64, 16, 64), np.uint16)
     # a plane normal to y at a fixed magnification of 1.5: 48 source voxels become 32 on both in-plane axes
-    t, vox, _ = crop_block(block, np.array([2.0, 3.0, 4.0]), [1, 32, 32], "y", [1.5, 1.5], rng)
+    t, vox, *_ = crop_block(block, np.array([2.0, 3.0, 4.0]), [1, 32, 32], "y", [1.5, 1.5], rng)
     assert t.shape == (1, 32, 32)
     assert np.allclose(vox, [3.0, 2.0 * 1.5, 4.0 * 1.5])
     with pytest.raises(ValueError, match="too small"):  # the same block cannot serve a plane normal to z

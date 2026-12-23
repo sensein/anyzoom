@@ -191,6 +191,9 @@ class DataConfig:
     # Height of the voxels of slabs whose files state a wrong one. "": as stated. measured: configs/voxel_heights.tsv. Or a path
     # to another table like it, whose SHA-256 is part of the run identity (sources/heights.py).
     voxel_heights: str = ""
+    # Subtract the median of a bright crop before it is rounded to half precision, and add it again on the device.
+    # Without it, values near 28,000 (HiP-CT) come in steps of 16 counts (data/dataset.py, `_middle`).
+    crop_offset: bool = False
     pool_wait_s: float = 900.0  # trainers wait this long for min_pool_shards (they hold a GPU), then exit with code 4
     augment: dict[str, Any] = field(default_factory=lambda: {
         "log_prob": 0.5, "window_lo": [0.5, 5.0], "window_hi": [95.0, 99.9], "gamma": [0.5, 2.0],
@@ -439,7 +442,7 @@ class Config:
     # key belongs here (tests/test_config.py).
     _LATER = {"sources.datasets": {"url_bytes": ""}, "": {"student": {"teacher": "", "depths": 4}},
               "model": {"cond_norm": False, "mod_limit": 0.0, "qk_norm": False}, "train": {"clip_grad": 1.0},
-              "data": {"voxel_heights": ""}}
+              "data": {"voxel_heights": "", "crop_offset": False}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)

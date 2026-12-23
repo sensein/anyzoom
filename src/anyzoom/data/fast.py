@@ -51,17 +51,24 @@ def _axis(n: int, out: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 if numba is not None:
     @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
     def _to_half(row, out):
-        """Half precision, rounded to even, of values that are 0 or from 1 on. The bits are taken from each value and not from
-        another view of the array, because the compiler may take two arrays of different types for separate memory."""
+        """Half precision, rounded to even, of values that are 0 or at least 2**-14 in size. The bits are taken from each value
+        and not from another view of the array, because the compiler may take two arrays of two types for separate memory."""
         for i in range(row.shape[0]):
-            b = np.float32(min(row[i], np.float32(65504.0))).view(np.int32)
+            b = np.float32(min(abs(row[i]), np.float32(65504.0))).view(np.int32)
             h = (b >> 13) - np.int32(112 << 10)
             rest = b & np.int32(0x1FFF)
             h += np.int32((rest > 0x1000) | ((rest == 0x1000) & (h & 1 == 1)))
-            out[i] = np.uint16(h * np.int32(b != 0))
+            out[i] = np.uint16(h * np.int32(b != 0) + np.int32(row[i] < 0) * np.int32(0x8000))
 
     @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
-    def _run(flat, sz, sy, nx, z0, z1, wz, y0, y1, wy, x0, x1, wx, plain, row, has, line, out):
+    def _lower(line, base):
+        """Subtract `base` from voxels with data. One that would become 0, which means no data, gets the smallest number."""
+        for i in range(line.shape[0]):
+            v = line[i] - base
+            line[i] = (v if v != 0 else np.float32(2**-14)) if line[i] != 0 else np.float32(0)
+
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _run(flat, sz, sy, nx, z0, z1, wz, y0, y1, wy, x0, x1, wx, plain, base, row, has, line, out):
         one = np.float32(1)  # a plain 1 would make the arithmetic double precision
         for k in range(out.shape[0]):
             for j in range(out.shape[1]):
@@ -71,6 +78,8 @@ if numba is not None:
                 if plain:
                     for i in range(nx):
                         line[i] = np.float32(a[i])
+                    if base:
+                        _lower(line, base)
                     _to_half(line, out[k, j])
                     continue
                 u, v = wy[j], wz[k]
@@ -89,6 +98,8 @@ if numba is not None:
                     for i in range(line.shape[0]):
                         share = has[x0[i]] * (one - wx[i]) + has[x1[i]] * wx[i]
                         line[i] = line[i] / share if share > np.float32(0.5) else np.float32(0)
+                if base:
+                    _lower(line, base)
                 _to_half(line, out[k, j])
 
     @numba.njit(cache=False, nogil=True, boundscheck=False)
@@ -148,8 +159,8 @@ def even(block: np.ndarray, strips: list[tuple], background: float) -> np.ndarra
     return out
 
 
-def resample(x: np.ndarray, crop, out: np.ndarray) -> None:
-    """The region `x` (16 bits, thin axis first) at the size `crop`, written to `out` (half precision)."""
+def resample(x: np.ndarray, crop, out: np.ndarray, base: float = 0.0) -> None:
+    """The region `x` (16 bits, thin axis first) at the size `crop`, less `base`, written to `out` (half precision)."""
     if x.strides[2] != x.itemsize:  # a yz view: the last axis is the block's second
         y = np.empty(x.shape, x.dtype)
         _gather(x, y)
@@ -160,7 +171,8 @@ def resample(x: np.ndarray, crop, out: np.ndarray) -> None:
     sz, sy = x.strides[0] // 2, x.strides[1] // 2
     # one contiguous row after the other, which the compiler turns into vector instructions
     flat = np.lib.stride_tricks.as_strided(x, ((x.shape[0] - 1) * sz + (x.shape[1] - 1) * sy + x.shape[2],), (2,))
-    _run(flat, sz, sy, x.shape[2], *ax, tuple(x.shape) == tuple(crop), row, np.empty_like(row), line, out.view(np.uint16))
+    _run(flat, sz, sy, x.shape[2], *ax, tuple(x.shape) == tuple(crop), np.float32(base), row, np.empty_like(row), line,
+         out.view(np.uint16))
 
 
 def compile_all() -> None:

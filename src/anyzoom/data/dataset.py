@@ -18,6 +18,7 @@ Two loaders:
 from __future__ import annotations
 
 import collections
+import functools
 import hashlib
 import json
 import math
@@ -41,7 +42,7 @@ from ..sources.heights import Heights
 from ..sources.light import Light
 from ..validation import set_aside
 from . import fast
-from .augment import N_PARAMS, draw
+from .augment import draw, plain
 from .shapes import ORIENTATIONS, crop_shapes, draw_region, draw_shape, max_zoom, patch_for, spread
 
 
@@ -100,20 +101,39 @@ def _resample(t: torch.Tensor, crop) -> torch.Tensor:
     return F.interpolate(t[None, None], size=tuple(crop), mode="trilinear", align_corners=False)[0, 0]
 
 
+def _middle(x: np.ndarray) -> float:
+    """What to subtract from a crop before it is rounded to half precision, whose steps grow with the value: the median of voxels
+    with data on a grid of about 16 x 16 x 16, a whole number. 0 up to 2048, where whole numbers are exact anyway."""
+    v = x[tuple(slice(None, None, max(n // 16, 1)) for n in x.shape)]
+    v = v[v > 0]
+    m = float(np.round(np.median(v))) if v.size else 0.0
+    return m if m > 2048 else 0.0
+
+
+def _lowered(t: torch.Tensor, base: float) -> torch.Tensor:
+    """The crop less `base`, in half precision. A voxel with data stays different from 0."""
+    v = t - base
+    return torch.where(t > 0, torch.where(v == 0, 2.0**-14, v), 0.0).clamp(-65504, 65504).half()
+
+
 def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis: str | None, zoom,
-               rng: np.random.Generator | None = None, place=None) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
+               rng: np.random.Generator | None = None, place=None, offset: bool = False
+               ) -> tuple[torch.Tensor, np.ndarray, np.ndarray, float]:
     """Crop and resample one z, y, x block, at `place` (origin and size of the source region) or at random. Returns the crop,
-    its voxel size in um and the position of its first corner in um from the first corner of the block, all thin axis first. The
-    compiled code gives half precision, in which batches are kept anyway."""
+    its voxel size in um and the position of its first corner in um from the first corner of the block, all thin axis first, and
+    what was subtracted from its voxels with data (with `offset`, else 0). The compiled code gives half precision, in which
+    batches are kept anyway."""
     order = ORIENTATIONS[thin_axis or "z"]
     x = np.transpose(block, order)
     vox = np.asarray(voxel, dtype=np.float64)[list(order)]
     origin, region = place or draw_region(x.shape, crop, zoom, rng)
     sub = x[tuple(slice(o, o + r) for o, r in zip(origin, region))]
+    base = _middle(sub) if offset else 0.0
+    size, corner = vox * np.array(region) / np.array(crop), vox * np.array(origin)
     if fast.available(sub.dtype):
         t = torch.empty(list(crop), dtype=torch.half)
-        fast.resample(sub, crop, t.numpy())
-        return t, vox * np.array(region) / np.array(crop), vox * np.array(origin)
+        fast.resample(sub, crop, t.numpy(), base)
+        return t, size, corner, base
     t = torch.from_numpy(np.ascontiguousarray(sub).astype(np.float32))
     if list(t.shape) != list(crop):
         full = np.count_nonzero(sub) == sub.size
@@ -121,12 +141,14 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
         t = _resample(t, crop)
         if not full:  # do not mix no-data (0) into its neighbours
             t = torch.where(share > 0.5, t / share.clamp_min(0.5), torch.zeros_like(t))
-    return t, vox * np.array(region) / np.array(crop), vox * np.array(origin)
+    return _lowered(t, base) if base else t, size, corner, base
 
 
-def crop_context(context: dict, crop: list[int], thin_axis: str | None, centre_um) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
+def crop_context(context: dict, crop: list[int], thin_axis: str | None, centre_um, offset: bool = False
+                 ) -> tuple[torch.Tensor, np.ndarray, np.ndarray, float]:
     """A crop of the context around a point (z, y, x in um), with voxels without data (0) beyond its edge. Returns the crop,
-    its voxel size and the position of its first corner in um, thin axis first. The centre is off by at most half a voxel."""
+    its voxel size and the position of its first corner in um, thin axis first, and what was subtracted from it (as `crop_block`).
+    The centre is off by at most half a voxel."""
     order = list(ORIENTATIONS[thin_axis or "z"])
     x = np.transpose(context["voxels"], order)
     vox, origin = np.asarray(context["voxel_um"], float)[order], np.asarray(context["origin_um"], float)[order]
@@ -135,7 +157,8 @@ def crop_context(context: dict, crop: list[int], thin_axis: str | None, centre_u
     a, b = np.maximum(at, 0), np.minimum(at + crop, x.shape)
     if (b > a).all():
         out[tuple(slice(i - o, j - o) for i, j, o in zip(a, b, at))] = x[tuple(slice(i, j) for i, j in zip(a, b))]
-    return torch.from_numpy(out), vox, origin + (at - 0.5) * vox
+    base, t = _middle(out) if offset else 0.0, torch.from_numpy(out)
+    return _lowered(t, base) if base else t, vox, origin + (at - 0.5) * vox, base
 
 
 def pad_to(block: np.ndarray, shape, rng: np.random.Generator) -> tuple[np.ndarray, list[int]]:
@@ -251,8 +274,9 @@ class _Crops:
             volumes, before = [v for v, _ in padded], padded[0][1]
         else:
             before = [0, 0, 0]
-        crops = _same(crop_block, volumes, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng=rng)
-        t, vox, corner = crops[0]
+        cut = functools.partial(crop_block, offset=self.data.crop_offset)
+        crops = _same(cut, volumes, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng=rng)
+        t, vox, corner, base = crops[0]
         # the scale of expanded or shrunken tissue is known to about 10 %
         jitter = math.exp(rng.uniform(-1, 1) * math.log(1.1)) if any(s != 1 for s in meta.get("tissue_scale", ())) else 1.0
         modality = meta.get("modality", "unknown")
@@ -263,15 +287,15 @@ class _Crops:
         if use[0]:  # the statistics of the acquisition are those of its first channel
             meta = {**meta, "log_stats": None}
         others = {**meta, "log_stats": None}
-        out = (t, self._params(t, modality, level, meta, seed), vox * jitter, meta["level"], self._mod(modality), block_id(whole),
-               patch)
+        out = (t, self._params(t, modality, level, meta, seed, base), vox * jitter, meta["level"], self._mod(modality),
+               block_id(whole), patch)
         # from a generator of its own, so that all other numbers stay the same
         names = meta.get("markers")
         more = {"of": (whole["dataset"], whole["level"], g.name) if "dataset" in whole else None,
                 "marker": self._marker(names, use[0]),
-                "again": self._params(t, modality, level, meta, [seed, 1]) if self.second_view else None,
-                "channels": [(x, self._params(x, modality, level, others, [seed, 2, c]), self._marker(names, c))
-                             for c, (x, *_) in zip(use[1:], crops[1:])]}
+                "again": self._params(t, modality, level, meta, [seed, 1], base) if self.second_view else None,
+                "channels": [(x, self._params(x, modality, level, others, [seed, 2, c], b), self._marker(names, c))
+                             for c, (x, *_, b) in zip(use[1:], crops[1:])]}
         if not context:
             return *out, None, more
         order = list(ORIENTATIONS[meta["thin_axis"] or "z"])
@@ -281,21 +305,21 @@ class _Crops:
         centre[order] = corner + vox * crop / 2
         around = context["voxels"]
         coarse = [crop_context({**context, "voxels": around[c] if around.ndim == 4 else around}, g.crop, meta["thin_axis"],
-                               centre) for c in use]
-        c, c_vox, c_corner = coarse[0]
+                               centre, self.data.crop_offset) for c in use]
+        c, c_vox, c_corner, base = coarse[0]
         c_patch = patch_for(c_vox, g.crop[0]) if self.packed else g.patch
         # the same seed, so that both crops are shown alike: the same window, polarity and defects
-        more["context"] = [(x, self._params(x, modality, context["level"], others, [seed, 2, i])) for i, (x, *_) in
+        more["context"] = [(x, self._params(x, modality, context["level"], others, [seed, 2, i], b)) for i, (x, *_, b) in
                            zip(use[1:], coarse[1:])]
-        around = (c, self._params(c, modality, context["level"], meta, seed), c_vox * jitter, context["level"],
+        around = (c, self._params(c, modality, context["level"], meta, seed, base), c_vox * jitter, context["level"],
                   (c_corner - corner) * jitter, c_patch)
         return *out, around, more
 
-    def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed) -> np.ndarray:
+    def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed, base: float = 0.0) -> np.ndarray:
         if not self.augmented:
-            return np.zeros(N_PARAMS, np.float32)
+            return plain(base)
         return draw(t, modality, self.data.augment, np.random.default_rng(seed), level, meta.get("log_stats"),
-                    self.data.normalization)
+                    self.data.normalization, base)
 
     def collate(self, samples: list[tuple], g=None, into: torch.Tensor | None = None) -> dict:
         """A batch of equal shapes; or, for packed batches and with contexts, `groups` of such batches, one per shape of

@@ -67,7 +67,7 @@ def test_ramp_gradient_per_micrometre(name, crop, template):
         block = 1 + axes[0][:, None, None] + axes[1][None, :, None] + axes[2][None, None, :]
         order = ORIENTATIONS[thin or "z"]
         for _ in range(20):
-            t, vox, _ = crop_block(block, voxel, crop, thin, [1.0, 2.0], rng)
+            t, vox, *_ = crop_block(block, voxel, crop, thin, [1.0, 2.0], rng)
             assert list(t.shape) == crop
             for ax in range(3):
                 if crop[ax] == 1:
