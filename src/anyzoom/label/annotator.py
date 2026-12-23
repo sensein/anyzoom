@@ -9,10 +9,10 @@
         a.move_vertex(shape, 3, (y, x)); a.undo()
         a.export("labels.json"); a.save("project.json")
 
-`site` is an assembled site of sensein/allineate (its scripts/assemble_pages.sh); an address works as well. Shapes are drawn with
-the mouse, as a person draws them, and read back from the page: `draw` fails if a vertex landed farther than a pixel and a half
-from where it was meant to. Their author is "AI agent". Nothing is uploaded; the page only reads from the archive.
-Needs the Python package playwright and a Chromium for it.
+`site` is an assembled site of sensein/allineate (its scripts/assemble_pages.sh); an address works as well. Shapes are drawn
+with the mouse, as a person draws them, and read back from the page: `draw` fails if a vertex landed farther than a pixel and a
+half from where it was meant to. Their author is "AI agent". Nothing is uploaded; the page only reads from the archive. Needs
+the Python package playwright and a Chromium for it.
 """
 
 # ruff: noqa: E501  (the code that runs in the page)
@@ -21,14 +21,34 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import re
 import threading
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import numpy as np
 
+from ..heldout import HeldOut
+
 AUTHOR = "AI agent"
-FLAGS = ["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+FLAGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
 AXES = ("z", "y", "x")
+# The painted classes of allineate for terms of an ontology: its label set and class. Everything else is `unknown` there, and its name and
+# term say what it is. A class must never be a guess: it goes into every export.
+CLASSES = {
+    "UBERON:0000479": ("tissue", 4),
+    "UBERON:0000956": ("regions", 5),
+    "UBERON:0002316": ("regions", 6),
+    "UBERON:0005390": ("layers", 7),
+    "UBERON:0005391": ("layers", 8),
+    "UBERON:0005392": ("layers", 9),
+    "UBERON:0005393": ("layers", 10),
+    "UBERON:0005394": ("layers", 11),
+    "UBERON:0005395": ("layers", 12),
+}
+UNKNOWN_CLASS = ("regions", 254)
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # In the frame of the viewer: the matrix from pixels around the middle of the panel to x, y, z in voxels of level 0.
 _PANEL = """() => { const v = window.viewer, p = [...v.display.panels].filter((q) => q.sliceView && q.element.getBoundingClientRect().width > 100)[0];
@@ -99,13 +119,62 @@ class Annotator:
             [selector, value],
         )
 
-    def open(self, sample: str, stain: str, sub: str = "MITU01", link: str | None = None) -> None:
-        """A slab by its name, or any link that the page copied."""
-        self.page.goto(link or f"{self.site}?app=workbench&sub={sub}&stain={stain}&sample={sample}")
+    def _assets(self) -> dict[str, dict]:
+        """The strips that the site lists, by zarr id: subject, sample and stain of each."""
+        with urllib.request.urlopen(urllib.parse.urljoin(self.site, "assets.json"), timeout=60) as f:
+            return {a["zarr"]: a for a in json.load(f)}
+
+    @staticmethod
+    def _allowed(sub: str, sample: str, stain: str = "YO") -> None:
+        for v in (sub, sample, stain):
+            if not re.fullmatch(r"[A-Za-z0-9]+", str(v)):
+                raise ValueError(f"not a name of a subject, sample or stain: {v!r}")
+        path = f"sub-{sub}/ses-1/micr/sub-{sub}_ses-1_sample-{sample}_stain-{stain}_run-1_SPIM.ome.zarr"
+        if entry := HeldOut.load().find("000108", path):
+            raise PermissionError(f"sub-{sub} sample {sample} is held out ({entry.id}: {entry.reason})")
+
+    def check_link(self, link: str) -> str:
+        """The link, if it opens this site and only images that may be seen. Every image id in it must be one that the site lists."""
+        site, to = urllib.parse.urlsplit(self.site), urllib.parse.urlsplit(link)
+        if (to.scheme, to.netloc) != (site.scheme, site.netloc) or not to.path.startswith(site.path.rsplit("/", 1)[0] + "/"):
+            raise ValueError(f"a link must lead to {self.site}")
+        text = link
+        for _ in range(3):  # a link may be encoded more than once
+            text = urllib.parse.unquote(text)
+        query = {**dict(urllib.parse.parse_qsl(to.query)), **dict(urllib.parse.parse_qsl(to.fragment))}
+        if extra := set(query) - {"app", "sub", "sample", "stain", "channels", "even", "id", "s"}:
+            raise ValueError(f"unknown parts in the link: {sorted(extra)}")
+        ui = json.loads(query["s"]).get("ui", {}) if "s" in query else {}
+        if "image" in ui:
+            raise ValueError("the link opens an image of another dandiset, which cannot be checked here")
+        ids = set(UUID.findall(text.lower()))
+        listed = self._assets() if ids else {}
+        if unknown := ids - set(listed):
+            raise ValueError(f"the site does not list {sorted(unknown)[0]}")
+        for a in [*(listed[i] for i in ids), {"sub": "MITU01", "sample": "90", **query}, {"sub": "MITU01", "sample": "90", **ui}]:
+            self._allowed(a.get("sub", ""), a.get("sample", ""))
+        return link
+
+    def open(self, sample: str = "", stain: str = "", sub: str = "MITU01", link: str | None = None) -> None:
+        """A slab by its name, or a link that this site copied. Held-out tissue is refused before the page loads."""
+        if link:
+            url = self.check_link(link)
+        else:
+            self._allowed(sub, sample, stain)
+            url = f"{self.site}?app=workbench&sub={sub}&stain={stain}&sample={sample}"
+        self.page.goto(url)
         self.page.wait_for_function(
             "() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace); }"
         )
         self.frame.wait_for_function("() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image')")
+        at = self.page.evaluate("() => (window.__shell.current || {}).at || {}")
+        self._allowed(at.get("sub", ""), at.get("sample", ""))
+        if not link and (at["sub"], at["sample"], at["stain"]) != (
+            sub,
+            str(sample),
+            stain,
+        ):  # the page falls back to another slab
+            raise LookupError(f"the site has no sub-{sub} sample {sample} {stain}, and showed {at['sample']} {at['stain']}")
         self.page.wait_for_timeout(1500)
         self._one_panel()
         self._set("#trace-annotator", AUTHOR)
@@ -113,15 +182,21 @@ class Annotator:
         self.voxel = self._voxel()
 
     def _one_panel(self) -> None:
-        """One view along z. The page may put its own layout of four views back, also a while after it started."""
-        for _ in range(20):
+        """One view along z that stays. The page may put its own layout of four views back, also a moment after a shape is drawn, and
+        a place on the screen is wrong from then on."""
+        still = 0
+        for _ in range(40):
             if self.frame.evaluate("() => [...window.viewer.display.panels].filter((p) => p.sliceView).length") == 1:
-                return
-            self.frame.evaluate(
-                "() => { window.viewer.layout.restoreState('xy'); window.viewer.showAxisLines.restoreState(false); }"
-            )
-            self.page.wait_for_timeout(500)
-        raise RuntimeError("the viewer did not change to one view")
+                still += 1
+                if still == 3:
+                    return
+            else:
+                still = 0
+                self.frame.evaluate(
+                    "() => { window.viewer.layout.restoreState('xy'); window.viewer.showAxisLines.restoreState(false); }"
+                )
+            self.page.wait_for_timeout(250)
+        raise RuntimeError("the viewer did not stay at one view")
 
     def _voxel(self) -> np.ndarray:
         """Size of a voxel of level 0 (z, y, x) in um, from the coordinate space of the viewer."""
@@ -190,17 +265,24 @@ class Annotator:
         return self.page.screenshot(path=path, clip={"x": f["x"] + b[0], "y": f["y"] + b[1], "width": b[2], "height": b[3]})
 
     def window(self, lo: float, hi: float, layer: int = 0) -> None:
-        """The intensities shown as black and white, in the image's own units."""
-        self.frame.evaluate(
-            """([lo, hi, k]) => { const v = window.viewer, s = v.state.toJSON(), l = s.layers.filter((q) => q.type === 'image')[k];
-          l.shaderControls = { ...(l.shaderControls || {}) }; const n = Object.keys(l.shaderControls).find((q) => l.shaderControls[q] && l.shaderControls[q].range) || 'normalized';
-          l.shaderControls[n] = { ...(l.shaderControls[n] || {}), range: [lo, hi] }; v.state.restoreState(s); }""",
+        """The intensities shown as black and white, in the image's own units. Only the controls of this one layer change: a new
+        state for the whole viewer breaks its layout once a shape is drawn."""
+        done = self.frame.evaluate(
+            """([lo, hi, k]) => { const m = window.viewer.layerManager.managedLayers.filter((q) => q.layer && q.layer.toJSON().type === 'image')[k];
+          const c = m && m.layer.shaderControlState; if (!c) return null; const log = (v) => Math.log(v + 1);
+          c.restoreState({ ...(c.toJSON() || {}), lo: log(lo), hi: log(hi) }); return c.toJSON() || {}; }""",
             [lo, hi, layer],
         )
+        if done is None:
+            raise LookupError(f"no image layer {layer} with a window")
 
     # --- labels and shapes
-    def label(self, name: str, term: str | None = None, color: str | None = None, task: str = "regions", cls: int = 5) -> None:
-        """What the next shapes are: a term of an ontology, or plain text. `task` and `cls` choose the painted class."""
+    def label(self, name: str, term: str | None = None, task: str | None = None, cls: int | None = None) -> None:
+        """What the next shapes are: a term of an ontology, or plain text. The painted class follows from the term where
+        allineate has one, and is `unknown` otherwise. Give `task` and `cls` together to choose it."""
+        if (task is None) != (cls is None):
+            raise ValueError("give `task` and `cls` together")
+        task, cls = CLASSES.get(term, UNKNOWN_CLASS) if cls is None else (task, cls)
         self._set("#trace-task", task)
         self._set("#trace-cls", cls)
         lab = {"source": "text", "text": name, "class": cls}
@@ -218,18 +300,21 @@ class Annotator:
 
     def draw(self, points_um, kind: str = "polygon", fill: bool = False, tolerance_px: float = 1.5) -> str:
         """A shape through points (y, x) in um on the plane in view; the id of the shape."""
+        if self._label is None:
+            raise ValueError("say what it is first: `label`")
+        if fill and self._label["class"] == UNKNOWN_CLASS[1]:
+            raise ValueError(f"allineate has no class for {self._label['text']}: draw it without a fill, or give a class")
+        self._set("#trace-simplify", 0)
+        self._set("#trace-fill", fill)
+        self._set("#trace-tool", kind)
+        self._until("const o = t.options(); return o.on && o.tool === a;", kind, 10)
         self._one_panel()
         px = self.to_screen(points_um)
         b, f = self._panel()["box"], self._panel()["frame"]
         lo = np.array([f["x"] + b[0], f["y"] + b[1]])
         if (px < lo + 2).any() or (px > lo + [b[2], b[3]] - 2).any():
             raise ValueError("a point lies outside the view: move or zoom out first")
-        self._set("#trace-simplify", 0)
-        self._set("#trace-fill", fill)
-        self._set("#trace-tool", kind)
-        self._until("const o = t.options(); return o.on && o.tool === a;", kind, 10)
-        if self._label:  # the controls of the page put their own label back whenever one of them changes
-            self._trace("t.set({ label: a });", self._label)
+        self._trace("t.set({ label: a });", self._label)  # a control of the page puts its own label back when it changes
         before = self._trace("return { rev: t.rev, ids: t.shapes().map((s) => s.id) };")
         mouse = self.page.mouse
         if kind == "freehand":
@@ -247,9 +332,9 @@ class Annotator:
         new = [s for s in self.shapes() if s["id"] not in before["ids"]]
         if len(new) != 1:
             raise RuntimeError(f"expected one new shape, found {len(new)}: {self._trace('return t.status;')}")
-        if self._label and new[0]["label"]["text"] != self._label["text"]:
+        if (new[0]["label"]["text"], new[0]["cls"]) != (self._label["text"], self._label["class"]):
             self.undo()
-            raise RuntimeError(f"the shape got the label {new[0]['label']}")
+            raise RuntimeError(f"the shape got the label {new[0]['label']} and the class {new[0]['cls']}")
         got, want = self.vertices(new[0]), np.asarray(points_um, float)
         if kind != "freehand":
             off = np.linalg.norm(got - want, axis=1).max() / self._um_per_px() if len(got) == len(want) else np.inf
@@ -301,7 +386,7 @@ class Annotator:
             if not points:
                 continue
             lab = a["label"]
-            self.label(lab["text"], lab.get("term"), cls=lab.get("class", 5))
+            self.label(lab["text"], lab.get("term"))
             out.append(self.draw(points, a["properties"]["kind"], a["properties"].get("fill", False)))
         return out
 

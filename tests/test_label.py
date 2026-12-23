@@ -1,4 +1,6 @@
 import json
+import os
+import urllib.parse
 
 import numpy as np
 import pytest
@@ -110,53 +112,294 @@ def places(tmp_path):
     return place.Places(tmp_path / "s.json", tmp_path / "r.nii.gz")
 
 
+def crop_at(lo_um, size_um, stain="YO", subject="MITU01", sample="7", strips=(), voxel=250.0):
+    shape = tuple(max(1, round(q / voxel)) for q in size_um)
+    source = f"dandi:000108/sub-{subject}/x_sample-{sample}_stain-{stain}_run-1_SPIM.ome.zarr"
+    return Crop(np.ones(shape), (voxel,) * 3, "lightsheet", stain, source, 5, tuple(lo_um), sample, subject, tuple(strips))
+
+
 def test_expected_regions_come_with_share_and_distance(places):
-    e = {q.name: q for q in places.expected("7", "YO", (4000, 11000, 4000), (6000, 13000, 6000))}
-    assert e["hippocampus"].share == 1 and e["hippocampus"].expect == "yes"
+    e = {q.name: q for q in places.expected(crop_at((4000, 11000, 4000), (2000, 2000, 2000)))}
+    assert e["hippocampus"].share == 1
     assert e["cerebral white matter"].share == 0 and 1 <= e["cerebral white matter"].distance_mm <= 2.5
     assert e["insula cortex"].expect == "maybe"
-    assert places.error_mm("7", "YO") == 0.8
     assert places.at(np.array([[0.0, 0, 0], [50, 0, 0]])) == ["cerebral cortex", "outside"]  # the stray piece lost its name
+
+
+def test_a_region_is_sure_only_if_the_error_of_the_slab_cannot_move_the_crop_out_of_it(places):
+    near = crop_at((4000, 8800, 4000), (200, 200, 200), voxel=50.0)  # all white matter, 1 mm from the hippocampus
+    deep = crop_at((9000, 3900, 9000), (200, 200, 200), voxel=50.0)
+    white = {q.name: q for q in places.expected(near)}["cerebral white matter"]
+    assert white.share == 1 and white.depth_mm < 2 and white.expect == "maybe"
+    assert places.expected(deep)[0].expect == "yes"
+    places.table["slabs"]["7"]["stains"]["YO"]["error_in_plane_mm"] = 4.0
+    assert places.expected(deep)[0].expect == "maybe"
 
 
 def test_held_out_slabs_have_no_place(places):
     with pytest.raises(PermissionError):
-        places.expected("155", "YO", (0, 0, 0), (1, 1, 1))
+        places.expected(crop_at((0, 0, 0), (500, 500, 500), sample="155"))
 
 
-def test_a_strip_with_a_matrix_of_its_own_uses_it(places):
+def test_the_other_hemisphere_has_no_place(places):
+    other = crop_at((4000, 11000, 4000), (2000, 2000, 2000), subject="MITU01h3")
+    with pytest.raises(ValueError, match="MITU01h3"):
+        places.expected(other)
+    with pytest.raises(ValueError, match="MITU01h3"):
+        run.by_itself(other, "regions", places)
+    assert "place" not in run.describe(other, places)
+
+
+def test_every_row_of_a_crop_goes_through_the_strip_that_covers_it(places):
+    v, at = (250.0,) * 3, (4000.0, 11000.0, 4000.0)
+    strips = [tools.Strip("a", (0, 5), at, v), tools.Strip("b", (4, 8), at, v)]  # b is moved by 5 mm along R
+    c = crop_at(at, (2000, 2000, 2000), "NN", strips=strips)
+    r = places.scanner_mm(c, np.array([[0, 0, 0], [0, 7, 0]]))[:, 0]
+    assert r[1] - r[0] == pytest.approx(5)
+    only_b = crop_at(at, (2000, 2000, 2000), "NN", strips=[tools.Strip("b", (0, 8), at, v)])
+    assert places.scanner_mm(only_b, np.zeros((1, 3)))[0, 0] == pytest.approx(4.125 + 5)
+
+
+def test_a_slab_with_a_matrix_for_each_strip_needs_the_strip(places):
     assert places.matrix("7", "NN", "a")[0, 3] == 0 and places.matrix("7", "NN", "b")[0, 3] == 5
+    c = crop_at((4000, 11000, 4000), (2000, 2000, 2000), "NN")
+    with pytest.raises(ValueError, match="matrix for each strip"):
+        places.expected(c)
+    with pytest.raises(ValueError, match="matrix for each strip"):
+        tools.regions(c, places)
+    assert "not known" in run.describe(c, places)["place"]["note"]
+
+
+def test_strips_keep_the_positions_that_their_files_state():
+    zarr = pytest.importorskip("zarr")
+    from anyzoom.sources.ngff import read_pyramid
+    from anyzoom.sources.slab import Slab
+
+    def strip(i, y, z):
+        g = zarr.open_group(store=zarr.storage.MemoryStore(), mode="w")
+        g.create_array("0", shape=(4, 20, 8), chunks=(4, 20, 8), dtype="uint16")[:] = 7
+        axes = [{"name": n, "type": "space", "unit": "micrometer"} for n in "zyx"]
+        move = [{"type": "scale", "scale": [2.0, 2.0, 2.0]}, {"type": "translation", "translation": [z, y, 0.0]}]
+        g.attrs["ome"] = {
+            "version": "0.5",
+            "multiscales": [{"axes": axes, "datasets": [{"path": "0", "coordinateTransformations": move}]}],
+        }
+        url = f"https://x/zarr/{str(i) * 8}-0000-4000-8000-{str(i) * 12}/"
+        return g, read_pyramid(g, url)
+
+    class Im:
+        group = Slab([strip(1, 0.0, 5000.0), strip(2, 36.0, 5000.0)])
+
+    a, b = run.strips_of(Im, 0, (1, 10, 0), (3, 30, 8))
+    assert a.id.startswith("1111") and a.rows == (-10, 10) and a.origin_um == (5002.0, 20.0, 0.0)
+    assert b.id.startswith("2222") and b.rows == (8, 28) and b.origin_um == (5002.0, 20.0, 0.0)
+    assert [s.id[0] for s in run.strips_of(Im, 0, (0, 0, 0), (1, 5, 8))] == ["1"]
 
 
 def test_the_report_names_facts_and_no_structure_as_present(tmp_path, places):
-    v = cells_image((12, 50, 50), 12, 4.0)
-    c = Crop(
-        v,
-        (2.5, 2.5, 2.5),
-        "lightsheet",
-        "YO",
-        "dandi:000108/sub-MITU01/x_sample-7_stain-YO_run-1_SPIM.ome.zarr",
-        0,
-        (4000, 11000, 4000),
-        "7",
-    )
+    c = crop_at((4000, 11000, 4000), (1, 1, 1))
+    c.image, c.voxel_um, c.level = cells_image((12, 50, 50), 12, 4.0), (2.5, 2.5, 2.5), 0
     r = run.run(c, tmp_path / "out", ["nucleus_soma", "layer_4"], places)
     assert r["labels"]["nucleus_soma"]["made"] and not r["labels"]["layer_4"]["made"]
     assert r["place"]["regions"][0]["name"] == "hippocampus" and r["by_size"]["nucleus_soma"]["visible_as"] == "density"
-    assert (tmp_path / "out" / "picture.png").exists() and json.loads((tmp_path / "out" / "report.json").read_text())["tools"][
-        "cells"
-    ]["fails"]
+    assert (tmp_path / "out" / "picture.png").exists()
+    assert json.loads((tmp_path / "out" / "report.json").read_text())["tools"]["cells"]["fails"]
     assert json.loads((tmp_path / "out" / "nucleus_soma.ome.json").read_text())["training_use"].startswith("no")
 
 
 def test_a_held_out_source_is_refused_before_any_read():
+    path = "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-leftHemi_acq-overview_XPCT.ome.zarr"
     with pytest.raises(PermissionError):
-        run.read_crop(
-            "001278:sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-leftHemi_acq-overview_XPCT.ome.zarr",
-            4,
-            (0, 0, 0, 1, 1, 1),
-            assets=[],
-        )
+        run.read_crop(f"001278:{path}", 4, (0, 0, 0, 1, 1, 1), assets=[])
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["./000108:P", "000108/:P", " 000108:P", "108:P", "000108:./P", "000108:x/../P", "000108://P", "000108:P/", "000108:P?", "P"],
+)
+def test_another_way_to_write_an_address_does_not_get_past_the_list(source):
+    path = "sub-SChmi53/ses-1/micr/sub-SChmi53_ses-1_sample-1_stain-YO_run-1_SPIM.ome.zarr"
+    with pytest.raises(ValueError, match="six digits"):
+        run.read_crop(source.replace("P", path), 4, (0, 0, 0, 1, 1, 1), assets=[])
+
+
+def test_the_kind_of_image_is_not_guessed():
+    kinds = {"a_SPIM.ome.zarr": "lightsheet", "a_XPCT.ome.zarr": "xray", "a_T2w.ome.zarr": "mri", "a_flip-2_VFA.ome.zarr": "mri"}
+    assert {k: run.modality_of(k) for k in kinds} == kinds
+    assert {run.modality_of(f"sub-1/micr/a_{k}.ome.zarr") for k in ("OCT", "BF", "PSOCT", "DF")} == {"unknown"}
+    assert tools.fitting(Crop(np.ones((3, 9, 9)), (20.0, 20.0, 20.0), "unknown")) == []
+
+
+def grain(shape, noise, level=500.0):
+    return np.full(shape, level) + rng.normal(0, 1, shape) * noise
+
+
+def test_grain_refuses_a_crop_of_one_tissue():
+    one = Crop(grain((3, 120, 160), 60), (40.0, 40.0, 40.0), "lightsheet", "YO")
+    with pytest.raises(ValueError, match="cortex only or white matter only"):
+        tools.gray_white_grain(one)
+    assert (tools.gray_white_grain(one, split=-99.0).labels == 2).mean() > 0.99  # the reader decides
+
+
+@pytest.mark.parametrize("step", [1.5, 3.0])
+def test_a_darker_part_of_the_tissue_is_not_background(step):
+    v = grain((3, 120, 160), 20, 600.0)
+    v[:, :, :80] /= step
+    m = tools.tissue_mask(Crop(v, (40.0, 40.0, 40.0), "lightsheet", "YO"))
+    assert m.all()
+    v[:, :, :40] = 8
+    m = tools.tissue_mask(Crop(v, (40.0, 40.0, 40.0), "lightsheet", "YO"))
+    assert not m[:, :, :35].any() and m[:, :, 45:].all()
+
+
+def test_an_empty_crop_is_said_to_be_empty(tmp_path):
+    empty = Crop(np.zeros((3, 40, 40), np.uint16), (40.0, 40.0, 40.0), "lightsheet", "YO")
+    assert not tools.tissue_mask(empty).any()
+    with pytest.raises(ValueError, match="empty"):
+        run.run(empty, tmp_path, ["cortex"])
+
+
+def test_a_shape_on_the_first_plane_does_not_move_down():
+    c = Crop(np.zeros((5, 40, 40)), (50.0, 10.0, 10.0), "lightsheet")
+    square = [(100, 100), (100, 300), (300, 300), (300, 100)]
+    on = [z for z in range(5) if tools.shapes(c, [("a", 0, square, None)], planes=3).labels[z].any()]
+    assert on == [0, 1]
+    assert [z for z in range(5) if tools.shapes(c, [("a", 4, square, None)], planes=3).labels[z].any()] == [3, 4]
+
+
+def test_masks_of_cellpose_say_what_they_were_trained_on():
+    c = Crop(np.ones((2, 9, 9)), (2.6, 3.6, 2.6), "lightsheet", "NN")
+    m = np.zeros((2, 9, 9), int)
+    m[0, 1:3, 1:3], m[1, 5:7, 5:7] = 4, 9
+    r = tools.cellpose_sam(c, m)
+    assert r.provenance["count"] == 2 and "NON-COMMERCIAL" in r.provenance["training_data"]
+
+
+class Page:
+    """Stands for a browser: it notes what was asked of it."""
+
+    def __init__(self):
+        self.asked = []
+
+    def goto(self, url):
+        self.asked.append(url)
+        raise InterruptedError  # far enough: the page would load now
+
+
+SITE = "https://site.example/allineate/"
+OPEN, HELD = "1" * 8 + "-1111-4111-8111-" + "1" * 12, "2" * 8 + "-2222-4222-8222-" + "2" * 12
+
+
+@pytest.fixture
+def browser():
+    a = annotator.Annotator(SITE)
+    a.page = Page()
+    a._assets = lambda: {OPEN: {"sub": "MITU01", "sample": "105"}, HELD: {"sub": "SChmi53", "sample": "4"}}
+    return a
+
+
+@pytest.mark.parametrize("sub, sample", [("MITU01", "156"), ("MITU01", "155"), ("MITU01", "157"), ("SChmi53", "4")])
+def test_held_out_tissue_does_not_load_in_the_annotator(browser, sub, sample):
+    s = urllib.parse.quote(json.dumps({"ui": {"sub": sub, "sample": sample}}))
+    for how in (
+        {"sample": sample, "stain": "YO", "sub": sub},
+        {"link": f"{SITE}?sub={sub}&sample={sample}&stain=YO"},
+        {"link": f"{SITE}index.html#s={s}"},
+    ):
+        with pytest.raises(PermissionError):
+            browser.open(**how)
+    assert browser.page.asked == []
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://elsewhere.example/",
+        "https://site.example/other/",
+        "https://site.example.evil.example/allineate/",
+        "http://site.example/allineate/",
+        "file:///etc/hosts",
+        f"{SITE}?data=000026",
+        f"{SITE}#id=" + "3" * 8 + "-3333-4333-8333-" + "3" * 12,
+        SITE + "#s=" + urllib.parse.quote(json.dumps({"ui": {"image": {"dandiset": "000026"}}})),
+    ],
+)
+def test_a_link_to_another_place_does_not_load(browser, link):
+    with pytest.raises(ValueError):
+        browser.open(link=link)
+    assert browser.page.asked == []
+
+
+def test_an_image_id_in_a_link_is_looked_up(browser):
+    source = json.dumps(
+        {"ui": {"sub": "MITU01", "sample": "105"}, "ng": {"layers": [{"source": f"precomputed://x/virtual/slab/{HELD}"}]}}
+    )
+    for link in (
+        f"{SITE}#id={HELD}",
+        SITE + "#s=" + urllib.parse.quote(source),
+        SITE + "#s=" + urllib.parse.quote(urllib.parse.quote(source)),
+    ):
+        with pytest.raises((PermissionError, ValueError)):
+            browser.open(link=link)
+    assert browser.page.asked == []
+    with pytest.raises(InterruptedError):
+        browser.open(link=SITE + "#s=" + urllib.parse.quote(source.replace(HELD, OPEN)))
+    with pytest.raises(InterruptedError):
+        browser.open(sample="105", stain="YO")
+    assert len(browser.page.asked) == 2
+
+
+def test_chromium_keeps_its_sandbox():
+    assert "--no-sandbox" not in annotator.FLAGS
+
+
+def test_a_drawn_structure_gets_its_own_class_or_unknown():
+    a, sent = annotator.Annotator(SITE), {}
+    a._set = lambda k, v: sent.__setitem__(k, v)
+    a._trace = lambda code, arg=None: sent.__setitem__("label", arg) if arg else {"text": sent["label"]["text"]}
+    for name, term, task, cls in (
+        ("cerebral cortex", "UBERON:0000956", "regions", 5),
+        ("white matter", "UBERON:0002316", "regions", 6),
+        ("layer I", "UBERON:0005390", "layers", 7),
+        ("hippocampus fimbria", "UBERON:0002310", "regions", 254),
+        ("strip edge", None, "regions", 254),
+    ):
+        a.label(name, term)
+        assert (sent["#trace-task"], sent["#trace-cls"], sent["label"]["class"]) == (task, cls, cls)
+    with pytest.raises(ValueError, match="without a fill"):
+        a.draw([(0, 0), (1, 0), (1, 1)], fill=True)
+    with pytest.raises(ValueError, match="together"):
+        a.label("x", cls=5)
+    with pytest.raises(ValueError, match="say what it is"):
+        annotator.Annotator(SITE).draw([(0, 0), (1, 0), (1, 1)])
+
+
+@pytest.mark.skipif("ALLINEATE_SITE" not in os.environ, reason="needs an assembled site of allineate and a Chromium")
+def test_live_window_after_a_shape_and_the_class_in_the_export(tmp_path):
+    """ALLINEATE_SITE: the assembled site. CHROMIUM: the browser, if playwright does not have its own."""
+    with annotator.Annotator(os.environ["ALLINEATE_SITE"], os.environ.get("CHROMIUM")) as a:
+        a.open("105", "YO")
+        a.go(2830, 14600, 81400, 12)
+        square = [(13600, 80400), (13600, 82400), (15600, 82400), (15600, 80400)]
+        a.label("hippocampus fimbria", "UBERON:0002310")
+        first = a.draw(square)
+        a.window(200, 4000)
+        dark = np.frombuffer(a.look(), np.uint8).size
+        a.window(20, 600)
+        assert np.frombuffer(a.look(), np.uint8).size != dark
+        assert np.allclose(a.vertices(first), square, atol=25)
+        a.label("cerebral cortex", "UBERON:0000956")
+        for k in range(4):  # each shape makes the page lay itself out again
+            moved = [(p[0] + 500 * k, p[1] + 500) for p in square]
+            assert np.allclose(a.vertices(a.draw(moved)), moved, atol=25)
+        a.window(100, 3000)
+        a.look(tmp_path / "x.png")
+        e = a.export(tmp_path / "x.json")
+        assert {q["label"]["text"]: q["label"]["class"] for q in e["annotations"]} == {
+            "hippocampus fimbria": 254,
+            "cerebral cortex": 5,
+        }
+        assert a.problems == []
 
 
 def test_places_in_the_image_and_on_the_screen_are_inverse():

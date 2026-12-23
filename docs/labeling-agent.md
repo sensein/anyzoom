@@ -11,7 +11,7 @@ fit, and a picture in three windows. `anyzoom label --cards` lists the tools, wh
 Write a short note, as for a colleague.
 
 **As a neuroscientist**
-- Where is this? For slabs of sub-MITU01 give `--slabs` and `--regions`: the command lists the expected regions with their distance. The place is off by 1 to 4 mm. It says what to look for, not what is there.
+- Where is this? For slabs of sub-MITU01 give `--slabs` and `--regions`: the command lists the expected regions with their distance. The place is off by 0.4 to 5.6 mm in the plane, median 1.1, stated by the stack model for each slab. `expect: yes` means that the region stays in the crop even if the place is off by twice the error. The list says what to look for, not what is there.
 - What does the image show? NeuN: cell bodies of neurons. YOYO: nuclei of all cells. Lectin: walls of vessels. HiP-CT: density. MRI: depends on the sequence, so look first which side of the cortex is bright.
 - Which structures must be here, given the place? Which landmark confirms it, and which would contradict it? A landmark in the image beats the list.
 - What is unusual: pathology, a tear, a fold, an artifact?
@@ -51,17 +51,24 @@ Write your own rating before anyone answers, and keep it back.
 - A correction of uneven light can create false structures. Check the raw image.
 - Never open what `configs/heldout.yaml` lists. The command refuses it.
 
+## Showing it to a person
+
+A person judges with the full image at all levels around the structure, not with a picture of a crop. Give a link that opens a viewer at the place, with every stain, the
+neighboring planes and the outlines as layers that can be turned off. Neuroglancer and allineate take outlines in the link itself, after the `#`, so that nothing has to be hosted or
+published. For cells and capillaries, draw those near the middle plane in a part of the crop, and say so in the name of the layer. Look at your own labels there first: in 4 of 54
+structures of the first pilot the wider view or another stain changed my mind.
+
 ## Tools and what happened in the first 8 crops
 
-One specimen for each kind of image, rated by the agent alone. A person has not answered yet.
+One specimen for each kind of image. The Dice values are agreement between my outline and a tool, in one plane. They are no accuracy, and no person has answered yet.
 
-| Group | Tool | Works | Does not work |
-| ----- | ---- | ----- | ------------- |
-| Cortex and white matter | outline by hand; `gray_white_grain` | light-sheet at 20 and 40 um: Dice 0.90 and 0.94 between the two | at 80 um the grain is gone, the tool fails |
-| Layers | hand lines and `layers`; density of cells | layer I, and the dense middle band in YOYO | II against III, V against VI; which band is IV in NeuN |
-| Regions | SynthSeg on the MRI, carried by the slab matrix | says what to look for | borders: the hippocampus of slab 105 was 3.7 mm off |
-| Hippocampus | outline by hand in allineate | granule layer, hilus, CA3 and CA2, fimbria | CA1 against subiculum; the threshold finds the granule layer with Dice 0.43 only |
-| Deep nuclei | outline by eye; SynthSeg | thalamus (Dice 0.83 between the two), putamen, claustrum in HiP-CT | SynthSeg on caudate and pallidum in this plane; substantia nigra against subthalamic nucleus |
-| Cells | `cells`, Cellpose-SAM | NeuN at 2.6 um: 95 % of the one have a cell of the other within 8 um | outlines at 5 um; dim bands of a strip; dim cells |
-| Vessels | `vessels` | large and small vessels in lectin at 5 and 20 um | hollow vessels come out as two walls; pieces along the depth |
+| Group | Tool | Agreement, or my own reading | Does not work |
+| ----- | ---- | ---------------------------- | ------------- |
+| Cortex and white matter | outline by hand; `gray_white_grain` | light-sheet at 40 um: Dice 0.94, counted only where both had labels, left of x 10 mm; at 20 um: 0.90 | at 80 um the grain is gone. A crop with only one of the two is refused, by a limit from two images |
+| Layers | hand lines and `layers`; density of cells | layer I, and the dense middle band in YOYO | II against III, V against VI; which band is IV in NeuN; the inner end of layer VI in YOYO, where white matter looks the same |
+| Regions | SynthSeg on the MRI, carried by the slab matrix | says what to look for | as a label. Hippocampus in slab 105: Dice 0.66, and the centers of the two outlines are 3.7 mm apart in this plane, which is no error of the border |
+| Hippocampus | outline by hand in allineate | granule layer, hilus, CA3 and CA2, fimbria | CA1 against subiculum; a threshold for the granule layer (Dice 0.43) |
+| Deep nuclei | outline by eye; SynthSeg | thalamus (Dice 0.83), putamen (0.59); claustrum in HiP-CT by eye only | SynthSeg on caudate (0.12) and pallidum (0) in this plane |
+| Cells | `cells`, `cellpose_sam` | NeuN at 2.6 um: 95 % of the one have a cell of the other within 8 um, 84 % the other way | outlines at 5 um; dim bands of a strip; dim cells; cells darker than their surroundings |
+| Vessels | `vessels` | all voxels found at 20 um lie on a vessel found at 5 um (by chance: 45 %) | hollow vessels come out as two walls; pieces along the depth |
 | Artifacts | by hand | strip edges, tears | `strips` marked half of the rows in one crop |

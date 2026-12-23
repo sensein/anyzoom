@@ -5,8 +5,7 @@ sensein/allineate (docs/models/runs/stack/slabs.json, its docs/models/STACK.md).
 DANDI:000108; scripts/label/synthseg_mri.py makes the input. SynthSeg expects a whole brain, and only one hemisphere was
 scanned, so it runs on the hemisphere joined with its own mirror image.
 
-A place is right to about 1 mm in the plane of a slab, and SynthSeg itself is no better than its 1 mm voxels. The list says
-what to look for. It is not a label.
+Every slab states its own error, and the voxels of SynthSeg are 1 mm. The list says what to look for. It is not a label.
 """
 
 from __future__ import annotations
@@ -18,7 +17,9 @@ from pathlib import Path
 
 import numpy as np
 
-ERROR_MM = 1.5  # of a border: 1 mm from the place of the slab, 1 mm from the voxels of SynthSeg
+SUBJECT = "MITU01"
+SYNTHSEG_MM = 1.0  # a voxel
+PLACE_ERROR = "0.4 to 5.6 mm in the plane, median 1.1, stated by the stack model for each slab"
 SUBCORTICAL = {
     2: "cerebral white matter",
     3: "cerebral cortex",
@@ -109,16 +110,19 @@ def _whole(v: np.ndarray, share: float = 0.2) -> np.ndarray:
 
 @dataclass
 class Expected:
-    """A region: the share of the crop it should fill, and the distance of the crop to it (0 inside)."""
+    """A region: the share of the crop it should fill, the distance of the crop to it (0 inside), and how deep the crop reaches
+    into it, counted from the nearest other region."""
 
     name: str
     share: float
     distance_mm: float
+    depth_mm: float
+    error_mm: float
 
     @property
     def expect(self) -> str:
-        """`yes` if it should be here even with an error of the place, `maybe` if the error decides."""
-        return "yes" if self.share > 0.25 else "maybe"
+        """`yes` if a part of it would stay in the crop when the place is off by twice the error, `maybe` otherwise."""
+        return "yes" if self.depth_mm > 2 * self.error_mm else "maybe"
 
 
 class Places:
@@ -128,13 +132,16 @@ class Places:
         self.table = json.loads(Path(slabs).read_text())
         self.regions, self.medial_mm = regions, medial_mm
 
-    def matrix(self, sample: str, stain: str, asset: str | None = None) -> np.ndarray:
-        """[R, A, S] in mm of file coordinates [x, y, z, 1] in um."""
+    def matrix(self, sample: str, stain: str, strip: str | None = None) -> np.ndarray:
+        """[R, A, S] in mm of file coordinates [x, y, z, 1] in um. Some slabs have a matrix for each strip: then `strip`, its
+        zarr id, is needed. The matrices of two strips can differ by the width of the slab."""
         if str(sample) in self.table["held_out"]:
             raise PermissionError(f"slab {sample} is held out")
         s = self.table["slabs"][str(sample)]["stains"][stain]
         if "strip_matrices" in s:
-            m = s["strip_matrices"][s["strips"].index(asset) if asset in s["strips"] else len(s["strips"]) // 2]
+            if strip not in s["strips"]:
+                raise ValueError(f"slab {sample} {stain} has a matrix for each strip, and strip {strip} is not one of them")
+            m = s["strip_matrices"][s["strips"].index(strip)]
         else:
             m = s["scanner_um_from_file_um"]
         return np.asarray(m, float) / 1000
@@ -142,6 +149,36 @@ class Places:
     def error_mm(self, sample: str, stain: str) -> float:
         """The stated error in the plane of this slab."""
         return float(self.table["slabs"][str(sample)]["stains"][stain]["error_in_plane_mm"])
+
+    @staticmethod
+    def check(crop) -> None:
+        """The table holds slabs of one donor. The numbers of its other hemisphere, MITU01h3, count other slabs."""
+        if crop.subject != SUBJECT:
+            raise ValueError(f"the places are those of sub-{SUBJECT}, this crop is of sub-{crop.subject or '(unknown)'}")
+        if not crop.sample or not crop.stain:
+            raise ValueError("the crop does not say which slab and stain it is of")
+
+    def scanner_mm(self, crop, zyx: np.ndarray) -> np.ndarray:
+        """[R, A, S] in mm of voxels (z, y, x) of a crop, each through the strip that covers it."""
+        self.check(crop)
+        zyx = np.asarray(zyx, float)
+        out = np.full((len(zyx), 3), np.nan)
+        if not crop.strips:  # the slab as one piece: right only if it has one matrix
+            m = self.matrix(crop.sample, crop.stain)
+            um = (zyx + 0.5) * np.asarray(crop.voxel_um) + np.asarray(crop.origin_um)
+            return um[:, ::-1] @ m[:, :3].T + m[:, 3]
+        middle = np.array([sum(s.rows) / 2 for s in crop.strips])
+        row = zyx[:, 1] + 0.5
+        cover = np.array([(row >= s.rows[0]) & (row <= s.rows[1]) for s in crop.strips])
+        which = np.where(cover, np.abs(row - middle[:, None]), np.inf).argmin(0)
+        gap = ~cover.any(0)
+        which[gap] = np.abs(row[gap] - middle[:, None]).argmin(0)
+        for i in np.unique(which):
+            s, at = crop.strips[i], which == i
+            m = self.matrix(crop.sample, crop.stain, s.id)
+            um = (zyx[at] + 0.5) * np.asarray(s.voxel_um) + np.asarray(s.origin_um)
+            out[at] = um[:, ::-1] @ m[:, :3].T + m[:, 3]
+        return out
 
     @cached_property
     def _volume(self):
@@ -173,21 +210,43 @@ class Places:
         out[ok] = v[tuple(i[ok].T)]
         return [name_of(int(q)) if q else "outside" for q in out]
 
-    def expected(self, sample: str, stain: str, lo_um, hi_um, within_mm: float = 3.0, n: int = 12) -> list[Expected]:
-        """Regions in a box given by file coordinates (z, y, x) in um, and those no farther than `within_mm`, by share."""
-        m = self.matrix(sample, stain)
-        lo, hi = np.asarray(lo_um, float), np.asarray(hi_um, float)
-        axes = [np.linspace(a, b, max(2, min(n, int((b - a) / 300) + 2))) for a, b in zip(lo, hi)]
-        z, y, x = (g.ravel() for g in np.meshgrid(*axes, indexing="ij"))
-        ras = np.c_[x, y, z] @ m[:, :3].T + m[:, 3]
+    def _depth(self, name: str, index: np.ndarray) -> float:
+        """The largest distance in mm from points in a region to the nearest voxel of another one."""
+        from scipy.ndimage import distance_transform_edt
+
+        if name not in self._inside:
+            v, _, step = self._volume
+            values = [int(q) for q in np.unique(v[v > 0]) if name_of(int(q)) == name]
+            self._inside[name] = distance_transform_edt(np.isin(v, values)) * step
+        i = np.rint(index).astype(int)
+        ok = ((i >= 0) & (i < self._inside[name].shape)).all(1)
+        return float(self._inside[name][tuple(i[ok].T)].max()) if ok.any() else 0.0
+
+    @cached_property
+    def _inside(self) -> dict[str, np.ndarray]:
+        return {}
+
+    def expected(self, crop, within_mm: float | None = None, n: int = 12) -> list[Expected]:
+        """Regions in a crop, and those no farther than `within_mm` (3 mm, or twice the error of the place), by share."""
+        self.check(crop)
+        shape, voxel = np.array(crop.image.shape), np.asarray(crop.voxel_um)
+        axes = [np.linspace(-0.5, k - 0.5, max(2, min(n, int(k * v / 300) + 2))) for k, v in zip(shape, voxel)]
+        zyx = np.stack([g.ravel() for g in np.meshgrid(*axes, indexing="ij")], 1)
+        ras = self.scanner_mm(crop, zyx)
         here = self.at(ras)
         trees, step = self._trees
         _, inv, _ = self._volume
         index = ras @ inv[:3, :3].T + inv[:3, 3]
+        error = float(np.hypot(self.error_mm(crop.sample, crop.stain), SYNTHSEG_MM))
+        within = max(3.0, 2 * error) if within_mm is None else within_mm
         out = []
         for name, tree in trees.items():
             share = here.count(name) / len(here)
             d = 0.0 if share else float(tree.query(index)[0].min() * step)
-            if d <= within_mm:
-                out.append(Expected(name, round(share, 3), round(float(d), 1)))
+            if d <= within:
+                out.append(
+                    Expected(
+                        name, round(share, 3), round(d, 1), round(self._depth(name, index) if share else 0.0, 1), round(error, 2)
+                    )
+                )
         return sorted(out, key=lambda e: (-e.share, e.distance_mm))

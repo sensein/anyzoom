@@ -156,7 +156,8 @@ def cmd_label(args) -> int:
         for card, _ in TOOLS.values():
             lo, hi = card.voxel_um
             print(f"{card.name}: {', '.join(card.structures)}\n  {', '.join(card.modalities)}, {lo:g} to {hi:g} um"
-                  f"\n  works: {card.works}\n  fails: {card.fails}\n  measured: {card.measured}")
+                  f"\n  works: {card.works}\n  fails: {card.fails}\n  measured: {card.measured}\n  license: {card.license}"
+                  f"\n  training data: {card.training_data}" + (f"\n  needs: {card.extra}" if card.extra else ""))
         return 0
     if not args.source or not args.box or args.level is None:
         raise SystemExit("give SOURCE, --level and --box, or --cards")

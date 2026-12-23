@@ -1,8 +1,7 @@
 """The tools of the labeling agent: one function each, the same input and the same output, and a card of where it works.
 
 Input is a `Crop`: voxels with their size, and what is known about them. Output is a `Labels`: an image of the same shape in
-which 0
-means that nobody said anything, the names of the values, a confidence for each name, and the record of how it was made.
+which 0 means that nobody said anything, the names of the values, a confidence for each name, and the record of how it was made.
 
 The confidence is a reading by the one who ran the tool. It is no accuracy. The cards say what was measured against people.
 """
@@ -17,6 +16,18 @@ import numpy as np
 from ..structures.blobs import blob_masks, detect_blobs
 from ..structures.classes import gray_and_white, largest_parts
 from ..structures.outline import fill_polygon
+from .place import PLACE_ERROR
+
+
+@dataclass(frozen=True)
+class Strip:
+    """A strip of a slab under a crop: its zarr id, the rows of the crop that it covers, and where its file states the first
+    voxel of the crop to be. The joined slab may use corrected positions; the stack model goes by the stated ones."""
+
+    id: str
+    rows: tuple[int, int]
+    origin_um: tuple[float, float, float]
+    voxel_um: tuple[float, float, float]
 
 
 @dataclass
@@ -31,6 +42,8 @@ class Crop:
     level: int | str = 0
     origin_um: tuple[float, float, float] = (0.0, 0.0, 0.0)
     sample: str = ""
+    subject: str = ""  # without "sub-"
+    strips: tuple[Strip, ...] = ()
 
 
 @dataclass
@@ -107,15 +120,28 @@ def _um(crop: Crop, um: float) -> list[float]:
     return [um / v if n > 1 else 0.0 for v, n in zip(crop.voxel_um, crop.image.shape)]
 
 
+EMPTY = 0.2  # light-sheet: empty space is darker than this share of the tissue. In the pilot crops it was 0.03 to 0.1
+
+
 def tissue_mask(crop: Crop, share: float = 0.25, smooth_um: float | None = None) -> np.ndarray:
-    """Tissue: brighter than `share` of the way from the darkest to the middle bright values, in log intensity for light-sheet."""
+    """Tissue: brighter than `share` of the way from the darkest to the middle bright values, in log intensity for light-sheet.
+
+    In light-sheet a darker part that is not dark enough to be empty is tissue too, and the whole crop comes back as tissue.
+    In MRI and
+    HiP-CT the empty value has an offset, so this cannot be told, and a crop full of tissue loses its darkest part.
+    """
     from scipy.ndimage import binary_fill_holes, gaussian_filter
 
     v = crop.image.astype(np.float32)
     v = np.log1p(np.maximum(v, 0)) if crop.modality == "lightsheet" else v
     g = gaussian_filter(v, _um(crop, smooth_um or 2 * max(crop.voxel_um[1:])))
     lo, hi = np.percentile(g, 0.5), np.percentile(g, 90)
-    m = largest_parts(g > lo + share * (hi - lo))
+    m = g > lo + share * (hi - lo)
+    if m.all() or not m.any():
+        return np.full(m.shape, bool(crop.image.any()))
+    if crop.modality == "lightsheet" and np.median(crop.image[~m]) > EMPTY * np.median(crop.image[m]):
+        return np.ones(m.shape, bool)
+    m = largest_parts(m)
     return np.stack([binary_fill_holes(p) for p in m]) if share < 1 else m
 
 
@@ -126,18 +152,23 @@ def tissue_mask(crop: Crop, share: float = 0.25, smooth_um: float | None = None)
         ("lightsheet", "xray", "mri"),
         (2, 1000),
         "tissue against empty background, when the crop holds both",
-        "a crop full of tissue: it then calls the darkest part background. Embedding medium of the same gray (HiP-CT)",
+        "a crop full of tissue in MRI and HiP-CT: it then calls the darkest part background. Embedding medium of "
+        "the same gray (HiP-CT)",
         "not against people; one threshold for a picture",
     )
 )
 def tissue(crop: Crop, share: float = 0.25) -> Labels:
     m = tissue_mask(crop, share)
     out = np.where(m, 2, 1).astype(np.uint8)
+    notes = ["no background found: all of the crop is called tissue"] if m.all() else []
+    if crop.modality != "lightsheet":
+        notes.append("if the crop holds no empty space, the part called background is tissue")
     return Labels(
         out,
         {1: "background", 2: "tissue"},
-        {"tissue": 0.9, "background": 0.9},
+        {"tissue": 0.9, "background": 0.9 if crop.modality == "lightsheet" else 0.6},
         _record(crop, "tissue", "one threshold between background and tissue", share=share),
+        notes=notes,
     )
 
 
@@ -154,8 +185,7 @@ def otsu(values: np.ndarray, bins: int = 256) -> float:
 
 def graininess(crop: Crop, detail_um: float | None = None, over_um: float = 180.0, tissue=None) -> np.ndarray:
     """Spread of the finest detail over the local brightness (log). Cells make gray matter grainy, fibers are smooth. Lines
-    along the
-    strips (x) are taken out first."""
+    along the strips (x) are taken out first."""
     from scipy.ndimage import gaussian_filter, uniform_filter1d
 
     v = crop.image.astype(np.float32)
@@ -171,17 +201,20 @@ def graininess(crop: Crop, detail_um: float | None = None, over_um: float = 180.
     return 0.5 * np.log(np.maximum(gaussian_filter(e, w) / n, 1e-3)) - np.log(np.maximum(m, 1))
 
 
+APART = 0.5  # natural log. Windows of 1.5 to 4 mm in two images: cortex only up to 0.42, both tissues mostly 0.5 to 1.3
+
+
 @tool(
     Card(
         "gray_white_grain",
         ("cortex", "white_matter"),
         ("lightsheet",),
-        (10, 80),
-        "cortex against white matter in YO and NN at about 20 to 60 um, where cells show as grain; the sign of the "
-        "brightness does "
-        "not matter, which flips between slabs",
-        "coarser than 80 um and finer than 10 um; vessels and strip edges are grainy too; deep gray nuclei count as cortex; the "
-        "border is right to about 0.2 mm only and should be moved to the steepest change by eye",
+        (10, 60),
+        "cortex against white matter in YO and NN at about 20 to 60 um, where bright cells show as grain, in a crop that holds "
+        "both. It was used where cortex was brighter than white matter and where it was darker",
+        "a crop with only one of the two: it is refused when the two groups lie too close, but this check comes from two images. "
+        "80 um and coarser. Dark cells, or an inverted image, were never tried, and the measure divides by the brightness. "
+        "Vessels and strip edges are grainy too; deep gray nuclei count as cortex; the border is right to about 0.2 mm only",
         "graininess ranks cortex above white matter with an area under the curve of 0.82 to 0.96 in 7 images of 3 "
         "slabs; the whole "
         "procedure with the MRI had 0 wrong of 27 random places judged by a person, this tool alone was not judged",
@@ -189,12 +222,26 @@ def graininess(crop: Crop, detail_um: float | None = None, over_um: float = 180.
     )
 )
 def gray_white_grain(crop: Crop, split: float | None = None, over_um: float = 180.0, min_mm2: float = 0.3) -> Labels:
+    """Refuses a crop whose two groups lie closer than `APART`, unless `split` is given: one threshold always finds two groups."""
     from scipy.ndimage import label, median_filter
 
     t = tissue_mask(crop)
     g = graininess(crop, over_um=over_um, tissue=t)
     g = median_filter(g, size=(min(3, g.shape[0]), 5, 5))
-    split = otsu(g[t]) if split is None else split
+    if not t.any():
+        raise ValueError("the crop is empty")
+    chosen, split = split is None, otsu(g[t]) if split is None else split
+    low, high = g[t & (g <= split)], g[t & (g > split)]
+    apart = float(high.mean() - low.mean()) if len(low) and len(high) else 0.0
+    if chosen and apart < APART:
+        raise ValueError(
+            f"the grain does not fall into two groups (distance {apart:.2f}, at least {APART} needed): the crop "
+            f"looks like cortex only or "
+            "white matter only. Take a larger crop, or give `split` if you see both"
+        )
+    notes = ["the tool does not know whether both cortex and white matter are here: look before you use it"]
+    if t.all():
+        notes.append("no background in the crop")
     out = np.where(t, np.where(g > split, 2, 1), 0).astype(np.uint8)
     least = min_mm2 * 1e6 / (crop.voxel_um[1] * crop.voxel_um[2])
     for z in range(len(out)):
@@ -207,14 +254,16 @@ def gray_white_grain(crop: Crop, split: float | None = None, over_um: float = 18
     return Labels(
         out,
         {1: "white_matter", 2: "cortex", 3: "background"},
-        {"white_matter": 0.7, "cortex": 0.7, "background": 0.9},
+        {"white_matter": 0.6, "cortex": 0.6, "background": 0.9},
         _record(
             crop,
             "gray_white_grain",
             "spread of the finest detail over the local brightness, one threshold",
             split=split,
             over_um=over_um,
+            apart=round(apart, 3),
         ),
+        notes=notes,
     )
 
 
@@ -343,9 +392,10 @@ def layers(crop: Crop, outer: np.ndarray, inner: np.ndarray, cortex: np.ndarray,
         ("nucleus_soma",),
         ("lightsheet",),
         (1, 6),
-        "bright round cells of known size, YO and NN at 1 to 3 um; counts and centres",
-        "touching cells merge or split; NN in some slabs; 5 um voxels show most large cells only; masks are rough",
-        "CellSeg3D (people): F1 of centres 0.91; YO slab 164 agrees with Cellpose-SAM on 91 to 92 % of cells, which is "
+        "bright round cells of known size, YO and NN at 1 to 3 um; counts and centers",
+        "cells darker than their surroundings, as in an inverted image: it finds the gaps between them. Touching "
+        "cells merge or split; NN in some slabs; 5 um voxels show most large cells only; masks are rough",
+        "CellSeg3D (people): F1 of centers 0.91; YO slab 164 agrees with Cellpose-SAM on 91 to 92 % of cells, which is "
         "no accuracy",
         stains=("YO", "NN"),
     )
@@ -370,6 +420,37 @@ def cells(crop: Crop, diameter_um: float, k: float = 4.0, valid: np.ndarray | No
         instances=True,
     )
     out.provenance["count"] = len(at)
+    return out
+
+
+@tool(
+    Card(
+        "cellpose_sam",
+        ("nucleus_soma",),
+        ("lightsheet",),
+        (1, 3),
+        "a second opinion on cells: YO at 2.6 um in slab 164, NN at 2.6 um in slab 165; the voxels as they are, without a size",
+        "YO in slab 127, NN in three of four slabs, every view at 5 um, mouse nuclei below the blob detector",
+        "CellSeg3D (people): F1 of centers 0.75, below `cells`",
+        license="code and weights BSD-3-Clause",
+        training_data="INCLUDES NON-COMMERCIAL SETS (CC BY-NC), as its authors state. Keep these labels apart",
+        extra="cellpose 4 with the weights cpsam_v2 and a GPU, run outside of this package "
+        "(scripts/structures/cells_cellpose.py)",
+        stains=("YO", "NN"),
+    )
+)
+def cellpose_sam(crop: Crop, masks: np.ndarray) -> Labels:
+    """The masks of a run made elsewhere, with the record that belongs to them."""
+    if masks.shape != crop.image.shape:
+        raise ValueError(f"masks of {masks.shape} for a crop of {crop.image.shape}")
+    out = Labels(
+        masks.astype(np.int32),
+        {1: "nucleus_soma"},
+        {"nucleus_soma": 0.6},
+        _record(crop, "cellpose_sam", "Cellpose-SAM, flows from planes in three directions, no size given", "instances"),
+        instances=True,
+    )
+    out.provenance["count"] = len(np.unique(masks[masks > 0]))
     return out
 
 
@@ -508,17 +589,17 @@ def strips(crop: Crop, over_um: float = 1500.0, k: float = 4.0) -> Labels:
         ("lightsheet",),
         (30, 330),
         "says which regions of the brain lie where, for slabs of sub-MITU01",
-        "borders are off by about 1.5 mm and follow no edge of the image; sulcal gray matter ends up in the wrong gyrus",
-        "places of slabs: 0.4 to 5 mm in the plane, by slab; regions unchecked",
-        training_data="SynthSeg (Apache-2.0), trained on synthetic images from label maps",
-        extra="slabs.json and a SynthSeg run",
+        "borders follow no edge of the image; sulcal gray matter ends up in the wrong gyrus",
+        f"place: {PLACE_ERROR}. Regions unchecked",
+        license="Apache-2.0 (this repository, SynthSeg); slabs.json of sensein/allineate CC-BY-4.0, from DANDI:000108 "
+        "and DANDI:000026",
+        training_data="SynthSeg: synthetic images made from label maps",
+        extra="slabs.json, and a SynthSeg run on the MRI (scripts/label/synthseg_mri.py)",
     )
 )
 def regions(crop: Crop, places) -> Labels:
-    m = places.matrix(crop.sample, crop.stain)
     zyx = np.indices(crop.image.shape).reshape(3, -1).T
-    um = (zyx + 0.5) * np.asarray(crop.voxel_um) + np.asarray(crop.origin_um)
-    at = np.array(places.at(um[:, ::-1] @ m[:, :3].T + m[:, 3]))
+    at = np.array(places.at(places.scanner_mm(crop, zyx)))
     names = [n for n in np.unique(at) if n != "outside"]
     out = np.zeros(len(at), np.uint8)
     for i, n in enumerate(names):
@@ -544,17 +625,16 @@ def regions(crop: Crop, places) -> Labels:
     )
 )
 def shapes(crop: Crop, polygons, planes: int = 1, confidence=None, drawn_with: str = "polygon") -> Labels:
-    """`polygons`: (name, plane, [(y, x), ...] in um from the corner of the crop, width in um or None). Later ones lie on top.
-    A width makes a
-    line of that width out of an open line. Each covers `planes` planes around its own."""
+    """`polygons`: (name, plane, [(y, x), ...] in um from the corner of the crop, width in um or None). Later ones lie on top. A
+    width makes a line of that width out of an open line. Each covers `planes` planes around its own."""
     names = list(dict.fromkeys(p[0] for p in polygons))
     out = np.zeros(crop.image.shape, np.uint8)
     vox = np.asarray(crop.voxel_um[1:])
     for name, z, points, width in polygons:
         q = np.asarray(points, float)
         m = fill_polygon(q / vox - 0.5, out.shape[1:]) if width is None else near_line(q, out.shape[1:], vox, width / 2)
-        a = max(z - planes // 2, 0)
-        out[a : a + planes, m] = names.index(name) + 1
+        a = z - planes // 2
+        out[max(a, 0) : max(a + planes, 0), m] = names.index(name) + 1
     return Labels(
         out,
         {i + 1: n for i, n in enumerate(names)},
