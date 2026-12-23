@@ -1,0 +1,293 @@
+"""Three inputs to the same linear head on the same labels: brightness and contrast without a model, frozen random weights,
+frozen trained weights (issue 26; section 6 of the plan of 23 December 2026).
+
+Same places for all: neighboring crops over the labels, one display (the one scores use), one token grid, one prediction per
+token, spread over its voxels. 384 numbers per token for every input. The head is one linear layer; its weight decay, and for
+the networks the depth of the features, are chosen on donors that are not scored.
+
+`dev` uses the development donors only: it reports each of them (two train, one chooses, one is scored) and writes the settings
+(the best mean Dice when each is left out in turn). `final` reads the settings, trains on the development donors and scores the
+held-out donors, once: it refuses to run when its results are already there.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from . import finetune as ft
+from .config import load_config
+from .evalsets import Volume, load_sets
+from .fetchd import make_fetcher
+from .metrics import BINS, scores
+from .storage import Layout
+
+DECAYS = (1e-5, 1e-4, 1e-3, 1e-2, 1e-1, 1.0)
+DEPTHS = 4  # taps of the networks
+DIM = 384
+SEEDS = (0, 1, 2)  # weights of the random networks
+WINDOWS = (1, 2, 4, 8, 0)  # side of the window around a token, in tokens; 0: the whole crop
+PERCENTILES = (10, 25, 50, 75, 90)
+
+
+def window_stats(x: torch.Tensor, patch: int, side: int) -> torch.Tensor:
+    """Mean, spread, mean absolute step along each axis and percentiles of the voxels in a window of `side` tokens around each
+    token of a cube `x`: (tokens, 10). A window is moved inward at the border; large ones are read at every `side`-th voxel."""
+    n = x.shape[0] // patch
+    size = x.shape[0] if side == 0 else min(side * patch, x.shape[0])
+    at = [min(max(i * patch + patch // 2 - size // 2, 0), x.shape[0] - size) for i in range(n)]
+    step = max(size // patch, 1)
+    steps = [torch.diff(x, dim=a, append=x.narrow(a, x.shape[a] - 1, 1)).abs() for a in range(3)]
+    stack = torch.stack([x, *steps])
+    blocks = torch.stack([stack[:, z:z + size:step, y:y + size:step, w:w + size:step] for z in at for y in at for w in at])
+    flat = blocks.flatten(2)  # (tokens, 4, voxels)
+    q = torch.quantile(flat[:, 0].float(), torch.tensor(PERCENTILES, device=x.device) / 100, dim=1).T
+    return torch.cat([flat[:, 0].mean(1, keepdim=True), flat[:, 0].std(1, keepdim=True), flat[:, 1:].mean(2), q], 1)
+
+
+def baseline_features(image: torch.Tensor, patch: int, windows) -> torch.Tensor:
+    """Features of a cube without a model, (tokens, 10 * windows)."""
+    return torch.cat([window_stats(image, patch, w) for w in windows], 1)
+
+
+def token_counts(labels: torch.Tensor, known: torch.Tensor, patch: int, classes: int) -> torch.Tensor:
+    """Known voxels of each class in each token of a cube of labels (1 .. classes): (tokens, classes)."""
+    one = F.one_hot(torch.where(known, labels.long(), 0), classes + 1)[..., 1:].permute(3, 0, 1, 2).float()
+    return (F.avg_pool3d(one[None], patch)[0] * patch**3).round().flatten(1).T
+
+
+@torch.no_grad()
+def extract(volume: Volume, plan: ft.Plan, cfg, encoders: dict, device) -> tuple[dict, torch.Tensor]:
+    """For one donor the features of every input at the tokens that hold a labeled voxel, and their class counts.
+
+    `encoders` maps a name to an encoder. Networks give (tokens, depths, DIM), the baselines (tokens, numbers)."""
+    units, _ = ft.units_of([volume], plan)
+    views = ft.Views([volume], units, plan, cfg)
+    places = views.tiles(list(range(len(units))))
+    got: dict[str, list] = {n: [] for n in ("patch", "crop", *encoders)}
+    counts = []
+    classes, p = len(views.ontology), plan.patch[0]
+    for place in places:
+        g, _, _, (w,) = views.batch([place], None, [0], ft.PLAIN, device)
+        image = g["image"][0, 0]
+        c = token_counts(torch.from_numpy(w.labels.copy()).to(device), torch.from_numpy(w.known.copy()).to(device), p, classes)
+        keep = c.sum(1) > 0
+        if not keep.any():
+            continue
+        counts.append(c[keep].cpu())
+        got["patch"].append(baseline_features(image, p, WINDOWS[:1])[keep].cpu())
+        got["crop"].append(baseline_features(image, p, WINDOWS)[keep].cpu())
+        for name, encoder in encoders.items():
+            n = len(encoder.blocks)
+            taps = [round(n * i / DEPTHS) for i in range(1, DEPTHS + 1)]
+            with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
+                maps = encoder.features(g, taps)
+            got[name].append(torch.stack([m[0].float().flatten(1).T[keep] for m, _ in maps], 1).cpu())
+    return {n: torch.cat(v) for n, v in got.items()}, torch.cat(counts)
+
+
+def prepare(train: torch.Tensor, others: list[torch.Tensor], lift: bool, components: int) -> list[torch.Tensor]:
+    """Scale by the training donors; bring the baseline to DIM numbers with a fixed random layer and a GELU; with `components`,
+    keep that many principal components of the training donors."""
+    mean, spread = train.mean(0), train.std(0).clamp_min(1e-6)
+    out = [(x - mean) / spread for x in (train, *others)]
+    if lift:
+        w = torch.randn(train.shape[1], DIM, generator=torch.Generator().manual_seed(0)).to(train) / train.shape[1] ** 0.5
+        out = [F.gelu(x @ w) for x in out]
+    if components:
+        mean = out[0].mean(0)
+        v = torch.linalg.svd(out[0] - mean, full_matrices=False)[2][:components].T
+        out = [(x - mean) @ v for x in out]
+    mean, spread = out[0].mean(0), out[0].std(0).clamp_min(1e-6)
+    return [(x - mean) / spread for x in out]
+
+
+def head(x: torch.Tensor, counts: torch.Tensor, decay: float):
+    """One linear layer fitted to the class shares of the tokens, each token weighted by its labeled voxels (convex)."""
+    target = counts / counts.sum()
+    w = torch.zeros(x.shape[1], counts.shape[1], device=x.device, requires_grad=True)
+    b = torch.zeros(counts.shape[1], device=x.device, requires_grad=True)
+    opt = torch.optim.LBFGS([w, b], max_iter=300, line_search_fn="strong_wolfe", tolerance_grad=1e-7)
+
+    def closure():
+        opt.zero_grad()
+        loss = -(target * F.log_softmax(x @ w + b, 1)).sum() + decay * (w**2).sum()
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    return lambda y: F.softmax(y @ w.detach() + b.detach(), 1)
+
+
+def evaluate(prob: torch.Tensor, counts: torch.Tensor, names: list[str]) -> dict:
+    """Voxel scores from one prediction per token and the labeled voxels of each class in each token."""
+    p, c = prob.cpu().numpy(), counts.cpu().numpy().astype(np.int64)
+    k = c.shape[1]
+    cm = np.zeros((k + 1, k + 1), np.int64)
+    for j in range(k):
+        cm[1:, j + 1] = c[p.argmax(1) == j].sum(0)
+    total = c.sum(1)
+    hist = np.zeros((k, 2, BINS), np.int64)
+    for i in range(k):
+        b = np.clip((p[:, i] * BINS).astype(np.int64), 0, BINS - 1)
+        hist[i, 1] = np.bincount(b, c[:, i], BINS)
+        hist[i, 0] = np.bincount(b, total - c[:, i], BINS)
+    return scores(cm, hist, names)
+
+
+def majority(train_counts: torch.Tensor, counts: torch.Tensor, names: list[str]) -> dict:
+    """The floor: every voxel is the most frequent class of the training donors."""
+    prior = train_counts.sum(0) / train_counts.sum()
+    return evaluate(prior.expand(len(counts), -1), counts, names)
+
+
+class Inputs:
+    """The inputs to compare: name -> (the features to use, whether to lift, the depths that may be chosen)."""
+
+    def __init__(self, data: dict, device, components: int):
+        self.data, self.device, self.components = data, device, components
+        self.names = [n for n in next(iter(data.values()))[0]]
+
+    def depths(self, name: str) -> list:
+        return [None] if name in ("patch", "crop") else list(range(DEPTHS))
+
+    def run(self, name: str, depth, decay: float, train: list[str], test: str, classes: list[str]) -> dict:
+        def x(d):
+            f = self.data[d][0][name]
+            return (f if depth is None else f[:, depth]).to(self.device)
+
+        counts = torch.cat([self.data[d][1] for d in train]).to(self.device)
+        a, b = prepare(torch.cat([x(d) for d in train]), [x(test)], depth is None, self.components)
+        return evaluate(head(a, counts, decay)(b), self.data[test][1], classes)
+
+    def settings(self) -> list[tuple]:
+        return [(n, d, w) for n in self.names for d in self.depths(n) for w in DECAYS]
+
+
+def choose(inputs: Inputs, donors: list[str], classes: list[str]) -> dict:
+    """For each input the depth and weight decay with the best mean Dice over the donors, each left out in turn."""
+    out = {}
+    for name in inputs.names:
+        best = None
+        for depth in inputs.depths(name):
+            for decay in DECAYS:
+                d = np.mean([inputs.run(name, depth, decay, [o for o in donors if o != t], t, classes)["mean_dice"]
+                             for t in donors])
+                if best is None or d > best[0]:
+                    best = d, depth, decay
+        out[name] = {"depth": best[1], "decay": best[2], "selection_dice": float(best[0])}
+        print(name, out[name], flush=True)
+    return out
+
+
+def development(inputs: Inputs, donors: list[str], classes: list[str]) -> list[dict]:
+    """Each development donor scored once, with depth and weight decay chosen on another and the head from the rest."""
+    rows = []
+    for test, train, val in ft.donor_splits(donors):
+        for name in inputs.names:
+            found = [(inputs.run(name, d, w, train, val, classes)["mean_dice"], d, w)
+                     for d in inputs.depths(name) for w in DECAYS]
+            _, depth, decay = max(found, key=lambda t: t[0])
+            rows.append({"donor": test, "input": name, "depth": depth, "decay": decay,
+                         "test": inputs.run(name, depth, decay, train, test, classes)})
+        counts = torch.cat([inputs.data[d][1] for d in train])
+        rows.append({"donor": test, "input": "majority", "test": majority(counts, inputs.data[test][1], classes)})
+    return rows
+
+
+def final(inputs: Inputs, settings: dict, train: list[str], held: list[str], classes: list[str]) -> list[dict]:
+    rows = []
+    for test in held:
+        for name in inputs.names:
+            s = settings[name]
+            rows.append({"donor": test, "input": name, "test": inputs.run(name, s["depth"], s["decay"], train, test, classes)})
+        counts = torch.cat([inputs.data[d][1] for d in train])
+        rows.append({"donor": test, "input": "majority", "test": majority(counts, inputs.data[test][1], classes)})
+    return rows
+
+
+def table(rows: list[dict], classes: list[str]) -> str:
+    """Markdown: per donor and input the Dice of each class, its mean, balanced accuracy and PR-AUC; prevalence per donor;
+    the random networks also as mean and range over their seeds."""
+    def f(x):
+        return "none" if x is None else f"{x:.3f}"
+
+    lines = ["| Donor | Input | " + " | ".join(f"Dice {c}" for c in classes) + " | Mean Dice | Balanced acc. | "
+             + " | ".join(f"PR-AUC {c}" for c in classes) + " |", "|" + " --- |" * (4 + 2 * len(classes))]
+    for d in dict.fromkeys(r["donor"] for r in rows):
+        mine = {r["input"]: r["test"] for r in rows if r["donor"] == d}
+        for name, t in mine.items():
+            lines.append(f"| {d} | {name} | " + " | ".join(f(t["classes"][c]["dice"]) for c in classes)
+                         + f" | {f(t['mean_dice'])} | {f(t['balanced_accuracy'])} | "
+                         + " | ".join(f(t["classes"][c]["pr_auc"]) for c in classes) + " |")
+        random = [t["mean_dice"] for n, t in mine.items() if n.startswith("random")]
+        share = ", ".join(f"{c} {f(mine['majority']['classes'][c]['prevalence'])}" for c in classes)
+        lines.append(f"| {d} | random, {len(random)} seeds: mean Dice {f(float(np.mean(random)))} "
+                     f"(range {f(min(random))} to {f(max(random))}); prevalence: {share} |" + " |" * (2 + 2 * len(classes)))
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("stage", choices=("dev", "final"))
+    p.add_argument("--encoder", required=True, help="encoder.pt of the trained run")
+    p.add_argument("--set", required=True, dest="dev_set", help="evaluation set of the development donors")
+    p.add_argument("--held-set", default="cortical_layers")
+    p.add_argument("--dev", nargs="+", required=True)
+    p.add_argument("--held", nargs="+", default=[])
+    p.add_argument("--components", type=int, default=0, help="64: the repeat on principal components")
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--config", default="configs/pilot.yaml", help="for the fetch cache and the converted files")
+    a = p.parse_args(argv)
+
+    a.out.mkdir(parents=True, exist_ok=True)
+    tag = f"-pc{a.components}" if a.components else ""
+    result, chosen = a.out / f"{a.stage}{tag}.json", a.out / f"settings{tag}.json"
+    held_out_donors = {c.specimen for c in load_sets()[a.held_set].cases}
+    if set(a.dev) & held_out_donors:
+        raise SystemExit(f"{sorted(set(a.dev) & held_out_donors)} are held out: not development donors")
+    if a.stage == "final":
+        if result.exists():
+            raise SystemExit(f"{result} exists: the held-out donors are scored once")
+        if not a.held or not chosen.exists():
+            raise SystemExit("final needs --held and the settings that dev wrote")
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    _, cfg = ft.encoder_from(a.encoder, None)(0)
+    plan = ft.Plan(unit="acquisition")
+    scratch = ft.scratch_of(a.encoder)
+    encoders = {f"random-{s}": scratch(s)[0].to(device).eval() for s in SEEDS}
+    encoders["trained"] = ft.encoder_from(a.encoder, None)(0)[0].to(device).eval()
+
+    here = load_config([a.config])
+    fetcher = make_fetcher(here, mode="direct")
+    sets, data, classes = load_sets(), {}, None
+    wanted = [(d, a.dev_set) for d in a.dev] + [(d, a.held_set) for d in (a.held if a.stage == "final" else [])]
+    try:
+        for donor, which in wanted:
+            volume = sets[which].open(donor, fetcher, Layout.from_config(here).converted, training=True)
+            margin = max(plan.crop) * max(volume.pyramid.levels[plan.level].voxel_um)
+            data[donor] = extract(volume.cached([plan.level], margin), plan, cfg, encoders, device)
+            classes = classes or [c.name for c in volume.set.ontology.classes]
+            print(donor, len(data[donor][1]), "labeled tokens", flush=True)
+    finally:
+        fetcher.close()
+
+    inputs = Inputs(data, device, a.components)
+    if a.stage == "dev":
+        rows = development(inputs, a.dev, classes)
+        chosen.write_text(json.dumps(choose(inputs, a.dev, classes), indent=1))
+    else:
+        rows = final(inputs, json.loads(chosen.read_text()), a.dev, a.held, classes)
+    result.write_text(json.dumps({"encoder": a.encoder, "plan": {"crop": plan.crop, "patch": plan.patch}, "rows": rows}, indent=1))
+    (a.out / f"{a.stage}{tag}.md").write_text(table(rows, classes))
+    print(table(rows, classes))
+
+
+if __name__ == "__main__":
+    main()
