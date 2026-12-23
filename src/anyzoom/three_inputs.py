@@ -5,9 +5,9 @@ Same places for all: neighboring crops over the labels, one display (the one sco
 token, spread over its voxels. 384 numbers per token for every input. The head is one linear layer; its weight decay, and for
 the networks the depth of the features, are chosen on donors that are not scored.
 
-Only labeled donors that are not held out are read. Two tables: an early check, each donor left out once with the other
-three in the head and the settings that are best on average over these same donors (so it leans to the good side); and a
-stricter one, with two donors in the head, one that chooses the settings and one that is scored.
+Only labeled donors that are not held out are read. Two tables. The main one: two donors in the head, one that chooses the
+settings and one that is scored. The early check, settings tuned on the same donors: each donor left out once, the other three
+in the head, with the settings that are best on average over these same donors, so it leans to the good side.
 """
 
 from __future__ import annotations
@@ -276,8 +276,8 @@ def main(argv=None) -> None:
     (a.out / f"three-inputs{tag}.json").write_text(json.dumps(
         {"encoder": a.encoder, "plan": {"crop": plan.crop, "patch": plan.patch}, "donors": a.donors, "settings": settings,
          "early_check": early, "strict": strict}, indent=1))
-    text = ("Early check (settings tuned on the same donors)\n\n" + table(early, classes)
-            + "\nStrict (settings from another donor, two donors in the head)\n\n" + table(strict, classes))
+    text = ("Main table: settings chosen on another donor, two donors in the head\n\n" + table(strict, classes)
+            + "\nEarly check, settings tuned on the same donors\n\n" + table(early, classes))
     (a.out / f"three-inputs{tag}.md").write_text(text)
     print(text)
 
