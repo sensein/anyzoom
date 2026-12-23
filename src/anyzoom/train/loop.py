@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import hashlib
 import json
 import math
@@ -192,7 +193,8 @@ class Batches:
         if workers and getattr(ds, "plain", False) and device.type == "cuda":
             ds.buffers = BatchBuffers(self.PREFETCH + 2, ds.batch_size, [g.crop for g in ds.data.geometries])
         self.loader = DataLoader(ds, batch_size=None, num_workers=workers, persistent_workers=workers > 0,
-                                 prefetch_factor=self.PREFETCH if workers else None)
+                                 prefetch_factor=self.PREFETCH if workers else None,
+                                 worker_init_fn=functools.partial(fast.start_worker, fast.choose("")))
         # the workers start here and not in the thread, because only the main thread notices when one of them dies
         self.batches = micro_batches(self.loader, iter(self.loader))
         self.thread = None

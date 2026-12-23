@@ -32,6 +32,11 @@ def choose(code: str) -> str:
     return "compiled" if numba else "torch"
 
 
+def start_worker(code: str, worker: int) -> None:
+    """`worker_init_fn` of a loader. A worker that is not a fork of this process imports the module anew, so it has to be told."""
+    choose(code)
+
+
 def available(dtype) -> bool:
     return numba is not None and np.dtype(dtype) == np.uint16
 

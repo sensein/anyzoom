@@ -1,5 +1,7 @@
 """The compiled loader code against the torch code that it replaces."""
 
+import multiprocessing
+
 import numpy as np
 import pytest
 import torch
@@ -9,6 +11,7 @@ pytest.importorskip("numba")
 from anyzoom.data import fast  # noqa: E402
 from anyzoom.data.dataset import crop_block  # noqa: E402
 from anyzoom.sources.light import Light  # noqa: E402
+from anyzoom.train.loop import Batches  # noqa: E402
 
 
 def _block(shape, empty=0.2, seed=0):
@@ -73,6 +76,25 @@ def test_a_run_that_asks_for_compiled_code_does_not_go_on_without_it(monkeypatch
         fast.choose("compiled")
     with pytest.raises(SystemExit, match="not one of"):
         fast.choose("fast")
+
+
+class _Code(torch.utils.data.IterableDataset):
+    """Says which code a worker uses."""
+    def __iter__(self):
+        yield fast.choose("")
+
+
+@pytest.mark.parametrize("start", ["fork", "forkserver", "spawn"])
+@pytest.mark.parametrize("code", ["torch", "compiled"])
+def test_workers_use_the_code_of_the_run(monkeypatch, start, code):
+    before = multiprocessing.get_start_method(allow_none=True)
+    monkeypatch.setattr(fast, "numba", fast.numba)
+    fast.choose(code)
+    try:
+        multiprocessing.set_start_method(start, force=True)
+        assert list(Batches(_Code(), 2, torch.device("cpu"))) == [code, code]
+    finally:
+        multiprocessing.set_start_method(before, force=True)
 
 
 def test_workers_start_with_everything_compiled():
