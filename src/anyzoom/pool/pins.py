@@ -89,6 +89,40 @@ def write_pin(pool_root: str | os.PathLike, name: str, shards: int = 0, check: b
     return out
 
 
+def derive_pin(pool_root: str | os.PathLike, name: str, spec: dict, data, log=print) -> Path:
+    """A list over the shards of an older one, with regions of its own (`validation.Rules`), stores left out by name, and new
+    crops. Blocks are not read again: what the older list leaves out is left out here too. `spec` is the content of a file such as
+    configs/pins/pilot-v2.yaml."""
+    from ..validation import Rules, choose
+    root = Path(pool_root)
+    base, out = pins_dir(root) / f"{spec['base']}.json", pins_dir(root) / f"{name}.json"
+    if out.exists():
+        raise FileExistsError(f"{out} exists; choose another name, because runs are identified by its content")
+    old = json.loads(base.read_text())
+    if old.get("tissue_scale"):
+        raise ValueError(f"{base}: has tissue_scale, but regions refer to the positions that the source states")
+    listed = []
+    for r in spec["regions"]:
+        for n in range(r["n"][0], r["n"][1] + 1) if "n" in r else [""]:
+            listed.append({**{k: v for k, v in r.items() if k != "n"}, "id": r["id"].format(n=n),
+                           "patterns": [p.format(n=n) for p in r["patterns"]]})
+    rules = Rules.of(listed, spec.get("shared"))
+    index = [[Path(path).relative_to(root).as_posix(), offset, size, meta]
+             for blocks in read_index(root, base, lambda *_: True).values() for path, offset, size, meta in blocks]
+    log(f"{len(index)} blocks in {base.name}")
+    pin = {"version": 1, "created": time.time(), "base": {"name": spec["base"], "sha256": file_sha256(base)},
+           "shards": old["shards"], "left_out": {p: list(v) for p, v in old.get("left_out", {}).items()}, "regions": listed,
+           "shared": spec.get("shared", []),
+           "excluded_because": spec.get("exclude", {})}
+    pin["excluded"] = _exclude(index, list(spec.get("exclude", {})), pin["left_out"]) if spec.get("exclude") else {}
+    crops = spec["crops"]
+    for key, role in (("validation", "validation"), ("heldout_region", "heldout")):
+        pin[key], pin[f"{key}_summary"] = choose(index, pin["left_out"], data, crops[role],
+                                                 lambda m, role=role: rules.region_of(m, role), crops["least"])
+    atomic_write_json(out, pin)
+    return out
+
+
 def rescaled(meta: dict, scales: dict[str, list[float]]) -> dict:
     """The metadata of a block with the voxel sizes and positions of the original tissue. Of several patterns that match,
     the longest holds."""

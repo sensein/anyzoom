@@ -383,7 +383,8 @@ def cmd_light_table(args) -> int:
     pin = json.loads(Path(args.pin).read_text())
     index = json.loads(gzip.decompress(Path(args.pin).with_suffix(".index.gz").read_bytes()))["blocks"]
     out = {(p, o) for p, v in pin.get("left_out", {}).items() for o in v}
-    metas = [m for p, o, _, m in index if (p, o) not in out] + [c["meta"] for c in pin.get("validation", [])]
+    metas = [m for p, o, _, m in index if (p, o) not in out] + [
+        c["meta"] for k in ("validation", "heldout_region") for c in pin.get(k, [])]
     names = {m["asset"] for m in metas if m.get("modality") == "lightsheet" and "strips" in m}
     fetcher = make_fetcher(cfg, mode="direct")
     try:
@@ -447,11 +448,18 @@ def cmd_overfit(args) -> int:
 
 
 def cmd_pin(args) -> int:
-    from .pool.pins import file_sha256, write_pin
+    from pathlib import Path
+
+    import yaml
+
+    from .pool.pins import derive_pin, file_sha256, write_pin
     from .storage import Layout
     cfg = _cfg(args)
-    path = write_pin(Layout.from_config(cfg).pool, args.name, args.shards, args.check, args.workers, data=cfg.data,
-                     crops=args.crops, exclude=args.exclude, tissue_scale=dict(map(_scale, args.tissue_scale)))
+    if args.spec:
+        path = derive_pin(Layout.from_config(cfg).pool, args.name, yaml.safe_load(Path(args.spec).read_text()), cfg.data)
+    else:
+        path = write_pin(Layout.from_config(cfg).pool, args.name, args.shards, args.check, args.workers, data=cfg.data,
+                         crops=args.crops, exclude=args.exclude, tissue_scale=dict(map(_scale, args.tissue_scale)))
     pin = json.loads(path.read_text())
     shards = pin["shards"]
     per: dict[str, int] = {}
@@ -462,7 +470,8 @@ def cmd_pin(args) -> int:
                       "bytes": sum(s["bytes"] for s in shards), "blocks": sum(s["blocks"] for s in shards),
                       "blocks_per_geometry": per, "check": pin.get("check", "not made"),
                       "excluded": pin.get("excluded", {}), "rescaled": pin.get("rescaled", {}),
-                      "validation": pin["validation_summary"]}, indent=1))
+                      "validation": pin["validation_summary"],
+                      **({"heldout_region": pin["heldout_region_summary"]} if "heldout_region" in pin else {})}, indent=1))
     return 0
 
 
@@ -644,6 +653,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", required=True)
     s = add("pin", cmd_pin)
     s.add_argument("--name", required=True, help="name of the list, written to <root>/pool/pins/<name>.json")
+    s.add_argument("--spec", help="derive the list from an older one, with regions and stores left out as in this file "
+                                  "(configs/pins/); the other options are then not used")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to pin (default: all)")
     s.add_argument("--check", action="store_true",
                    help="read every block and leave those out that lack the data their tissue mask promises")

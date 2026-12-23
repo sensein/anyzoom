@@ -1,0 +1,97 @@
+# The shard list pilot-v2 of the comparison of sampling and size (docs/pilot-analysis.md). Same shards as pilot-v1, no new blocks:
+#   anyzoom pin -c configs/pilot.yaml --name pilot-v2 --spec configs/pins/pilot-v2.yaml
+# The regions are copied into the list and hold for runs on it, in place of configs/validation.yaml.
+base: pilot-v1
+
+# role: validation (scored during a run), heldout (scored apart, docs/pilot-analysis.md), gap (used for nothing). None is trained on.
+# `n: [a, b]` writes the entry once for every number from a to b.
+regions:
+  # The images of slab 97 of this session may show another section (moderate evidence): neither trained on nor scored
+  - {id: 000108-MITU01-97-first, role: gap, dandiset: "000108", patterns: ["sub-MITU01/ses-20210926*_sample-97_*"]}
+  - {id: "000108-MITU01-{n}", role: heldout, n: [90, 107], dandiset: "000108",
+     patterns: ["*sub-MITU01_*_sample-{n}_*", "*sub-MITU01_*_sample-{n}R*"]}
+  - {id: "000108-MITU01-{n}", role: gap, n: [85, 89], dandiset: "000108",
+     patterns: ["*sub-MITU01_*_sample-{n}_*", "*sub-MITU01_*_sample-{n}R*"]}
+  - {id: "000108-MITU01-{n}", role: gap, n: [108, 112], dandiset: "000108",
+     patterns: ["*sub-MITU01_*_sample-{n}_*", "*sub-MITU01_*_sample-{n}R*"]}
+
+  # The validation slabs of configs/validation.yaml, without slab 90, which lies in the held-out region
+  - {id: 000108-MITU01-20, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-20_*", "*sub-MITU01_*_sample-20R*"]}
+  - {id: 000108-MITU01-50, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-50_*", "*sub-MITU01_*_sample-50R*"]}
+  - {id: 000108-MITU01-115, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-115_*", "*sub-MITU01_*_sample-115R*"]}
+  - {id: 000108-MITU01-150, dandiset: "000108", patterns: ["*sub-MITU01_*_sample-150_*", "*sub-MITU01_*_sample-150R*"]}
+  - {id: 000108-MITU01h3-16, dandiset: "000108", patterns: ["*sub-MITU01h3_*_sample-16_*", "*sub-MITU01h3_*_sample-16R*"]}
+
+  # One end of the MRI and of two HiP-CT scans, now at all levels: set to 0 in the blocks that reach into it, with a gap. A gap of
+  # 5 mm in the scan zoom2, which is 19 mm long, would take 45 % of its blocks' extent in place of 21 %. `axes` are the names in the
+  # OME metadata, in stored order: the scans of the hemisphere are stored as x, y, z, and those of the STN block as z, y, x.
+  - {id: 000243-S01, dandiset: "000243", patterns: ["sub-S01/anat/sub-S01_T2w.ome.zarr"], box_mm: {x: [50, 100]},
+     blank: true, gap_mm: 5, gap_voxels: 16}
+  - {id: 001278-Hb2-overview, dandiset: "001278", patterns: ["*sub-Hb2_sample-leftHemi_acq-overview_*"], axes: xyz,
+     box_mm: {x: [0, 30]}, blank: true, gap_mm: 5, gap_voxels: 16}
+  - {id: 001278-Hb2-zoom2, dandiset: "001278", patterns: ["*sub-Hb2_sample-leftHemi_acq-zoom2_*"], axes: xyz,
+     box_mm: {x: [0, 4]}, blank: true, gap_mm: 1, gap_voxels: 16}
+  - {id: 001278-Hb2-STN-zoom3, dandiset: "001278", patterns: ["*sub-Hb2_sample-leftHemi+STNblock_acq-zoom3_*"]}
+
+# The HiP-CT scans of Hb2 show the same tissue at several voxel sizes. The validation tissue of one scan is set to 0 in all others.
+# The matrices are those of the archive, from the axes of a file in stored order to x, y, z of the overview:
+# DANDI:001278, derivatives/sub-Hb2/scenes/sub-Hb2_space-XPCT_desc-allXPCT+punchTargets_neuroglancer_scene.json
+# Checked on 23 December 2026 by comparing image content at several places in each scan (normalized correlation of cubes of 0.7 to
+# 2.5 mm). The images lie at most 0.04 mm from the stated place for zoom1 and zoom2 against the overview, 0.02 mm for the zooms of the
+# STN block against its overview, and 0.60 mm for that overview against the hemisphere (median 0.14, 31 places). So `error_mm` is 1.
+shared:
+  - unit_um: 15.732
+    error_mm: 1
+    gap_mm: 1
+    gap_voxels: 16
+    scans:
+      - {id: overview, axes: xyz, pattern: "001278/*sub-Hb2_sample-leftHemi_acq-overview_*",
+         matrix: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]}
+      - {id: zoom1, axes: xyz, pattern: "001278/*sub-Hb2_sample-leftHemi_acq-zoom1_*",
+         matrix: [[0.99851, 0.05447, 0.00179, 2539.78341], [-0.05447, 0.99851, -0.00162, 1901.92601],
+                  [-0.00187, 0.00152, 1.0, 4497.91564]]}
+      - {id: zoom2, axes: xyz, pattern: "001278/*sub-Hb2_sample-leftHemi_acq-zoom2_*",
+         matrix: [[0.99853, 0.05422, 0.00166, 3372.28281], [-0.05422, 0.99853, -0.00148, 2265.28649],
+                  [-0.00173, 0.00139, 1.0, 4274.99295]]}
+      - {id: STN-overview, axes: zyx, pattern: "001278/*sub-Hb2_sample-leftHemi+STNblock_acq-overview_*",
+         matrix: [[0.93202, -0.43214, -0.08057, 4157.85255], [-0.44242, -0.93233, -0.06954, 5573.09785],
+                  [0.04049, -0.09895, 1.01857, 3675.2164]]}
+      - {id: STN-zoom1-lowres, axes: zyx, pattern: "001278/*sub-Hb2_sample-leftHemi+STNblock_acq-zoom1+lowres_*",
+         matrix: [[0.93122, -0.42919, -0.10259, 4027.32331], [-0.44391, -0.92751, -0.11166, 3031.82629],
+                  [0.04257, -0.14608, 1.0128, 4749.33725]]}
+      - {id: STN-zoom1, axes: zyx, pattern: "001278/*sub-Hb2_sample-leftHemi+STNblock_acq-zoom1_*",
+         matrix: [[0.92923, -0.43676, -0.08752, 4015.16053], [-0.44804, -0.92907, -0.07675, 2916.47908],
+                  [0.0431, -0.10861, 1.01747, 4988.29129]]}
+      - {id: STN-zoom2, axes: zyx, pattern: "001278/*sub-Hb2_sample-leftHemi+STNblock_acq-zoom2_*",
+         matrix: [[0.93127, -0.42907, -0.10257, 3972.14508], [-0.44382, -0.92748, -0.11233, 2413.85622],
+                  [0.04229, -0.14667, 1.01272, 5472.67372]]}
+      - {id: STN-zoom3, axes: zyx, pattern: "001278/*sub-Hb2_sample-leftHemi+STNblock_acq-zoom3_*",
+         matrix: [[0.93072, -0.43376, -0.08668, 5143.71283], [-0.44498, -0.93049, -0.07739, 3457.65776],
+                  [0.04242, -0.10869, 1.01749, 4948.3139]]}
+    tissue:  # the regions above, with the full extent of their scans along the other axes
+      - {id: overview-end, scan: overview, box_mm: {x: [0, 30], y: [0, 104.5], z: [0, 171.6]}}
+      - {id: zoom2-end, scan: zoom2, box_mm: {x: [0, 4], y: [0, 19.2], z: [0, 25.2]}}
+      - {id: STN-zoom3, scan: STN-zoom3, box_mm: {z: [0, 2.1], y: [0, 3.5], x: [0, 3.5]}}
+
+# Stores with impossible positions, each with its reason. A slab is about 5 mm deep in its file, and the other stains of these slabs
+# are. So some strips of these ten have a wrong position across the slab, and their blocks may join tissue from different depths.
+exclude:
+  "dandi:000108/sub-MITU01/ses-20210709h05m43s00/*_sample-154_stain-NN_*": blocks lie from 0.0 to 313.3 mm across the slab (313.3 mm)
+  "dandi:000108/sub-MITU01/ses-20210611h15m51s46/*_sample-170_stain-NN_*": blocks lie from 35.3 to 345.3 mm across the slab (310.0 mm)
+  "dandi:000108/sub-MITU01/ses-20210709h05m43s00/*_sample-154_stain-LEC_*": blocks lie from 0.0 to 309.8 mm across the slab (309.8 mm)
+  "dandi:000108/sub-MITU01/ses-20210718h20m15s50/*_sample-151_stain-LEC_*": blocks lie from 0.0 to 307.2 mm across the slab (307.2 mm)
+  "dandi:000108/sub-MITU01/ses-20210817h18m20s17/*_sample-120_stain-YO_*": blocks lie from 0.0 to 244.5 mm across the slab (244.5 mm)
+  "dandi:000108/sub-MITU01/ses-20210911h19m39s42/*_sample-112_stain-YO_*": blocks lie from 0.0 to 225.9 mm across the slab (225.9 mm)
+  "dandi:000108/sub-MITU01/ses-20220108h14m30s00/*_sample-56_stain-LEC_*": blocks lie from 112.0 to 297.8 mm across the slab (185.8 mm)
+  "dandi:000108/sub-MITU01/ses-20210820h19m29s49/*_sample-41_stain-LEC_*": blocks lie from 0.0 to 87.3 mm across the slab (87.3 mm)
+  "dandi:000108/sub-MITU01/ses-20211016h18m33s42/*_sample-100_stain-LEC_*": blocks lie from 192.2 to 205.4 mm across the slab (13.2 mm)
+  "dandi:000108/sub-MITU01/ses-20220318h15m33s47/*_sample-16_stain-LEC_*": blocks lie from 32.0 to 43.7 mm across the slab (11.7 mm)
+  # Tissue that would be counted twice, or that validation may show
+  "dandi:000108/sub-MITU01h3/ses-20211209h18m42s25/*_sample-4_stain-YO_*": a copy of the NN files of this slab and session
+  "dandi:000108/sub-MITU01/ses-20220316h10m52s23/*_sample-12_stain-YO_*": strip 2 is the same file as strip 2 of LEC (equal checksums), most likely the YO image with the voxel size of LEC, which the table of voxel heights would correct wrongly
+  "dandi:000108/sub-MITU01/ses-20220316h10m52s23/*_sample-12_stain-LEC_*": strip 2 is the same file as strip 2 of YO (equal checksums), most likely the YO image with the voxel size of LEC, which the table of voxel heights would correct wrongly
+  "dandi:000108/sub-MITU01/*_sample-57_*": may show about section 50 or 51, and slab 50 is a validation slab (moderate evidence, from the comparison with the photos)
+  "dandi:001278/*sub-Hb2_sample-leftHemi+posteriorSlab+middleSlab_acq-overview_*": no published place, so it may show validation tissue of the other scans
+
+# Number of crops, and the least number for each dataset and octave of voxel size, as far as the blocks allow.
+crops: {validation: 2000, heldout: 600, least: 40}

@@ -190,6 +190,17 @@ losses of runs with different mask ratios, geometries or conditioning can theref
 Runs with different `data.normalization` predict different targets and need another comparison, such as a linear probe. Each of
 the MRI and HiP-CT sets comes from one specimen, so their coarse levels are trained on and not scored.
 
+A list can bring regions of its own, which then hold in place of that file, so older lists keep their blocks. `pilot-v2` is made from
+the shards of `pilot-v1` with [`configs/pins/pilot-v2.yaml`](configs/pins/pilot-v2.yaml):
+
+```bash
+"$PY" -m anyzoom.cli pin -c configs/pilot.yaml --name pilot-v2 --spec configs/pins/pilot-v2.yaml
+```
+
+It leaves out slabs 90 to 107 of MITU01, whose loss is reported apart, a gap of five slabs on both sides, and ten stores with impossible
+positions. The validation parts of the MRI and HiP-CT scans are set to 0 (no data) in every block and context that reaches into them,
+so they are scored at coarse levels too. The loss skips patches without data.
+
 The same three breakdowns of the training loss are in `metrics.jsonl` (`loss_by_dataset`, `loss_by_level`, `loss_by_geometry`), each
 as the mean and the number of samples since the last line.
 
