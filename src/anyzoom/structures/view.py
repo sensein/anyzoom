@@ -69,7 +69,7 @@ def scale_bar(width_um: float) -> float:
     return float(max((b * base for b in (1, 2, 5) if b * base <= target), default=base))
 
 
-def _length(um: float) -> str:
+def length_label(um: float) -> str:
     return f"{um / 1000:g} mm" if um >= 1000 else f"{um:g} um"
 
 
@@ -124,7 +124,7 @@ def panel(plane: np.ndarray, spacing_um: tuple[float, float], display: Display, 
     x0, y0 = left + width - b - 10, top + height - 12
     d.rectangle([x0 - 4, y0 - 15, x0 + b + 4, y0 + 7], fill=(0, 0, 0))
     d.rectangle([x0, y0, x0 + b, y0 + 3], fill=(255, 255, 255))
-    d.text((x0, y0 - 13), _length(bar), fill=(255, 255, 255))
+    d.text((x0, y0 - 13), length_label(bar), fill=(255, 255, 255))
     return out
 
 

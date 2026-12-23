@@ -14,6 +14,7 @@ import torch
 from ..config import config_from_dict, resolve_path
 from ..model.build import build_model
 from ..storage import Layout
+from ..structures.view import length_label, scale_bar
 from . import checkpoint
 from .loop import inputs
 from .validate import RATIOS, FixedCrops
@@ -93,7 +94,8 @@ def loss_figure(train: list[dict], val: list[dict], out: Path, ratio: float = 0.
 
 @torch.no_grad()
 def reconstructions(model, crops: FixedCrops, ratio: float) -> list[dict]:
-    """For each crop, the middle plane as numbers in [0, 1]: `crop`, `visible` (hidden patches not a number) and `filled`."""
+    """For each crop, the middle plane as numbers in [0, 1]: `crop`, `visible` (hidden patches not a number) and `filled`; and
+    `um`, the width of one of its pixels in micrometres."""
     core = getattr(model.eval(), "mae", model)
     out: list = [None] * len(crops.crops)
     core.keep_images = True
@@ -105,8 +107,22 @@ def reconstructions(model, crops: FixedCrops, ratio: float) -> list[dict]:
             planes = {"crop": x["image"], **images}
             for k, i in enumerate(g["block"].tolist()):
                 out[i] = {n: v[k, 0, v.shape[2] // 2].float().clamp(0, 1).numpy() for n, v in planes.items()}
+                out[i]["um"] = float(x["spacing_um"][k][-1])
     core.keep_images = False
     return out
+
+
+def draw_scale_bar(ax, shape: tuple[int, int], um: float, size: float = 7) -> None:
+    """A scale bar with its length, at the lower right of an image of `shape` (rows, columns) whose pixels are `um` wide."""
+    from matplotlib.patheffects import withStroke
+
+    rows, cols = shape
+    length = scale_bar(cols * um)
+    w, x, y = length / um, cols * 0.95, rows * 0.93
+    outline = [withStroke(linewidth=3, foreground="black")]
+    ax.plot([x - w, x], [y, y], color="white", linewidth=2, solid_capstyle="butt", path_effects=outline)
+    label = length_label(length).replace("um", "\u00b5m")
+    ax.text(x - w / 2, y - rows * 0.025, label, color="white", fontsize=size, ha="center", va="bottom", path_effects=outline)
 
 
 def reconstruction_figure(shown: list[tuple[dict, dict]], out: Path, per_row: int, ratio: float, step: int) -> None:
@@ -127,6 +143,7 @@ def reconstruction_figure(shown: list[tuple[dict, dict]], out: Path, per_row: in
             kinds = ("crop", ""), ("visible", "shown to the model"), ("filled", "filled in")
             for ax, (name, title) in zip(line[3 * k:], kinds):
                 ax.imshow(planes[name], cmap=grey, vmin=0, vmax=1, interpolation="nearest")
+                draw_scale_bar(ax, planes[name].shape, planes["um"], size=5)
                 ax.set_title(title or f"level {meta['level']}, {max(meta['voxel_um']):.3g} µm", fontsize=7,
                              color=SOFT)
         line[0].text(-0.06, 0.5, f"{dataset}\n{geometry}", transform=line[0].transAxes, fontsize=8, color=INK, rotation=90,
