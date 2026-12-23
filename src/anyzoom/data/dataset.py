@@ -43,6 +43,7 @@ from ..sources.light import Light
 from ..validation import rules_of
 from . import fast
 from .augment import draw, plain
+from .sampling import Weights
 from .shapes import ORIENTATIONS, crop_shapes, draw_region, draw_shape, max_zoom, patch_for, spread
 
 
@@ -487,8 +488,10 @@ class PinnedBatches(_Crops, IterableDataset):
 
     Take the steps of one geometry in order, k = 0, 1, ..., and the positions p = 0 .. global_batch - 1 within a step.
     Position p uses one block for `crops_per_block` such steps, then takes the next one. The change comes at another
-    step for each p, so a batch holds `global_batch` different blocks and few of them change from one step to the next.
-    The blocks follow a new permutation in every pass over the list.
+    step for each p, so few of the `global_batch` blocks of a batch change from one step to the next. With `data.sampling: blocks`
+    they are all different.
+    The blocks follow a new permutation in every pass over the list. With `data.sampling: tissue` a pass draws as many blocks by
+    their weights (`sampling.py`), so a block can come several times in a pass or not at all, and twice in one batch.
 
     Which blocks are needed is known in advance, so every worker reads those of the next `AHEAD` parts on `READERS` threads.
     Storage that answers slowly then costs little, and the samples are the same as without.
@@ -513,6 +516,7 @@ class PinnedBatches(_Crops, IterableDataset):
         missing = [g.name for g in data.geometries if g.weight > 0 and not self.index.get(g.name)]
         if missing:
             raise ValueError(f"{data.shard_list} holds no usable blocks for {missing}")
+        self.drawn = Weights(self.index, data, self.rules) if data.sampling == "tissue" else None
         self.schedule = step_geometries(self.weights, seed, 0, steps)
         # packed: position p of every batch belongs to geometry order[p] and is its rank[p]-th position
         self.order = spread(self.weights, global_batch) if self.packed else []
@@ -545,7 +549,8 @@ class PinnedBatches(_Crops, IterableDataset):
         if key not in self._order:
             if len(self._order) > 8:
                 self._order.clear()
-            self._order[key] = np.random.default_rng([self.seed, 2, gi, turn]).permutation(n)
+            self._order[key] = (self.drawn.order(self.data.geometries[gi].name, [self.seed, 4, gi, turn]) if self.drawn else
+                                np.random.default_rng([self.seed, 2, gi, turn]).permutation(n))
         return int(self._order[key][i])
 
     def __iter__(self):

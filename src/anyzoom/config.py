@@ -194,6 +194,13 @@ class DataConfig:
     # Subtract the median of a bright crop before it is rounded to half precision, and add it again on the device.
     # Without it, values near 28,000 (HiP-CT) come in steps of 16 counts (data/dataset.py, `_middle`).
     crop_offset: bool = False
+    # With a pinned list, how often each block is used (data/sampling.py). blocks: all equally often. tissue: by the tissue that
+    # blocks do not share with others, balanced over the octaves of voxel size of each dataset.
+    sampling: str = "blocks"
+    # With `tissue`: the share of the crops of every dataset. Empty: as with `blocks`.
+    shares: dict[str, float] = field(default_factory=dict)
+    # With `tissue`: most crops per distinct block for an octave of a dataset, over the mean, unless it has more with `blocks`.
+    max_views: float = 5.0
     pool_wait_s: float = 900.0  # trainers wait this long for min_pool_shards (they hold a GPU), then exit with code 4
     augment: dict[str, Any] = field(default_factory=lambda: {
         "log_prob": 0.5, "window_lo": [0.5, 5.0], "window_hi": [95.0, 99.9], "gamma": [0.5, 2.0],
@@ -238,6 +245,14 @@ class DataConfig:
             raise ValueError(f"data.batching must be fixed or packed, not {self.batching!r}")
         if self.normalization not in ("window", "acquisition"):
             raise ValueError(f"data.normalization must be window or acquisition, not {self.normalization!r}")
+        if self.sampling not in ("blocks", "tissue"):
+            raise ValueError(f"data.sampling must be blocks or tissue, not {self.sampling!r}")
+        if self.sampling == "tissue" and not self.shard_list:
+            raise ValueError("data.sampling=tissue needs a pinned list, data.shard_list")
+        if (self.shares or self.max_views != 5.0) and self.sampling != "tissue":
+            raise ValueError("data.shares and data.max_views need data.sampling=tissue")
+        if self.max_views < 1 or any(v < 0 for v in self.shares.values()) or (self.shares and not sum(self.shares.values()) > 0):
+            raise ValueError("data.max_views must be at least 1, and data.shares positive")
         names = [g.name for g in self.geometries]
         if len(set(names)) != len(names):
             raise ValueError(f"data.geometries: names must be unique, got {names}")
@@ -442,7 +457,7 @@ class Config:
     # key belongs here (tests/test_config.py).
     _LATER = {"sources.datasets": {"url_bytes": ""}, "": {"student": {"teacher": "", "depths": 4}},
               "model": {"cond_norm": False, "mod_limit": 0.0, "qk_norm": False}, "train": {"clip_grad": 1.0},
-              "data": {"voxel_heights": "", "crop_offset": False}}
+              "data": {"voxel_heights": "", "crop_offset": False, "sampling": "blocks", "shares": {}, "max_views": 5.0}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
