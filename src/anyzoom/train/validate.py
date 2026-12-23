@@ -61,6 +61,7 @@ class FixedCrops(_Crops):
         c = self.crops[i]
         meta = c["meta"]
         block = self.decoded(read_at(self.root / c["path"], c["offset"], c["bytes"]), meta)
+        meta = self.measured(meta)
         t, vox, _ = crop_block(block[0] if block.ndim == 4 else block, np.asarray(meta["voxel_um"]), c["crop"], meta["thin_axis"],
                                None, place=(c["origin"], c["region"]))
         modality = meta.get("modality", "unknown")

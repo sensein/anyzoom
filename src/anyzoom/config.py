@@ -188,6 +188,9 @@ class DataConfig:
     # Code that cuts crops: compiled (needs numba, else the run stops), torch, or "": compiled if numba is there. Its name is part
     # of the run identity as `loader_code` (data/fast.py).
     loader_code: str = ""
+    # Height of the voxels of slabs whose files state a wrong one. "": as stated. measured: configs/voxel_heights.tsv. Or a path
+    # to another table like it, whose SHA-256 is part of the run identity (sources/heights.py).
+    voxel_heights: str = ""
     pool_wait_s: float = 900.0  # trainers wait this long for min_pool_shards (they hold a GPU), then exit with code 4
     augment: dict[str, Any] = field(default_factory=lambda: {
         "log_prob": 0.5, "window_lo": [0.5, 5.0], "window_hi": [95.0, 99.9], "gamma": [0.5, 2.0],
@@ -435,7 +438,8 @@ class Config:
     # Keys added after the first runs, left out while they have their default, so that a run can go on with later code. Every new
     # key belongs here (tests/test_config.py).
     _LATER = {"sources.datasets": {"url_bytes": ""}, "": {"student": {"teacher": "", "depths": 4}},
-              "model": {"cond_norm": False, "mod_limit": 0.0, "qk_norm": False}, "train": {"clip_grad": 1.0}}
+              "model": {"cond_norm": False, "mod_limit": 0.0, "qk_norm": False}, "train": {"clip_grad": 1.0},
+              "data": {"voxel_heights": ""}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)

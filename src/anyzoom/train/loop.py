@@ -52,6 +52,7 @@ from ..model.build import build_model
 from ..model.vit import ViTEncoder, check_rope, compile_blocks, compiled, patchify, recompute_blocks
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
+from ..sources import heights
 from ..storage import Layout, reserve_bytes
 from ..validation import sha256 as validation_sha256
 from . import checkpoint
@@ -88,6 +89,8 @@ def run_dir(cfg: Config) -> Path:
         ident = hashlib.sha256((ident + file_sha256(resolve_path(cfg.data.shard_list))).encode()).hexdigest()
     if cfg.data.even_light:
         ident = hashlib.sha256((ident + file_sha256(resolve_path(cfg.data.even_light))).encode()).hexdigest()
+    if cfg.data.voxel_heights:
+        ident = hashlib.sha256((ident + file_sha256(heights.table(cfg.data.voxel_heights))).encode()).hexdigest()
     suffix = cfg.run.id or ident[:10]
     return resolve_path(cfg.run.root) / f"{cfg.run.name}-{suffix}"
 
@@ -359,6 +362,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             raise SystemExit("data.even_light needs data.shard_list: the file is made for the slabs of a pinned list")
         identity["even_light_sha256"] = file_sha256(resolve_path(cfg.data.even_light))
     identity["loader_code"] = fast.choose(cfg.data.loader_code)  # the two differ in the rounding of a crop
+    if cfg.data.voxel_heights:
+        identity["voxel_heights_sha256"] = file_sha256(heights.table(cfg.data.voxel_heights))
     if is_main:
         (rd / "checkpoints").mkdir(parents=True, exist_ok=True)
         (rd / "REQUEUE").unlink(missing_ok=True)
@@ -460,6 +465,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             record["even_light"] = {"training": ds.light.record(b[3] for v in ds.index.values() for b in v)} if ds.light else "no"
             if ds.light:
                 log(f"even light, training blocks: {record['even_light']['training']['blocks']}")
+            record["voxel_heights"] = {"training": ds.heights.record(b[3] for v in ds.index.values() for b in v)} \
+                if ds.heights else "as stated"
+            if ds.heights:
+                log(f"voxel heights, training blocks: {record['voxel_heights']['training']['blocks']}")
             record["data"] = {k: {**d, "assets": len(d["assets"])} for k, d in data.items()}
             (rd / "run.json").write_text(json.dumps(record, indent=1))
         chosen = json.loads(pinned.read_text()).get("validation", [])
@@ -470,6 +479,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 fixed.light.check(pinned, [c["meta"] for c in fixed.crops])
                 record["even_light"]["validation"] = fixed.light.record(c["meta"] for c in fixed.crops)
                 log(f"even light, validation crops: {record['even_light']['validation']['blocks']}")
+            if is_main and fixed.heights:
+                record["voxel_heights"]["validation"] = fixed.heights.record(c["meta"] for c in fixed.crops)
+                log(f"voxel heights, validation crops: {record['voxel_heights']['validation']['blocks']}")
+            if is_main:
                 (rd / "run.json").write_text(json.dumps(record, indent=1))
             log(f"validation: {len(fixed.crops)} of the {len(chosen)} crops in the list, every {cfg.train.val_every} samples")
         elif cfg.train.val_every:
