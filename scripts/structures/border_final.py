@@ -1,4 +1,4 @@
-"""Final version of slabs 24 and 127: the tested second label, moved to the lines that a person drew in rounds 1 and 2. Not tested again.
+"""Final version of slabs 24, 127 and 164: the tested second label, moved to the lines that a person drew (164: in round 3 only). Not tested again.
 Along each line the border is moved to the line, and the move fades out within about 1 mm. Two places need more than a move (24-4, 127-6), and
 one that the person could not decide (127-10) becomes unknown."""
 
@@ -28,8 +28,9 @@ def paint(L, sp, poly, c, only=None):
 
 
 if __name__ == "__main__":
-    A = answers("review2/answers2.txt")
-    for n in ("24", "127"):
+    A = {**answers("review2/answers2.txt"), **answers("review3/answers3.txt")}
+    WHICH = sys.argv[1:] or ("24", "127", "164")
+    for n in WHICH:
         z = np.load(f"redo/new_{n}.npz")
         L, S, sp = z["L"].copy(), z["S"], z["sp"][1:] / 1000
         f = lambda a, q: ndi.gaussian_filter(a.astype(np.float64), (q / sp[0], q / sp[1]))
@@ -40,7 +41,7 @@ if __name__ == "__main__":
             paint(L, sp, [(65.7, 15.0), (72.6, 15.0)] + top, 2, S)
             paint(L, sp, [tuple(p) for p in q], 1, S)
             paint(L, sp, low + [(69.4, 20.2), (67.6, 20.2)], 2, S)  # a torn rim of cortex above, and a false spur below
-        else:
+        elif n == "127":
             q = A["127", 6]["lines"][1]
             near = ndi.distance_transform_edt(
                 ~paint(np.zeros_like(L), sp, [tuple(p) for p in q] + [(56.9, 16.2), (59.2, 15.6), (61.2, 17.4)], 1), sampling=sp
@@ -54,7 +55,7 @@ if __name__ == "__main__":
                 & (np.arange(L.shape[0])[:, None] * sp[0] < 22.4)
                 & (np.arange(L.shape[1])[None] * sp[1] < 60.4)
             ] = 1
-        lines = [l for (s, i), (a, ls) in R1.L.items() if s == n for l in ls] + [
+        lines = [l for (s, i), (a, ls) in R1.L.items() if s == n and n != "164" for l in ls] + [
             l for (s, i), a in A.items() if s == n and (s, i) != ("127", 10) for l in a["lines"]
         ]
         w = np.zeros(L.shape)
@@ -120,6 +121,8 @@ if __name__ == "__main__":
                 "with a margin of 0.3 mm: white %.0f mm2, cortex %.0f mm2"
                 % ((r == 1).sum() * sp[0] * sp[1], (r == 2).sum() * sp[0] * sp[1]),
             )
+    if "24" not in WHICH or "127" not in WHICH:
+        sys.exit()
     from border_build import contour
 
     N = 520

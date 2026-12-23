@@ -11,6 +11,7 @@
   pin            fix a set of pool shards for training runs that are to be compared (data.shard_list)
   train          pretrain (needs the `train` extra)
   report         figures and a copy of a run's records without paths, for docs/runs (needs the `figures` extra)
+  label          what is known about a crop, and labels from the tools that can run by themselves (docs/labeling-agent.md)
   bench          measure the filler, the loader or the model: anyzoom bench fill|loader|model -c CONFIG
 """
 
@@ -144,6 +145,27 @@ def cmd_pool(args) -> int:
     from .pool.shards import pool_stats
     from .storage import Layout
     print(json.dumps(pool_stats(Layout.from_config(_cfg(args)).pool), indent=1))
+    return 0
+
+
+def cmd_label(args) -> int:
+    from .label.place import Places
+    from .label.run import read_crop, run
+    from .label.tools import TOOLS
+    if args.cards:
+        for card, _ in TOOLS.values():
+            lo, hi = card.voxel_um
+            print(f"{card.name}: {', '.join(card.structures)}\n  {', '.join(card.modalities)}, {lo:g} to {hi:g} um"
+                  f"\n  works: {card.works}\n  fails: {card.fails}\n  measured: {card.measured}\n  license: {card.license}"
+                  f"\n  training data: {card.training_data}" + (f"\n  needs: {card.extra}" if card.extra else ""))
+        return 0
+    if not args.source or not args.box or args.level is None:
+        raise SystemExit("give SOURCE, --level and --box, or --cards")
+    places = Places(args.slabs, args.regions, args.medial_mm) if args.slabs and args.regions else None
+    report = run(read_crop(args.source, args.level, args.box), args.out, args.structures, places)
+    show = ("voxel_um", "field_mm", "image_shows", "place", "labels")
+    print(json.dumps({k: report[k] for k in show if k in report}, indent=1))
+    print(f"report.json and picture.png are in {args.out}")
     return 0
 
 
@@ -642,6 +664,18 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--results", nargs="*", default=[], help="directories of anyzoom finetune with its encoder")
     s.add_argument("--out", required=True, help="Markdown file to write")
     s.set_defaults(fn=cmd_card)
+    s = sub.add_parser("label", help="what is known about a crop, and labels from the tools that can run by themselves")
+    s.add_argument("source", nargs="?", help="dandiset:path; a path without a chunk is a whole slab, joined from its strips")
+    s.add_argument("--level", type=int)
+    s.add_argument("--box", type=int, nargs=6, metavar=("Z0", "Y0", "X0", "Z1", "Y1", "X1"), help="in voxels of the level")
+    s.add_argument("--structures", nargs="*", default=[],
+                   help="nucleus_soma, vessel_segment, tissue, regions")
+    s.add_argument("--out", default="label-out")
+    s.add_argument("--slabs", help="slabs.json of the stack model of sensein/allineate")
+    s.add_argument("--regions", help="SynthSeg result on the MRI of sub-MITU01 (scripts/label/synthseg_mri.py)")
+    s.add_argument("--medial-mm", type=float, help="the side of this R coordinate that is tissue, for a mirrored hemisphere")
+    s.add_argument("--cards", action="store_true", help="list the tools and where they work")
+    s.set_defaults(fn=cmd_label)
     bench = sub.add_parser("bench").add_subparsers(dest="what", required=True)
     s = add("fill", cmd_bench_fill, bench, help="blocks/s and time per stage for each dataset")
     s.add_argument("--dataset", action="append", default=[], help="only this dataset; repeat for several")
