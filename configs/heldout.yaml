@@ -1,4 +1,5 @@
-# Tissue that never enters pretraining, tuning or model selection. Enforced for every config: matching assets are removed
+# Tissue that never enters pretraining. It also never enters tuning or model selection, except for the development donors
+# (000026-development), which are there for that. Enforced for every config: matching assets are removed
 # when the sources are listed (pool/fill.py), and the loader skips any pool block that matches (data/dataset.py).
 #
 # patterns are fnmatch globs on the asset path within the dandiset; '*' crosses '/'. Give each evaluation specimen an
@@ -77,3 +78,13 @@ heldout:
                "*sub-I53[/_]*", "*sub-I58[/_]*", "*sub-I59[/_]*", "*sub-I60[/_]*", "*sub-I61[/_]*", "*sub-I62[/_]*"]
     reason: carry the labels of cortical layers in BA 44 and 45 (issue 22)
     used_by: label efficiency (issue 24)
+
+  # Labeled donors on which settings may be compared (docs/pilot-analysis.md, "Choice of settings").
+  - id: 000026-development
+    dandiset: "000026"
+    donor: I55, I63, I64, EXC022
+    subjects: [sub-I55, sub-I63, sub-I64, sub-EXC022]
+    unit: four whole specimens
+    patterns: ["*sub-I55[/_]*", "*sub-I63[/_]*", "*sub-I64[/_]*", "*sub-EXC022[/_]*"]
+    reason: development donors; labels of cortical layers as in 000026-layers, seen by the label agent (issue 56)
+    used_by: choice of settings of the pretraining and the test with three inputs (issue 26); never a test of new donors

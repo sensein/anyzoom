@@ -17,12 +17,13 @@ OUT = {
     "001278-Hb1": ("001278", "sourcedata/raw/sub-Hb1/micr/sub-Hb1_sample-a_XPCT.ome.zarr"),
     "001278-Ha1": ("001278", "sourcedata/raw/sub-Ha1/anat/sub-Ha1_sample-righthemi_acq-FLASH_T2starw.nii.gz"),
     "000026-layers": ("000026", "derivatives/Labels/sub-I48/ses-MRI/anat/sub-I48_ses-MRI_space-EPIC_label-vessels_dseg.nii.gz"),
+    "000026-development": ("000026", "derivatives/EPIC/sub-I64/ses-MRI/anat/sub-I64_ses-MRI_flip-1_VFA.nii.gz"),
     "000722-I46": ("000722", "sub-I46/micr/sub-I46_sample-somatosensory_chunk-01_OCT.ome.zarr"),
 }
 IN = [("000108", S.format("MITU01", "154")), ("000108", S.format("MITU01", "158")), ("000108", S.format("MITU01", "15")),
       ("000108", S.format("MITU01h3", "156")), ("000108", S.format("MITU01h3", "155")), ("000108", S.format("mEhm", "ADO6R2")),
       ("001278", "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-a_XPCT.ome.zarr"), ("000243", S.format("SChmi53", "10")),
-      ("000026", "sub-I64/ses-SPIM/micr/sub-I64_ses-SPIM_sample-1_SPIM.ome.zarr")]
+      ("000026", "sub-I45/ses-SPIM/micr/sub-I45_ses-SPIM_sample-1_SPIM.ome.zarr")]
 
 
 def test_every_entry_matches_its_tissue_only():

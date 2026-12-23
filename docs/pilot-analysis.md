@@ -11,12 +11,15 @@ gate A, which decides on the scale-up.
 | Set | Role | Donors | What it can support |
 | --- | --- | --- | --- |
 | `cortical_layers` (MRI, labels by people) | primary | 12 | an interval and a test over donors |
+| Development donors I55, I63, I64, EXC022 of DANDI:000026 (MRI, labels by people) | choice of settings only | 4 | a check of settings, no statement about new donors |
 | `subcortical_nuclei` (diffusion MRI, labels by people) | second set of gate A | 2 | the direction of the effect in each donor; no interval |
 | `supersynth` (MRI, labels by a network) | secondary, reported as agreement | 2 | as above |
 | `oct_vessels`, `hipct_fibers`, `uct_axons` | not in the comparison | 1 each | nothing about new donors: adapting and testing would use the same acquisition |
 
-All donors are held out from pretraining. The primary set is MRI at 0.12 to 0.15 mm. **A positive result therefore says nothing about
-light-sheet, X-ray, or OCT.** Labels of several donors do not exist for them, and new annotation is on hold (issues 2 and 23).
+All these donors are held out from pretraining (`configs/heldout.yaml`). The pretraining data come from **three donors**: MITU01,
+whose two hemispheres are the subjects `sub-MITU01` and `sub-MITU01h3` (light-sheet), S01 (MRI), and Hb2 (HiP-CT). The primary set
+is MRI at 0.12 to 0.15 mm. **A positive result therefore says nothing about light-sheet, X-ray, or OCT.** Labels of several donors
+do not exist for them, and new annotation is on hold (issues 2 and 23).
 
 ## Primary comparison
 - **Models:** ViT-S of run 1a and ViT-B of run 2a, each against the same architecture from random weights.
@@ -68,8 +71,90 @@ whether a transformer is the better choice.
 - The first ten cells give the cost. If the whole grid would exceed 200 L40S GPU-hours, the 25 % and 1 % columns are left out
   first, then the secondary comparisons on `subcortical_nuclei`. The primary comparison is not reduced.
 - A cell that fails for a technical reason is repeated with the same seed. No result is left out for its value.
-- Test donors are scored once. The setting of run 2a is chosen from the validation crops of pretraining, not from these sets
-  (issue 26).
+- Test donors are scored once. The settings of the pretraining are chosen from its validation crops and from the development donors
+  (next section), not from the evaluation sets (issue 26).
+
+## Choice of settings of the pretraining
+Fixed on 23 December 2026, before the first run on the shard list `pilot-v2` and before any label was scored. It decides on the
+sampling, the size of the model, and the learning rate (issue 26).
+
+### Score R
+The reconstruction loss on the fixed validation crops of the shard list, with the same masks for every run. Lower is better.
+
+1. A cell is a dataset and an octave of the voxel size of the crop: the geometric mean of its three sides, from 2^n up to 2^(n+1)
+   um.
+2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 30 crops for it.
+3. The mean over the cells of a dataset, then over the three datasets, then over the mask ratios 0.5 and 0.75, is R.
+
+R is read at the end of a run. It is compared only between runs on the same list with the same patches and the same normalization.
+Every octave counts equally, whatever its share of the training crops, so R by itself favors a balanced sampling. Point 3 of the
+rule is there for this reason.
+
+### Rule
+A setting replaces the reference only if all of these hold:
+
+1. **Size of the gain.** R, averaged over the seeds that both have, is lower by at least 1 % of the reference, and by more than
+   twice the standard error of the difference. That error is s x sqrt(2 / n), with s the standard deviation of R over the three
+   seeds of the reference at 3 M crops, and n the number of common seeds.
+2. **Every seed.** The sign is the same for each seed.
+3. **Nothing gets worse.** The part of R of no dataset is worse by more than 1 %, and neither is the loss of light-sheet level 0 or
+   level 1.
+4. **Labels.** With a frozen linear probe on the four development donors, leaving one donor out, the mean Dice is not lower by more
+   than 0.01. This point counts only if the probe can tell a trained encoder from brightness: on run 1a the features of the trained
+   encoder have to be better than local brightness and contrast over the whole crop.
+
+Otherwise the simpler setting stays: the present sampling, and the smaller model. If 1 to 3 hold and 4 fails, the result is
+inconclusive. If the probe cannot be used, 1 to 3 decide, the report says so, and settings that change the loss itself (mask ratio,
+weights in the loss) are not compared.
+
+- **Two samplings that pass:** the balance over scales (A1) stays, unless the balance over scales and techniques (A2) passes the
+  same rule against A1.
+- **Learning rate of a size:** the rate with the lower R at 3 M crops, seed 0. This is a choice among equals and not a
+  replacement, so the rule does not apply to it. Sizes are compared at 10 M crops, each at its own rate.
+
+### Stop rules
+- **A run** stops if the gradient alarm is set, if a loss is not finite, or if R rises at three validations in a row after the
+  warm-up. It is reported and not started again with other settings.
+- **After the three seeds of the reference:** stop if the standard deviation of R is above 0.01. A difference of 1 % could not be
+  detected then.
+- **After the samplings:** if neither A1 nor A2 passes, the present sampling stays, and the sizes are compared with it.
+- **After the sizes:** if no larger size is better by 1 %, ViT-S with 12 blocks stays.
+- **Overfitting:** a size is dropped if its training loss falls while its validation loss rises, for any dataset.
+- **Cost:** a report at 45 H100-hours. A run of 30 M crops needs its own approval.
+
+### Region held out within a donor
+Slabs 90 to 107 of `sub-MITU01`, with all stains, sessions and levels, are in no training block of `pilot-v2`. The slabs on both
+sides, 85 to 89 and 108 to 112, are left out as well and used for nothing. The loss there is compared with the loss on the
+validation slabs, at equal voxel size. It says whether the encoder carries over to another part of the same brain. It says nothing
+about new donors, the other hemisphere shows the mirrored anatomy and is trained on, and these slabs were also prepared as one
+group (issue 92), so the place and the preparation cannot be told apart. It is reported apart and does not enter the rule. Run 1a
+was trained on these slabs.
+
+The ends of the MRI and the HiP-CT scans that serve for validation are blanked in every training block at every level, with a gap.
+Before, blocks at coarse levels showed them.
+
+### Test with three inputs
+On frozen features, with the same labels and the same linear head: local brightness and contrast without a model, the encoder with
+random weights, and the trained encoder. The second minus the first is what the architecture gives, the third minus the second
+what the training gives.
+
+It runs on the four development donors, first with run 1a. The settings of the test are tuned on the same donors, so it is an early
+check and no evidence about new donors. It is reported as differences for each donor, without a p-value. All twelve donors of
+`cortical_layers` stay closed until gate A.
 
 ## Changes
-None.
+All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the pilot had been scored on labels.
+
+- **Score R, the rule, and the stop rules** are added. Reason: a review of the plan found that the runs had no measure fixed in
+  advance, and that the mean loss over all crops moves with the mixture of the crops.
+- **Development donors** I55, I63, I64 and EXC022 are added and held out from pretraining. Reason: settings should also be checked
+  on labels, and the evaluation donors may not be used for it. The four were outside the evaluation already, because the label
+  agent calibrates its method on them (issue 56). The labels of I57, the fifth such donor, are lines and not areas, so I57 is not
+  used.
+- **Test with three inputs** is added, on the development donors only. Reason: features of a network with random weights can look
+  right as well, so the gain from the training has to be measured. Satra decided on 23 December 2026 that all twelve donors of
+  `cortical_layers` stay closed.
+- **Pretraining donors are three, not four.** `sub-MITU01` and `sub-MITU01h3` are the hemispheres of one person. Reason: the plan of
+  the runs counted them as two.
+- **A region held out within MITU01,** and the blanked ends of the MRI and HiP-CT scans. Reason: generalization to other parts of
+  a brain can be measured only if it is fixed before the runs.
