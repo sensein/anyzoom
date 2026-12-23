@@ -39,7 +39,7 @@ CHUNK = 2**25  # voxels rendered at once
 _LAYOUT = {"median": 1, "sigma": 1, "most": 1, "offset": 1, "wave_a": WAVES, "wave_z": WAVES, "wave_y": WAVES, "wave_x": WAVES,
            "wave_phase": WAVES, "seam_y": 1, "seam_x": 1, "seam_at": 1, "seam_width": 1, "seam_step": 1, "acquisition": 1,
            "scale": 1, "black": 1, "log": 1, "lo": 1, "hi": 1, "gamma": 1, "invert": 1, "map": 1, "knots": KNOTS, "quantize": 1,
-           "hole": 6}
+           "hole": 6, "base": 1}
 _AT = dict(zip(_LAYOUT, np.cumsum([0, *_LAYOUT.values()])[:-1].tolist()))
 N_PARAMS = sum(_LAYOUT.values())
 
@@ -74,6 +74,24 @@ class Params:
 
     def any(self, name: str) -> bool:
         return bool((self.host[:, _AT[name]: _AT[name] + _LAYOUT[name]] != 0).any())
+
+
+def plain(base: float = 0.0) -> np.ndarray:
+    """The vector of a crop that is not augmented."""
+    p = np.zeros(N_PARAMS, np.float32)
+    p[_AT["base"]] = base
+    return p
+
+
+def raw(x: torch.Tensor, params: torch.Tensor) -> torch.Tensor:
+    """The intensities of crops as the loader sends them, (B, D, H, W): with `base` added to voxels with data, where it was
+    subtracted (`data.crop_offset`). 0 is no data before and after."""
+    base = params[:, _AT["base"]]
+    if not base.any():
+        return x
+    x = x.float()
+    # at least 1, because a dark voxel far below `base` may be rounded to it
+    return torch.where(x != 0, (x + base.to(x.device).reshape(-1, 1, 1, 1)).clamp_min(1), x)
 
 
 def _instrument(x: torch.Tensor, valid: torch.Tensor, g: Params, eps: torch.Tensor, u) -> torch.Tensor:
@@ -177,8 +195,8 @@ def render(x: torch.Tensor, params: torch.Tensor) -> torch.Tensor:
 
 
 def draw(x: torch.Tensor | np.ndarray, modality: str, cfg: dict, rng: np.random.Generator, level: float = 0.0,
-         stats: tuple[float, float] | None = None, normalization: str = "window") -> np.ndarray:
-    """The parameters of one crop (D, H, W) of raw intensities, 0 for no data.
+         stats: tuple[float, float] | None = None, normalization: str = "window", base: float = 0.0) -> np.ndarray:
+    """The parameters of one crop (D, H, W) of raw intensities, 0 for no data. `base` was subtracted from them (`raw`).
 
     `level` is the pyramid level plus log2 of the magnification. `stats` are the median and robust scale of log1p
     intensity over the tissue of the acquisition; without them the crop's own median and the window are used.
@@ -199,6 +217,9 @@ def draw(x: torch.Tensor | np.ndarray, modality: str, cfg: dict, rng: np.random.
     put("offset", int(rng.integers(0, BANK - n + 1)))
     idx = np.arange(n) if n <= POINTS else rng.integers(0, n, POINTS)
     pts = x.reshape(-1)[idx].astype(np.float32)
+    if base:
+        put("base", base)
+        pts = np.where(pts != 0, np.maximum(pts + np.float32(base), 1), pts)
     has = pts > 0
     if not has.any():
         return p

@@ -44,6 +44,7 @@ from torch.utils.data import DataLoader
 
 from ..config import Config, expand_env, load_config, resolve_path
 from ..data import fast
+from ..data.augment import raw as intensities
 from ..data.augment import render
 from ..data.dataset import BatchBuffers, PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
@@ -305,7 +306,7 @@ def teacher_record(file: Path) -> dict:
 def inputs(batch: dict, device) -> list[dict]:
     """The model's input for a batch: its groups of equal shape on `device`, rendered (data/augment.py)."""
     def one(g: dict) -> dict:
-        raw = g["image"][:, 0].to(device, non_blocking=True)
+        raw = intensities(g["image"][:, 0].to(device, non_blocking=True), g["augment"])
         patch = g["patch"].tolist()
         out = {"image": render(raw, g["augment"])[:, None], "has_data": patchify((raw > 0)[:, None], patch)[0].any(-1),
                "patch": patch}

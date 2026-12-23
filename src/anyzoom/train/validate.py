@@ -62,10 +62,10 @@ class FixedCrops(_Crops):
         meta = c["meta"]
         block = self.decoded(read_at(self.root / c["path"], c["offset"], c["bytes"]), meta)
         meta = self.measured(meta)
-        t, vox, _ = crop_block(block[0] if block.ndim == 4 else block, np.asarray(meta["voxel_um"]), c["crop"], meta["thin_axis"],
-                               None, place=(c["origin"], c["region"]))
+        t, vox, _, base = crop_block(block[0] if block.ndim == 4 else block, np.asarray(meta["voxel_um"]), c["crop"],
+                                     meta["thin_axis"], None, place=(c["origin"], c["region"]), offset=self.data.crop_offset)
         modality = meta.get("modality", "unknown")
-        params = self._params(t, modality, meta["level"], meta, i)
+        params = self._params(t, modality, meta["level"], meta, i, base)
         more = {"marker": self._marker(meta.get("markers")), "channels": []}
         return t, params, vox, meta["level"], self._mod(modality), i, self.geom[meta["geometry"]].patch, None, more
 

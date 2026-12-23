@@ -8,7 +8,7 @@ import torch
 
 pytest.importorskip("numba")
 
-from anyzoom.data import fast  # noqa: E402
+from anyzoom.data import augment, fast  # noqa: E402
 from anyzoom.data.dataset import crop_block  # noqa: E402
 from anyzoom.sources.light import Light  # noqa: E402
 from anyzoom.train.loop import Batches  # noqa: E402
@@ -39,6 +39,38 @@ def test_the_compiled_crop_is_the_same_to_the_rounding_of_half_precision(monkeyp
     a, b = got[0].numpy().astype(np.float64), want[0].clamp_max(65504).half().numpy().astype(np.float64)
     assert ((a == 0) == (b == 0)).all() and np.abs(a / np.maximum(b, 1) - b / np.maximum(b, 1)).max() < 1.1e-3
     assert (a == b).mean() > 0.99
+
+
+@pytest.mark.parametrize("crop, region", [([1, 32, 32], [1, 32, 32]), ([8, 24, 24], [13, 31, 48])])
+@pytest.mark.parametrize("dtype", [np.uint16, np.float32])
+def test_a_bright_crop_keeps_its_detail(monkeypatch, crop, region, dtype):
+    rng = np.random.default_rng(0)
+    x = rng.normal(28000, 100, (16, 40, 60)).round().astype(dtype)
+    x[2, 3:9, 4:30] = 0
+    x[3:6] = 60000
+    x[2, 12:16] = 1  # dark, but with data
+    place = ([2, 1, 0], region)
+    exact = crop_block(x.astype(np.float32), np.ones(3), crop, "z", None, place=place)[0]
+
+    def loaded(offset, code):
+        with monkeypatch.context() as m:
+            m.setattr(fast, "numba", fast.numba if code == "compiled" else None)
+            t, _, _, base = crop_block(x, np.ones(3), crop, "z", None, place=place, offset=offset)
+        return augment.raw(t.half()[None], torch.from_numpy(augment.plain(base))[None])[0].float(), base
+    (plain, zero), (got, base), (other, same) = loaded(False, "compiled"), loaded(True, "compiled"), loaded(True, "torch")
+    near = (exact - 28000).abs() < 1000
+    assert zero == 0 and base == same and abs(base - 28000) < 80
+    assert ((got == 0) == (exact == 0)).all() and ((other == 0) == (exact == 0)).all() and (got[exact == base] > 0).all()
+    assert (plain - exact)[near].abs().max() > 4 and (got - exact)[near].abs().max() <= 0.3
+    assert (got - other)[near].abs().max() <= 0.51 and ((got - exact).abs() <= 16).all()
+    if crop == region:
+        assert torch.equal(got[near], exact[near])
+
+
+def test_dim_crops_are_not_lowered():
+    x = _block((8, 40, 40)) // 8 + 1
+    a, b = (crop_block(x, np.ones(3), [4, 20, 20], "z", None, place=([0, 0, 0], [8, 40, 40]), offset=o) for o in (True, False))
+    assert a[3] == 0 and torch.equal(a[0], b[0])
 
 
 def _strip(place, rng):

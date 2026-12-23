@@ -265,6 +265,12 @@ differ in the rounding of a crop, so runs that are compared with each other shou
 stops a run that finds no numba, and `data.loader_code=torch` leaves the compiled code out. `run.json` records which one was used,
 and a run that restarts with the other one stops.
 
+The loader sends crops in half precision, which has steps of 16 counts near 28,000, the usual value in HiP-CT. The contrast of such a
+crop can be about 100 counts. With `data.crop_offset=true` the loader subtracts the median of a crop first if it is above 2048, and
+the trainer adds it again, so that most voxels keep their exact value. It is off by default, so that older runs repeat, and it is
+part of the config's hash, so a run cannot change it on a restart. It also applies to the validation crops: scores of HiP-CT with and
+without it cannot be compared.
+
 ## Voxel heights
 
 Many light-sheet files of DANDI 000108 state a wrong voxel height (y), by -7 % to +12 %, and with it a wrong depth (z). With `data.voxel_heights: measured`
