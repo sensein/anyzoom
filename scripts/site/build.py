@@ -440,11 +440,18 @@ The current experiments train it on light-sheet, MRI and HiP-CT images and test 
                     for x in p["list"]
                 ]
             ),
-            f"<h2>Funding</h2><p>{t(c['funding'])}</p>",
+            f"<h2>Funding</h2><p>{t(c['funding']['text'])}</p>",
+            table(
+                ["Project", "Title", "Award", "Institute"],
+                [
+                    ["", t(x["name"]), t(x["title"]), f'<a href="{escape(x["url"])}">{t(x["award"])}</a>', t(x["institute"])]
+                    for x in c["funding"]["list"]
+                ],
+            ),
             f"<h2>AI assistance</h2><p>{t(c['ai'])}</p>",
             f"<h2>How to cite anyzoom</h2><p>{t(c['cite']['text'])}</p>"
             + facts(
-                [("Repository", f'<a href="{c["cite"]["url"]}">{c["cite"]["url"]}</a>'), ("License", t(c["cite"]["license"]))]
+                [("Citation", f'<a href="{REPO}/blob/{self.commit}/CITATION.cff"><code>CITATION.cff</code></a>'), ("Repository", f'<a href="{c["cite"]["url"]}">{c["cite"]["url"]}</a>'), ("License", t(c["cite"]["license"]))]
             ),
         ]
         return self.page("credits", "Credits", "\n".join(out))

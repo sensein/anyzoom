@@ -598,10 +598,28 @@ people:
     github: satra
     did: Set the goals and limits, made the decisions that the records name, checked the cortex border in light-sheet slabs
       by hand, and is the author or co-author of the commits.
-funding: The repository does not state how anyzoom is funded. Funding that a dataset names is listed with the dataset.
+funding:
+  text: anyzoom is supported by three projects. Titles and institutes are as in NIH RePORTER. Funding that a dataset names is
+    listed with the dataset.
+  list:
+  - name: DANDI
+    title: 'DANDI: Distributed Archives for Neurophysiology Data Integration'
+    award: R24MH117295
+    institute: National Institute of Mental Health
+    url: https://reporter.nih.gov/project-details/11325089
+  - name: LINC
+    title: 'BRAIN CONNECTS: The center for Large-scale Imaging of Neural Circuits (LINC)'
+    award: UM1NS132358
+    institute: National Institute of Neurological Disorders and Stroke
+    url: https://reporter.nih.gov/project-details/11387800
+  - name: BICAN UM1
+    title: Center for Multi-Scale Multi-Omic Human and non-human primate Brain Atlas
+    award: UM1MH134812
+    institute: National Institute of Mental Health
+    url: https://reporter.nih.gov/project-details/11336329
 ai: Parts of the code, the runs and the texts were made with Claude Code under people's direction.
 cite:
-  text: There is no file with a citation yet. Until then, please cite the repository, with the commit that you used, and the
-    datasets above.
+  text: Please cite anyzoom as in `CITATION.cff`, with the commit that you used, and the datasets above. The file will be improved
+    over time.
   url: https://github.com/sensein/anyzoom
   license: Apache-2.0

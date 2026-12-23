@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: If you use anyzoom, please cite it with the commit that you used, and the datasets on its credits page.
+type: software
+title: anyzoom
+version: 0.1.0
+license: Apache-2.0
+repository-code: https://github.com/sensein/anyzoom
+url: https://sensein.group/anyzoom/
+authors:
+  - name: Senseable Intelligence Group, MIT
