@@ -9,6 +9,7 @@ provenance_note: >-
   Partly by a program. "Manual labels are drawn on every 10th slice of the MRI volume and input to the SmartInterpol program
   which propogates labels through the rest of the BA 44/45 volume. Labels are then manually touched up for accuracy."
   (dataset_description.json of the labels). Only a block around Brodmann areas 44 and 45 is labeled.
+ignore: [99]                  # 782 voxels of EXC022, mostly beside unlabeled voxels; the labels' own table lists 1, 2, 3 only
 zero: unknown                 # outside the labeled block nobody looked, and the file does not mark the block
 # The layer groups have no term of their own in UBERON; the term is that of the cortex, which contains them.
 # size_um of the layer groups: half the thickness of the cortex in configs/ontology.yaml
