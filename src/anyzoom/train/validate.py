@@ -2,8 +2,9 @@
 
 The crops are shown without augmentation: a window from the 1st to the 99th percentile, or the scale of the acquisition with
 `data.normalization: acquisition`. They have the crop size of their geometry and no context, also in runs that train with packed
-batches or a context. Every model is scored at the same mask ratios, whatever it was trained with, and the masks are the same each
-time, so losses of different runs can be compared. The exception is runs with different normalization, whose targets differ.
+batches or a context, and they are not distorted. `anyzoom distorted` scores a second copy of them, distorted alike for every
+run. Every model is scored at the same mask ratios, whatever it was trained with, and the masks are the same each time, so losses
+of different runs can be compared. The exception is runs with different normalization, whose targets differ.
 """
 
 from __future__ import annotations
@@ -40,8 +41,10 @@ class FixedCrops(_Crops):
     """The crops that `rank` of `world` processes scores, read into memory once."""
 
     def __init__(self, pool_root, crops: list[dict], data, modalities: list[str], markers: list[str],
-                 allowed_licenses: list[str] | None = None, heldout=None, rank: int = 0, world: int = 1):
-        super().__init__(dataclasses.replace(data, augment=PLAIN), modalities, 0, allowed_licenses, heldout)
+                 allowed_licenses: list[str] | None = None, heldout=None, rank: int = 0, world: int = 1,
+                 distorted: dict | None = None):
+        data = dataclasses.replace(data, augment=PLAIN, distort=distorted or {})
+        super().__init__(data, modalities, 0, allowed_licenses, heldout)
         self.markers, self.root = markers, Path(pool_root)
         self.crops = [c for c in crops if self.allowed(c["meta"]) and self._fits(c)]
         by_geometry = defaultdict(list)
@@ -64,8 +67,10 @@ class FixedCrops(_Crops):
         meta = c["meta"]
         block = self.decoded(read_at(self.root / c["path"], c["offset"], c["bytes"]), meta)
         meta = self.measured(meta)
-        t, vox, _, base = crop_block(block[0] if block.ndim == 4 else block, np.asarray(meta["voxel_um"]), c["crop"],
-                                     meta["thin_axis"], None, place=(c["origin"], c["region"]), offset=self.data.crop_offset)
+        block, place = block[0] if block.ndim == 4 else block, (c["origin"], c["region"])
+        bend = self.bend(block.shape, meta, c["crop"], place, np.random.default_rng([124, i])) if self.data.distort else None
+        t, vox, _, base = crop_block(block, np.asarray(meta["voxel_um"]), c["crop"], meta["thin_axis"], None, place=place,
+                                     offset=self.data.crop_offset, bend=bend)
         modality = meta.get("modality", "unknown")
         params = self._params(t, modality, meta["level"], meta, i, base)
         more = {"marker": self._marker(meta.get("markers")), "channels": []}

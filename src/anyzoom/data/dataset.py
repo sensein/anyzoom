@@ -41,7 +41,7 @@ from ..pool.shards import decode_block, list_shards, read_shard
 from ..sources.heights import Heights
 from ..sources.light import Light
 from ..validation import rules_of
-from . import fast
+from . import distort, fast
 from .augment import draw, plain
 from .sampling import Weights
 from .shapes import ORIENTATIONS, crop_shapes, draw_region, draw_shape, max_zoom, patch_for, spread
@@ -118,12 +118,13 @@ def _lowered(t: torch.Tensor, base: float) -> torch.Tensor:
 
 
 def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis: str | None, zoom,
-               rng: np.random.Generator | None = None, place=None, offset: bool = False
+               rng: np.random.Generator | None = None, place=None, offset: bool = False, bend=None
                ) -> tuple[torch.Tensor, np.ndarray, np.ndarray, float]:
     """Crop and resample one z, y, x block, at `place` (origin and size of the source region) or at random. Returns the crop,
     its voxel size in um and the position of its first corner in um from the first corner of the block, all thin axis first, and
-    what was subtracted from its voxels with data (with `offset`, else 0). The compiled code gives half precision, in which
-    batches are kept anyway."""
+    what was subtracted from its voxels with data (with `offset`, else 0). With `bend`, a `distort.Field` for this block, the
+    crop is distorted, and the voxel size is the mean over the crop. The compiled code gives half precision, in which batches are
+    kept anyway."""
     order = ORIENTATIONS[thin_axis or "z"]
     x = np.transpose(block, order)
     vox = np.asarray(voxel, dtype=np.float64)[list(order)]
@@ -131,6 +132,14 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
     sub = x[tuple(slice(o, o + r) for o, r in zip(origin, region))]
     base = _middle(sub) if offset else 0.0
     size, corner = vox * np.array(region) / np.array(crop), vox * np.array(origin)
+    if bend is not None:
+        size = bend.voxel_um()
+        if fast.available(x.dtype):
+            t = torch.empty(list(crop), dtype=torch.half)
+            fast.warp(x, bend.lattice(), distort.STEP, bend.kind, t.numpy(), base)
+            return t, size, corner, base
+        t = distort.warp(torch.from_numpy(np.ascontiguousarray(x).astype(np.float32)), bend)
+        return _lowered(t, base) if base else t, size, corner, base
     if fast.available(sub.dtype):
         t = torch.empty(list(crop), dtype=torch.half)
         fast.resample(sub, crop, t.numpy(), base)
@@ -276,7 +285,14 @@ class _Crops:
             volumes, before = [v for v, _ in padded], padded[0][1]
         else:
             before = [0, 0, 0]
-        cut = functools.partial(crop_block, offset=self.data.crop_offset)
+        bend = None
+        if self.data.distort:
+            order = ORIENTATIONS[meta["thin_axis"] or "z"]
+            place = draw_region([volumes[0].shape[i] for i in order], crop, self.data.zoom, rng)
+            bend = self.bend(volumes[0].shape, meta, crop, place, np.random.default_rng(rng.bit_generator.seed_seq.spawn(1)[0]))
+            cut = functools.partial(crop_block, offset=self.data.crop_offset, place=place, bend=bend)
+        else:
+            cut = functools.partial(crop_block, offset=self.data.crop_offset)
         crops = _same(cut, volumes, np.asarray(meta["voxel_um"]), crop, meta["thin_axis"], self.data.zoom, rng=rng)
         t, vox, corner, base = crops[0]
         # the scale of expanded or shrunken tissue is known to about 10 %
@@ -284,19 +300,20 @@ class _Crops:
         modality = meta.get("modality", "unknown")
         context = meta.get("context") if self.data.context_prob and rng.random() < self.data.context_prob else None
         seed = int(rng.integers(2**63))
-        level = meta["level"] + math.log2(max(float(vox[2]) / _voxel(meta)[2], 1.0))
+        level = meta["level"] + math.log2(bend.zoom if bend else max(float(vox[2]) / _voxel(meta)[2], 1.0))
+        seam = bend.seam() if bend else None
         whole = meta
         if use[0]:  # the statistics of the acquisition are those of its first channel
             meta = {**meta, "log_stats": None}
         others = {**meta, "log_stats": None}
-        out = (t, self._params(t, modality, level, meta, seed, base), vox * jitter, meta["level"], self._mod(modality),
+        out = (t, self._params(t, modality, level, meta, seed, base, seam), vox * jitter, meta["level"], self._mod(modality),
                block_id(whole), patch)
         # from a generator of its own, so that all other numbers stay the same
         names = meta.get("markers")
         more = {"of": (whole["dataset"], whole["level"], g.name) if "dataset" in whole else None,
                 "marker": self._marker(names, use[0]),
-                "again": self._params(t, modality, level, meta, [seed, 1], base) if self.second_view else None,
-                "channels": [(x, self._params(x, modality, level, others, [seed, 2, c], b), self._marker(names, c))
+                "again": self._params(t, modality, level, meta, [seed, 1], base, seam) if self.second_view else None,
+                "channels": [(x, self._params(x, modality, level, others, [seed, 2, c], b, seam), self._marker(names, c))
                              for c, (x, *_, b) in zip(use[1:], crops[1:])]}
         if not context:
             return *out, None, more
@@ -317,11 +334,19 @@ class _Crops:
                   (c_corner - corner) * jitter, c_patch)
         return *out, around, more
 
-    def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed, base: float = 0.0) -> np.ndarray:
+    def bend(self, shape, meta: dict, crop, place, rng: np.random.Generator) -> distort.Field | None:
+        """The distortion of the crop at `place` (origin and size, thin axis first) of a block, or None."""
+        order = ORIENTATIONS[meta["thin_axis"] or "z"]
+        origin, region = (np.array(v, float) for v in place)
+        zoom = max(r / c for r, c in zip(region, crop) if c > 1)
+        return distort.draw(self.data.distort, [shape[i] for i in order], _voxel(meta), crop, zoom,
+                            (origin + region / 2) * _voxel(meta), meta.get("modality", "unknown"), order, rng)
+
+    def _params(self, t: torch.Tensor, modality: str, level: float, meta: dict, seed, base: float = 0.0, seam=None) -> np.ndarray:
         if not self.augmented:
             return plain(base)
         return draw(t, modality, self.data.augment, np.random.default_rng(seed), level, meta.get("log_stats"),
-                    self.data.normalization, base)
+                    self.data.normalization, base, seam)
 
     def collate(self, samples: list[tuple], g=None, into: torch.Tensor | None = None) -> dict:
         """A batch of equal shapes; or, for packed batches and with contexts, `groups` of such batches, one per shape of

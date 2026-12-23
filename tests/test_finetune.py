@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -169,3 +170,26 @@ def test_objects_and_intervals():
     assert interval([0.5, 0.7])["low"] is None and interval([None, None])["mean"] is None
     i = interval([0.1, 0.5, 0.9])
     assert i["low"] == pytest.approx(0.1, abs=0.2) and i["high"] == pytest.approx(0.9, abs=0.2) and i["units"] == 3
+
+
+def test_views_and_their_labels_are_distorted_alike(volumes, cfg):
+    distorted = yaml.safe_load((Path(__file__).parents[1] / "configs" / "distort.yaml").read_text())["data"]["distort"]
+    distorted = {**distorted, "rotate_prob": 1.0, "crack_prob": 1.0, "joint_prob": 0.0, "opening_prob": 0.0}
+    units, _ = ft.units_of(volumes, PLAN)
+    views = ft.Views(volumes, units, PLAN, cfg)
+    rng = np.random.default_rng(0)
+    places = [views.random(list(range(len(units))), rng) for _ in range(24)]
+    device, inside, outside, gaps = torch.device("cpu"), [], [], 0
+    g, labels, _, cut = views.batch(places, None, list(range(24)), ft.PLAIN, device, distorted)
+    same = views.batch(places, None, list(range(24)), ft.PLAIN, device, distorted)
+    assert torch.equal(g["image"], same[0]["image"]) and torch.equal(labels, same[1])
+    for w, y in zip(cut, labels.numpy()):
+        assert w.image.shape == w.labels.shape == PLAN.crop
+        there = w.known & (w.image > 0)
+        gaps += (w.image == 0).any()
+        assert not w.known[w.image == 0].any() and (y[~w.known] == ft.UNKNOWN).all()
+        inside += w.image[there & (w.labels == 1)].tolist()
+        outside += w.image[there & (w.labels == 0)].tolist()
+    assert gaps > 2 and np.mean(inside) > 1500 and abs(np.mean(outside) - 1000) < 60  # the bright box is still what is labeled
+    plan = ft.plan_from(["distort=" + str(Path(__file__).parents[1] / "configs" / "distort.yaml")])
+    assert plan.distort["stretch"] == distorted["stretch"] and ft.Plan().distort == {}

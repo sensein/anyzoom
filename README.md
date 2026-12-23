@@ -48,7 +48,7 @@ src/anyzoom/
   segment.py           labels of a whole volume as an OME-Zarr label image
   release.py           license check of finished runs and model cards
   fetchd.py            the transfer-node job: cache owner, request server, optional pool filler
-  data/                crops from the pool (planes, slabs, cubes; continuous zoom) and display-like augmentation
+  data/                crops from the pool (planes, slabs, cubes; continuous zoom), display-like augmentation, distortions
   model/               3-D ViT with RoPE in micrometres and adaptive-layer-norm conditioning; MAE with tube masking
   train/loop.py        restart-safe pretraining (single GPU or DDP)
 configs/               pilot.yaml (sources, budget), heldout.yaml, validation.yaml, pilot1_vits_mae.yaml, pilot1_vits_mae_stable.yaml,
@@ -312,6 +312,27 @@ maps. Voxels without data stay 0 and take no part in the window. Noise and bias 
 so that a scan with little contrast stays readable ([examples](docs/figures/augmentation.jpg)). With
 `data.normalization: acquisition` the random window is replaced by the log intensity relative to the tissue of the slab
 or scan, whose median and scale the filler stores with every block.
+
+## Distortions of the tissue
+
+People recognize tissue that is turned, squeezed, bent or torn. `-c configs/distort.yaml` makes such crops for training
+([issue 124](https://github.com/sensein/anyzoom/issues/124)). It is off by default, and no run has used it yet.
+
+* **Kinds:** turns and mirroring, stretch, squeeze, shear, bends, shifted strip joints, tears that close at both ends with the tissue
+  beside them pushed aside, cracks with a moved piece, and torn edges. Each has its own probability. Sizes are in micrometers or
+  ratios, so a large bend turns a fine crop and bends a coarse one. The file says which sizes were measured and which are assumed.
+* **One interpolation.** The loader reads zoom and distortion in one step from the stored block, which is twice as large as the crop.
+  Turned corners therefore hold tissue. Near zoom 2 the block has no room left, so such crops turn only by about multiples of 90
+  degrees. If a distortion does not fit, the zoom is reduced by up to 15 %, then the strength.
+* **Voxel size.** The model is told the mean voxel size of the distorted crop. `wrong_size_prob` is the exception: the tissue is
+  squeezed and the model is not told, as with a wrong size in a file. This makes the size input less certain on purpose.
+* **Strength of bends.** `bend_strength` is 1 for the measured size. Nothing folds over at any strength.
+* **Labels.** `anyzoom finetune ... distort=configs/distort.yaml` gives image and labels the same distortion, labels by nearest
+  neighbor. Nothing is mirrored if a class has a side. `distort.Field.inverse` finds the place of a voxel in the distorted crop.
+* **Validation** crops are never distorted. `anyzoom distorted RUN ...` scores a second copy of them, distorted alike for every run.
+* **Not there:** folds, because the pool has no sections, and runs with a context (`data.context_prob`), which are refused.
+
+`scripts/orcd_tools/distort_sheet.py` draws training crops with every kind.
 
 ## Model
 

@@ -195,6 +195,8 @@ class DataConfig:
     # Subtract the median of a bright crop before it is rounded to half precision, and add it again on the device.
     # Without it, values near 28,000 (HiP-CT) come in steps of 16 counts (data/dataset.py, `_middle`).
     crop_offset: bool = False
+    # Distortions of the tissue: turns, bends, joints, cracks (data/distort.py). Empty: none. configs/distort.yaml has all values.
+    distort: dict[str, Any] = field(default_factory=dict)
     # With a pinned list, how often each block is used (data/sampling.py). blocks: all equally often. tissue: by the tissue that
     # blocks do not share with others, balanced over the octaves of voxel size of each dataset.
     sampling: str = "blocks"
@@ -242,6 +244,11 @@ class DataConfig:
             raise ValueError(f"data.zoom must satisfy 1 <= low <= high, got {self.zoom}; below 1 a crop is upsampled")
         if not 0 <= self.context_prob <= 1:
             raise ValueError(f"data.context_prob must be between 0 and 1, not {self.context_prob}")
+        if self.distort:
+            from .data.distort import check
+            check(self.distort)
+        if self.distort and self.context_prob:
+            raise ValueError("data.distort does not work with data.context_prob: a stored context has no margin to turn it")
         if self.batching not in ("fixed", "packed"):
             raise ValueError(f"data.batching must be fixed or packed, not {self.batching!r}")
         if self.normalization not in ("window", "acquisition"):
@@ -458,7 +465,8 @@ class Config:
     # key belongs here (tests/test_config.py).
     _LATER = {"sources.datasets": {"url_bytes": ""}, "": {"student": {"teacher": "", "depths": 4}},
               "model": {"cond_norm": False, "mod_limit": 0.0, "qk_norm": False}, "train": {"clip_grad": 1.0},
-              "data": {"voxel_heights": "", "crop_offset": False, "sampling": "blocks", "shares": {}, "max_views": 5.0}}
+              "data": {"voxel_heights": "", "crop_offset": False, "distort": {}, "sampling": "blocks", "shares": {},
+                       "max_views": 5.0}}
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)

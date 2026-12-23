@@ -37,9 +37,9 @@ BANK = 2**22  # normal numbers in the noise bank
 CHUNK = 2**25  # voxels rendered at once
 
 _LAYOUT = {"median": 1, "sigma": 1, "most": 1, "offset": 1, "wave_a": WAVES, "wave_z": WAVES, "wave_y": WAVES, "wave_x": WAVES,
-           "wave_phase": WAVES, "seam_y": 1, "seam_x": 1, "seam_at": 1, "seam_width": 1, "seam_step": 1, "acquisition": 1,
-           "scale": 1, "black": 1, "log": 1, "lo": 1, "hi": 1, "gamma": 1, "invert": 1, "map": 1, "knots": KNOTS, "quantize": 1,
-           "hole": 6, "base": 1}
+           "wave_phase": WAVES, "seam_z": 1, "seam_y": 1, "seam_x": 1, "seam_at": 1, "seam_width": 1, "seam_step": 1,
+           "acquisition": 1, "scale": 1, "black": 1, "log": 1, "lo": 1, "hi": 1, "gamma": 1, "invert": 1, "map": 1,
+           "knots": KNOTS, "quantize": 1, "hole": 6, "base": 1}
 _AT = dict(zip(_LAYOUT, np.cumsum([0, *_LAYOUT.values()])[:-1].tolist()))
 N_PARAMS = sum(_LAYOUT.values())
 
@@ -109,6 +109,8 @@ def _instrument(x: torch.Tensor, valid: torch.Tensor, g: Params, eps: torch.Tens
             gain = gain + g("wave_a", i) * torch.cos(phase)
     if g.any("seam_step"):
         along = g("seam_y") * u[1] + g("seam_x") * u[2]
+        if g.any("seam_z"):
+            along = along + g("seam_z") * u[0]
         gain = gain + g("seam_step") * (torch.sigmoid((along - g("seam_at")) / g("seam_width")) - 0.5)
     return torch.where(valid, x * torch.exp(gain), x)
 
@@ -127,6 +129,8 @@ def _instrument_at(x: np.ndarray, p: np.ndarray, eps: np.ndarray, u: list[np.nda
         gain += g("wave_a", i) * np.cos(at + g("wave_phase", i))
     if g("seam_step"):
         along = g("seam_y") * u[1] + g("seam_x") * u[2]
+        if g("seam_z"):
+            along = along + g("seam_z") * u[0]
         gain += g("seam_step") * (1 / (1 + np.exp(np.minimum(-(along - g("seam_at")) / g("seam_width"), 80))) - 0.5)
     return x * np.exp(gain) if gain.any() else x
 
@@ -195,8 +199,10 @@ def render(x: torch.Tensor, params: torch.Tensor) -> torch.Tensor:
 
 
 def draw(x: torch.Tensor | np.ndarray, modality: str, cfg: dict, rng: np.random.Generator, level: float = 0.0,
-         stats: tuple[float, float] | None = None, normalization: str = "window", base: float = 0.0) -> np.ndarray:
-    """The parameters of one crop (D, H, W) of raw intensities, 0 for no data. `base` was subtracted from them (`raw`).
+         stats: tuple[float, float] | None = None, normalization: str = "window", base: float = 0.0,
+         seam: tuple[float, ...] | None = None) -> np.ndarray:
+    """The parameters of one crop (D, H, W) of raw intensities, 0 for no data. `base` was subtracted from them (`raw`). `seam`
+    is where the crop has a shifted strip joint (`distort.Field.seam`); the step in brightness is then there, and only there.
 
     `level` is the pyramid level plus log2 of the magnification. `stats` are the median and robust scale of log1p
     intensity over the tissue of the acquisition; without them the crop's own median and the window are used.
@@ -242,6 +248,15 @@ def draw(x: torch.Tensor | np.ndarray, modality: str, cfg: dict, rng: np.random.
         put("seam_at", rng.uniform(0, 1))
         put("seam_width", _logu(rng, 0.5, max(x.shape[ax] / 16, 1.0)) / x.shape[ax])
         put("seam_step", rng.uniform(-1, 1) * cfg.get("seam_step", 0.5))
+    if seam:
+        *way, at, width, step = seam
+        for ax, w in zip("zyx", way):
+            put(f"seam_{ax}", w)
+        put("seam_at", at)
+        put("seam_width", width)
+        # by a number of its own, so that the others stay the same; none for crops shown as they are (seam_prob 0)
+        put("seam_step", (np.random.default_rng(int(p[_AT["offset"]])).uniform(-1, 1) * step)
+            if cfg.get("seam_prob", 0.15) else 0.0)
     if normalization == "acquisition" and stats:
         put("acquisition", 1.0)
         put("scale", max(stats[1], 1e-3))
