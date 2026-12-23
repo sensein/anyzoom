@@ -211,8 +211,38 @@ least 3 of the 4 donors, **and** that the mean of the differences of the donors 
 is defined the same way, with the mean over the random networks. The second table, with the settings tuned on the donors that
 are scored, decides nothing, and neither does the repeat on 64 principal components.
 
+**Result with run 1a** (23 December 2026, code `c2f838e5`). By the definitions above, trained features are better than brightness
+and contrast over the whole crop, and better than random weights, each in 4 of 4 donors.
+
+| Input | Mean Dice (range over donors) | Balanced accuracy | MCC |
+| --- | --- | --- | --- |
+| Most frequent class | 0.185 (0.180 to 0.188) | 0.333 | none |
+| Brightness of the patch | 0.688 (0.627 to 0.726) | 0.694 | 0.554 |
+| Brightness and contrast of the whole crop | 0.759 (0.708 to 0.793) | 0.754 | 0.645 |
+| Random weights, 3 seeds | 0.682 (0.579 to 0.801) | 0.692 | 0.556 |
+| Trained weights | 0.796 (0.746 to 0.832) | 0.796 | 0.703 |
+| Ceiling: one true label per token | 0.878 (0.846 to 0.896) | 0.878 | 0.818 |
+
+| Donor | Random minus brightness | Trained minus random | Trained minus brightness |
+| --- | --- | --- | --- |
+| I55 | -0.004 | +0.042 | +0.038 |
+| I63 | -0.213 | +0.251 | +0.038 |
+| I64 | +0.008 | +0.031 | +0.038 |
+| EXC022 | -0.094 | +0.130 | +0.035 |
+
+![Dice of each donor and class for brightness and contrast, random weights and trained weights, with the ceiling](figures/three-inputs-dice.png)
+
+- The classes are white matter, infragranular and supragranular layers, with a prevalence of 0.383, 0.349 and 0.268.
+- The gain over brightness is small, and the architecture alone does not give it: random weights are no better than brightness.
+- With 64 principal components, which decides nothing, trained minus brightness is +0.016 to +0.071.
+- **Limits:** four donors, MRI only, no claim of significance, and no evidence about new donors or about light sheet. In 2 of the 4
+  donors the head on the brightness of the patch did not converge in 300 steps, and in one donor the head of one random network.
+  For two donors the weight decay chosen for the trained features lies at the end of its grid.
+- The shard list of run 1a has none of these donors: its MRI is DANDI 000243 only.
+
 ## Changes
-All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the pilot had been scored on labels.
+All on 23 December 2026. When they were made, no run on `pilot-v2` had started, and no encoder of the pilot had been scored
+on labels.
 
 - **A cell needs 40 crops,** not 30, before it counts in R. Reason: 40 is what the shard list aims for in every cell. One cell stays
   below it, HiP-CT at 256 to 512 um with 9 crops, and does not count under either number. Set before any R was read.
