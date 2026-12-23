@@ -61,7 +61,7 @@ These came from looking again at 8 crops in the full image. Each one changed a l
 - **Look for the lining, not for the gap.** A ventricle is lined by ependyma, a thin line of cells in YOYO. An empty space without it may be a fissure or a tear.
 - **Follow a doubtful body through the neighboring planes, a few mm each way.** Two nuclei that touch in one plane are apart in another. A bright patch can be a sheet cut flat.
 - **In a fold, draw every border.** Around the bottom of a sulcus layers do not keep a fixed share of the depth, and the model of equal volume did not repair that here.
-- **A dim strip hides cells.** `cells` names such rows. What is missing there is unknown, not absent.
+- **Few cells can mean a dim strip or white matter.** `cells` names rows where few bright cells stand out, and cannot tell the two apart. Look at another stain. In a dim strip, what is missing is unknown and not absent.
 
 ## Showing it to a person
 
@@ -85,5 +85,5 @@ One specimen for each kind of image. The Dice values are agreement between my ou
 | Hippocampus | outline by hand in allineate | granule layer, hilus, CA3 and CA2, fimbria | CA1 against subiculum; a threshold for the granule layer (Dice 0.43) |
 | Deep nuclei | outline by eye; SynthSeg | thalamus (Dice 0.83), putamen (0.59); claustrum in HiP-CT by eye only | SynthSeg on caudate (0.12) and pallidum (0) in this plane |
 | Cells | `cells`, `cellpose_sam` | NeuN at 2.6 um: 95 % of the one have a cell of the other within 8 um, 84 % the other way | outlines at 5 um; dim bands of a strip (a local threshold finds 19 % of the usual number in place of 9 %); dim cells; cells darker than their surroundings |
-| Vessels | `vessels` | all voxels found at 20 um lie on a vessel found at 5 um (by chance: 45 %) | thin vessels in pieces along the depth: joining them by direction did not help. Wide and hollow vessels now come out whole in three crops, by eye |
+| Vessels | `vessels` | all voxels found at 20 um lie on a vessel found at 5 um (by chance: 45 %) | thin vessels in pieces along the depth: joining them by direction did not help. Wide and hollow vessels come out whole by eye, in the same three crops of two slabs in which this was set up. False ones: a dark hole without a wall, the inside of a loop, a mesh of thin lines |
 | Artifacts | by hand | strip edges, tears | `strips` marked half of the rows in one crop |

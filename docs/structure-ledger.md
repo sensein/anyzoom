@@ -82,7 +82,7 @@ Programs are in `scripts/structures/`. They read and write below the directory i
 | 75 | layers in a fold | equal volume in place of a fixed share of the depth | sulcus: range of the I/II border 0.16-0.40 against 0.19-0.35; bank: worse | not kept, borders drawn by hand |
 | 76 | cells | threshold that follows the noise in the plane | people's nuclei: F1 0.81 and 0.81, with half of each volume dimmed 0.73 and 0.77 | kept as an option |
 | 77 | thin vessels | pieces joined by direction over 35 um | 22 gaps closed, pieces not fewer (114 and 130) | not kept |
-| 78 | wide and hollow vessels | body at a coarser scale, and what a closed wall encloses | whole in three crops, by eye | kept |
+| 78 | wide and hollow vessels | body at a coarser scale, and what a closed wall encloses | whole by eye, in the same three crops of two slabs in which it was set up | kept; false ones in a hole without a wall, a loop and a mesh |
 
 **Resources.** GPU: 1.8 GPU-hours, of which 0.24 were lost to a job that held an L40S during a slow download and 0.17 to a setting that was too large. Disk: 30 GB, of which the labels take less than 10 MB.
 GPU jobs: 34012515 (canceled), 34017418 (failed import), 34020755 (Segmento), 34022200 (VesSynth), 34040256 (canceled), 34044847 and 34047175 (Cellpose-SAM, stopped when the runs that count were done).

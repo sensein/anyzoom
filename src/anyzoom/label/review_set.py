@@ -17,6 +17,8 @@ from pathlib import Path
 import numpy as np
 
 from ..heldout import HeldOut
+from ..sources.dandi import Asset
+from .run import named
 
 AXES = "zyx"
 
@@ -37,9 +39,9 @@ def label_of(text: str, term: str | None = None, version: str = "") -> dict:
     }
 
 
-def rings_of(mask: np.ndarray, voxel, origin=(0.0, 0.0), tolerance: float = 0.6, least: int = 4) -> list[list[list[float]]]:
+def rings_of(mask: np.ndarray, voxel, origin=(0.0, 0.0), tolerance: float = 0.6, least: int = 1) -> list[list[list[float]]]:
     """The outlines of a mask, holes included (even-odd rule). `voxel` and `origin` are those of its two axes; `tolerance` and
-    `least`, the smallest number of pixels of a part, are in pixels."""
+    `least`, the smallest number of pixels of a part, are in pixels. Say it in `coverage_note` when parts are left out."""
     from scipy.ndimage import label
 
     parts, n = label(mask)
@@ -73,9 +75,10 @@ def rings_of(mask: np.ndarray, voxel, origin=(0.0, 0.0), tolerance: float = 0.6,
                 break
         p = np.array(ring, float)
         if tolerance:  # through the middle of the pixel edges, so that a slanted border is no staircase
-            p = _thin((p + np.roll(p, -1, 0)) / 2, tolerance)
-        if len(p) >= 3:
-            out.append(np.round((p - 1) * np.asarray(voxel, float) + np.asarray(origin, float), 1).tolist())
+            p = (p + np.roll(p, -1, 0)) / 2
+            thin = _thin(p, tolerance)
+            p = thin if len(thin) >= 3 else p  # a part of one or two pixels would vanish
+        out.append(np.round((p - 1) * np.asarray(voxel, float) + np.asarray(origin, float), 1).tolist())
     return out
 
 
@@ -99,6 +102,28 @@ def _thin(ring: np.ndarray, tolerance: float) -> np.ndarray:
     return p[sorted(keep - {len(ring)})]
 
 
+def _check(id: str, version: dict, place: dict) -> None:
+    """A version says when, with what, and where, and nothing else: whatever is beside that would be shown to the person at
+    once."""
+    if set(version) != {"made", "made_with", "shapes"}:
+        raise ValueError(f"{id}: a version holds made, made_with and shapes, not {sorted(version)}")
+    if not version["shapes"]:
+        raise ValueError(f"{id} has a version without an outline")
+    for s in version["shapes"]:
+        if set(s) - {"axis", "position", "closed", "rings", "shown"}:
+            raise ValueError(f"{id}: unknown keys in an outline: {sorted(s)}")
+        if s["axis"] != place["axis"]:
+            raise ValueError(f"{id}: an outline along {s['axis']} at a place that looks along {place['axis']}")
+        if not s["rings"] or any(len(r) < (3 if s["closed"] else 2) for r in s["rings"]):
+            raise ValueError(f"{id}: an outline without a ring, or a ring with too few points")
+        lo, hi = s.get("shown", (s["position"], s["position"]))
+        if not lo <= s["position"] <= hi:
+            raise ValueError(f"{id}: an outline at {s['position']} that is shown from {lo} to {hi}")
+    ranges = [s.get("shown", (s["position"], s["position"])) for s in version["shapes"]]
+    if not any(lo <= place["position"] <= hi for lo, hi in ranges):
+        raise ValueError(f"{id}: no outline is shown on the plane of place {place['id']}")
+
+
 @dataclass
 class ReviewSet:
     id: str
@@ -107,33 +132,55 @@ class ReviewSet:
     created: str
     set_version: int = 1
     license: str = "CC-BY-4.0"
+    assets: list[Asset] = field(default_factory=list)  # as the archive lists them (`list_assets`): what an id stands for
     makers: dict = field(default_factory=dict)
     images: dict = field(default_factory=dict)
     places: list = field(default_factory=list)
     structures: list = field(default_factory=list)
     hidden: dict = field(default_factory=dict)
 
-    def slab(self, key: str, title: str, path: str, stains: dict[str, list[str]], voxel) -> None:
-        """A slab of DANDI:000108 by the path of one of its stains, with the zarr ids of the strips of each stain. Held-out ones
-        are refused."""
-        if entry := HeldOut.load().find("000108", path):
-            raise PermissionError(f"{path} is held out ({entry.id})")
-        got = {k: re.search(rf"_{k}-([A-Za-z0-9]+)", "_" + path.rsplit("/", 1)[-1])[1] for k in ("sub", "ses", "sample")}
+    def _asset(self, id: str) -> Asset:
+        """The asset of a zarr id, if the archive lists it and it is not held out. The page opens what the id says, not what
+        the path says."""
+        found = [a for a in self.assets if a.object_id == id]
+        if len(found) != 1:
+            raise ValueError(f"the assets do not list {id}")
+        dandiset, path = named(f"{found[0].dandiset}:{found[0].path}")
+        if entry := HeldOut.load().find(dandiset, path):
+            raise PermissionError(f"{path} is held out ({entry.id}: {entry.reason})")
+        return found[0]
+
+    def slab(self, key: str, title: str, subject: str, session: str, sample: str, stains: dict[str, list[str]], voxel) -> None:
+        """A slab of DANDI:000108, with the zarr ids of the strips of each stain. Every strip must be of this slab, and none
+        held out."""
+        if not stains or not all(stains.values()):
+            raise ValueError("a slab needs the strips of at least one stain")
+        for stain, ids in stains.items():
+            for id in ids:
+                a = self._asset(id)
+                got = [
+                    re.search(rf"(?:^|_){k}-([A-Za-z0-9]+)", a.path.rsplit("/", 1)[-1]) for k in ("sub", "ses", "sample", "stain")
+                ]
+                if a.dandiset != "000108" or [g and g[1] for g in got] != [subject, session, str(sample), stain]:
+                    raise ValueError(f"{id} is {a.path}, not sample {sample} {stain} of sub-{subject}, session {session}")
         self.images[key] = {
             "kind": "slab",
             "title": title,
             "dandiset": "000108",
-            "subject": got["sub"],
-            "session": got["ses"],
-            "sample": got["sample"],
+            "subject": subject,
+            "session": session,
+            "sample": str(sample),
             "stains": stains,
             "unit": "um",
             "voxel": [float(v) for v in voxel],
         }
 
-    def volume(self, key: str, title: str, dandiset: str, path: str, zarr: str, voxel) -> None:
-        if entry := HeldOut.load().find(dandiset, path):
-            raise PermissionError(f"{path} is held out ({entry.id})")
+    def volume(self, key: str, title: str, source: str, zarr: str, voxel) -> None:
+        """A single OME-Zarr by dandiset:path and its zarr id, which must belong together."""
+        dandiset, path = named(source)
+        a = self._asset(zarr)
+        if (a.dandiset, a.path) != (dandiset, path):
+            raise ValueError(f"{zarr} is {a.name}, not {source}")
         self.images[key] = {
             "kind": "zarr",
             "title": title,
@@ -156,6 +203,12 @@ class ReviewSet:
         windows=None,
         look_at: str = "",
     ) -> None:
+        if image not in self.images:
+            raise ValueError(f"no image {image}")
+        if axis not in AXES or any(q["id"] == id for q in self.places):
+            raise ValueError(f"place {id}: another axis than z, y, x, or an id that is taken")
+        if stain and stain not in self.images[image].get("stains", {}):
+            raise ValueError(f"image {image} has no stain {stain}")
         p = {
             "id": id,
             "title": f"Place {id}",
@@ -192,13 +245,16 @@ class ReviewSet:
         """`versions`: dictionaries with `made`, `made_with` and `shapes`, oldest first."""
         if maker not in self.makers:
             raise ValueError(f"no maker {maker}")
-        if not any(p["id"] == place for p in self.places):
+        at = next((p for p in self.places if p["id"] == place), None)
+        if at is None:
             raise ValueError(f"no place {place}")
         if any(q["id"] == id for q in self.structures):
             raise ValueError(f"{id} is there already")
+        if not versions:
+            raise ValueError(f"{id} has no version")
+        for v in versions:
+            _check(id, v, at)
         versions = [{"version": i + 1, **v} for i, v in enumerate(versions)]
-        if not versions or not all(v["shapes"] for v in versions):
-            raise ValueError(f"{id} has a version without an outline")
         s = {"id": id, "place": place, "label": label, "maker": maker, "origin": origin, "coverage": coverage}
         if coverage_note:
             s["coverage_note"] = coverage_note

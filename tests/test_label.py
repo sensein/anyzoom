@@ -10,6 +10,7 @@ pytest.importorskip("PIL")
 
 from anyzoom.label import annotator, place, review_set, run, tools
 from anyzoom.label.tools import Crop
+from anyzoom.sources.dandi import Asset
 from anyzoom.structures.outline import fill_polygon
 
 rng = np.random.default_rng(0)
@@ -94,14 +95,19 @@ def test_a_hollow_vessel_comes_out_whole_and_a_thin_one_is_not_wide():
     assert not walls.labels[15][r < 6].any()
 
 
-def test_a_dim_strip_is_named_in_the_notes():
+def test_rows_with_few_bright_cells_are_named_without_a_reason_for_it():
     v = cells_image((8, 200, 120), 500, 4.0)
-    v[:, 100:150] = 100 + 0.2 * (v[:, 100:150] - 100) + 60
-    c = Crop(v, (2.5, 2.5, 2.5), "lightsheet", "YO")
-    ((a, b),) = tools.dim_rows(c)
-    assert abs(a - 100) < 15 and abs(b - 150) < 15
-    assert "missed there" in tools.cells(c, diameter_um=10.0).notes[0]
-    assert tools.dim_rows(Crop(cells_image((8, 200, 120), 500, 4.0), (2.5, 2.5, 2.5), "lightsheet", "YO")) == []
+    dim = v.copy()
+    dim[:, 100:150] = 160 + 0.2 * (v[:, 100:150] - 100)
+    few = v.copy()  # white matter in NeuN: as bright as the cortex on the whole, and without cells
+    few[:, 100:150] = np.median(v[:, :100]) + rng.normal(0, 8, (8, 50, 120))
+    for w in (dim, few):
+        c = Crop(w, (2.5, 2.5, 2.5), "lightsheet", "NN")
+        ((a, b),) = tools.dim_rows(c)
+        assert abs(a - 100) < 15 and abs(b - 150) < 15
+        (note,) = tools.cells(c, diameter_um=10.0).notes
+        assert "either a dim strip or tissue with few cells" in note and "missed" not in note
+    assert tools.dim_rows(Crop(v, (2.5, 2.5, 2.5), "lightsheet", "NN")) == []
 
 
 def test_a_local_threshold_finds_cells_beside_a_noisy_part():
@@ -530,27 +536,161 @@ def test_outlines_of_a_mask_give_the_mask_back_with_its_holes():
     assert len(ring) < 80 and (fill_polygon(np.array(ring) - 0.5, disk.shape) == disk).mean() > 0.99
 
 
-def test_a_review_set_keeps_the_makers_notes_apart(tmp_path):
-    r = review_set.ReviewSet(
-        "x", "Pilot", "not checked", "2026-12-23T00:00:00Z", makers={"m1": {"kind": "software", "name": "program"}}
-    )
-    name = "sub-MITU01/ses-20211109h17m54s46/micr/sub-MITU01_ses-20211109h17m54s46_sample-{}_stain-YO_run-1_SPIM.ome.zarr"
-    r.slab("a", "Slab 105", name.format(105), {"YO": [OPEN]}, (2.5, 3.6, 2.5))
-    with pytest.raises(PermissionError):
-        r.slab("b", "Slab 156", name.format(156), {"YO": [HELD]}, (2.5, 3.6, 2.5))
-    r.place("4", "a", 2834.7, (10, 20), (30, 40), stain="YO")
-    one = {
-        "made": "2026-12-23T00:00:00Z",
-        "made_with": "hand",
-        "shapes": [review_set.shape(2834.7, [[[0, 0], [0, 9], [9, 9]]], (2800, 2900))],
-    }
-    term = review_set.label_of("hippocampus fimbria", "UBERON:0002310", "2026-11-13")
-    r.structure("4-1", "4", term, "m1", "drawn", [one, one], "#ff0000", confidence=0.6, doubts="torn")
-    for wrong in ({"id": "4-1", "place": "4"}, {"id": "4-2", "place": "9"}, {"id": "4-2", "place": "4", "maker": "m2"}):
-        with pytest.raises(ValueError):
-            r.structure(**{"label": term, "maker": "m1", "origin": "drawn", "versions": [one], "color": "#ff0000", **wrong})
-    d = json.loads(r.write(tmp_path / "set.json").read_text())
-    s = d["structures"][0]
+def slab_asset(id, sample="105", stain="YO", subject="MITU01"):
+    n = f"sub-{subject}_ses-20211109h17m54s46_sample-{sample}_stain-{stain}_run-1_chunk-1_SPIM.ome.zarr"
+    return Asset("000108", f"sub-{subject}/ses-20211109h17m54s46/micr/{n}", f"https://x/zarr/{id}/", "zarr", id, 0)
+
+
+ID = {k: f"{k * 8}-{k * 4}-4{k * 3}-8{k * 3}-{k * 12}" for k in "123456789"}
+HIP = "sourcedata/raw/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_XPCT.ome.zarr"
+ASSETS = [
+    slab_asset(ID["1"]),
+    slab_asset(ID["2"], stain="NN"),
+    slab_asset(ID["3"], sample="156"),
+    slab_asset(ID["4"], subject="SChmi53"),
+    slab_asset(ID["5"], sample="106"),
+    Asset("001278", HIP, "", "zarr", ID["6"], 0),
+    Asset("001278", HIP.replace("Hb2", "Hb1"), "", "zarr", ID["7"], 0),
+]
+SLAB = ("MITU01", "20211109h17m54s46", "105")
+
+
+@pytest.fixture
+def pilot():
+    makers = {"m1": {"kind": "software", "name": "program"}}
+    r = review_set.ReviewSet("x", "Pilot", "names not reviewed", "2026-12-23T00:00:00Z", assets=ASSETS, makers=makers)
+    r.slab("a", "Slab 105", *SLAB, {"YO": [ID["1"]], "NN": [ID["2"]]}, (2.5, 3.6, 2.5))
+    r.place("4", "a", 2834.7, (1000, 7000), (300, 500), stain="YO", windows={"YO": (10, 900)}, look_at="Two stains.")
+    return r
+
+
+def version(**k):
+    mask = np.zeros((6, 8), bool)
+    mask[2:4, 3:7] = True
+    ring = review_set.rings_of(mask, (10.0, 20.0), (1000.0, 7000.0), tolerance=0)
+    return {"made": "2026-12-23T00:00:00Z", "made_with": "hand", "shapes": [review_set.shape(2834.7, ring, (2800, 2900))], **k}
+
+
+FIMBRIA = review_set.label_of("hippocampus fimbria", "UBERON:0002310", "2026-11-13")
+
+
+def test_a_review_set_is_written_with_the_exact_places_and_outlines(tmp_path, pilot):
+    notes = {"confidence": 0.61, "evidence": "smooth sheet", "doubts": "torn surface", "other_names": ["alveus"]}
+    pilot.structure("4-1", "4", FIMBRIA, "m1", "drawn", [version(), version()], "#ff0000", **notes)
+    text = pilot.write(tmp_path / "set.json").read_text()
+    d = json.loads(text)
+    assert d["schema"] == "allineate.review-set" and d["schema_version"] == "1.0.0" and "assets" not in d
+    assert d["places"] == [
+        {
+            "id": "4",
+            "title": "Place 4",
+            "image": "a",
+            "axis": "z",
+            "position": 2834.7,
+            "center": [1000.0, 7000.0],
+            "field": [300.0, 500.0],
+            "stain": "YO",
+            "windows": {"YO": [10.0, 900.0]},
+            "look_at": "Two stains.",
+        }
+    ]
+    a = d["images"]["a"]
+    assert (a["subject"], a["session"], a["sample"]) == SLAB and a["voxel"] == [2.5, 3.6, 2.5] and a["unit"] == "um"
+    (s,) = d["structures"]
     assert [v["version"] for v in s["versions"]] == [1, 2] and s["label"]["iri"].endswith("UBERON_0002310")
-    assert "confidence" not in json.dumps(d["structures"]) and d["hidden"]["4-1"] == {"confidence": 0.6, "doubts": "torn"}
-    assert d["places"][0]["title"] == "Place 4" and d["images"]["a"]["sample"] == "105"
+    (o,) = s["versions"][1]["shapes"]
+    assert (o["axis"], o["position"], o["shown"], o["closed"]) == ("z", 2834.7, [2800.0, 2900.0], True)
+    (ring,) = o["rings"]
+    assert {tuple(p) for p in ring} >= {(1020.0, 7060.0), (1020.0, 7140.0), (1040.0, 7060.0), (1040.0, 7140.0)}
+    assert min(ring) == [1020.0, 7060.0] and max(ring) == [1040.0, 7140.0]
+    assert d.pop("hidden") == {"4-1": notes}
+    for secret in ("0.61", "smooth sheet", "torn surface", "alveus", "confidence", "evidence", "doubts"):
+        assert secret not in json.dumps(d)
+
+
+@pytest.mark.parametrize(
+    "stains, error",
+    [
+        ({"YO": [ID["3"]]}, PermissionError),  # slab 156
+        ({"YO": [ID["4"]]}, PermissionError),  # another donor, held out
+        ({"YO": [ID["1"]], "NN": [ID["2"], ID["3"]]}, PermissionError),
+        ({"YO": [ID["5"]]}, ValueError),  # slab 106 under the name of 105
+        ({"NN": [ID["1"]]}, ValueError),  # YO under the name of NN
+        ({"YO": [ID["9"]]}, ValueError),  # not listed
+        ({"YO": []}, ValueError),
+        ({}, ValueError),
+    ],
+)
+def test_a_slab_of_a_review_set_goes_by_what_its_ids_stand_for(pilot, stains, error):
+    with pytest.raises(error):
+        pilot.slab("b", "Slab 105", *SLAB, stains, (2.5, 3.6, 2.5))
+    assert list(pilot.images) == ["a"]
+
+
+@pytest.mark.parametrize(
+    "source, id, error",
+    [
+        ("001278:" + HIP.replace("Hb2", "Hb1"), ID["7"], PermissionError),
+        ("001278:" + HIP, ID["7"], PermissionError),  # an open path with a held-out id
+        ("./001278:" + HIP.replace("Hb2", "Hb1"), ID["7"], ValueError),
+        ("DANDI:001278:" + HIP, ID["6"], ValueError),
+        ("001278:./" + HIP, ID["6"], ValueError),
+        ("001278:" + HIP.replace("overview", "zoom1"), ID["6"], ValueError),
+        ("001278:" + HIP, ID["9"], ValueError),
+    ],
+)
+def test_a_volume_of_a_review_set_needs_a_plain_address_and_its_own_id(pilot, source, id, error):
+    pilot.volume("ok", "Block", "001278:" + HIP, ID["6"], (8, 8, 8))
+    with pytest.raises(error):
+        pilot.volume("b", "Block", source, id, (8, 8, 8))
+    assert list(pilot.images) == ["a", "ok"]
+
+
+RING = [[[0, 0], [0, 9], [9, 9]]]
+WRONG = {
+    "no place": {"place": "9"},
+    "no maker": {"maker": "m2"},
+    "no version": {"versions": []},
+    "no outline": {"versions": [version(shapes=[])]},
+    "confidence in a version": {"versions": [version(confidence=0.6)]},
+    "a number of its own": {"versions": [version(version=3)]},
+    "a note in an outline": {"versions": [version(shapes=[{**review_set.shape(2834.7, RING), "note": "torn"}])]},
+    "another axis": {"versions": [version(shapes=[review_set.shape(2834.7, RING, axis="y")])]},
+    "no ring": {"versions": [version(shapes=[review_set.shape(2834.7, [])])]},
+    "a ring of two points": {"versions": [version(shapes=[review_set.shape(2834.7, [[[0, 0], [0, 9]]])])]},
+    "shown beside itself": {"versions": [version(shapes=[review_set.shape(2834.7, RING, (2840, 2900))])]},
+    "not shown at the place": {"versions": [version(shapes=[review_set.shape(2700.0, RING, (2650, 2750))])]},
+}
+
+
+@pytest.mark.parametrize("why", WRONG)
+def test_a_review_set_refuses_what_the_page_could_not_show_or_should_not(pilot, why):
+    good = {
+        "id": "4-1",
+        "place": "4",
+        "label": FIMBRIA,
+        "maker": "m1",
+        "origin": "drawn",
+        "versions": [version()],
+        "color": "#ff0000",
+    }
+    with pytest.raises(ValueError):
+        pilot.structure(**{**good, **WRONG[why]})
+    assert pilot.structures == [] and pilot.hidden == {}
+    pilot.structure(**good)
+    with pytest.raises(ValueError, match="already"):
+        pilot.structure(**good)
+
+
+def test_a_place_needs_an_image_and_a_stain_that_are_there(pilot):
+    for wrong in ({"image": "b"}, {"axis": "t"}, {"stain": "LEC"}, {"id": "4"}):
+        with pytest.raises(ValueError):
+            pilot.place(**{"id": "5", "image": "a", "position": 1.0, "center": (1, 2), "field": (3, 4), **wrong})
+    assert len(pilot.places) == 1
+
+
+def test_no_part_of_a_mask_is_left_out_unless_it_is_asked_for():
+    m = np.zeros((12, 12), bool)
+    m[2, 2], m[5, 5:7], m[8:11, 8:11] = True, True, True
+    assert len(review_set.rings_of(m, (1, 1))) == 3
+    assert len(review_set.rings_of(m, (1, 1), least=3)) == 1

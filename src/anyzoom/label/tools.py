@@ -420,7 +420,8 @@ def dim_rows(crop: Crop, share: float = 0.6, over_um: float = 60.0) -> list[tupl
         (1, 6),
         "bright round cells of known size, YO and NN at 1 to 3 um; counts and centers",
         "cells darker than their surroundings, as in an inverted image: it finds the gaps between them. Touching "
-        "cells merge or split; dim strips, which the notes name; NN in some slabs; 5 um voxels show most large "
+        "cells merge or split; dim strips. The notes name rows where few cells stand out, which can be white "
+        "matter as well; NN in some slabs; 5 um voxels show most large "
         "cells only; masks are rough",
         "CellSeg3D (people): F1 of centers 0.91, 0.81 with one setting for all volumes. With half of each volume dimmed to 35 %, "
         "`local_um` raises 0.73 to 0.77. In a dim strip of slab 128 it finds 19 % of the usual number in place "
@@ -437,8 +438,9 @@ def cells(
     height: float = 0.45,
     local_um: float = 0.0,
 ) -> Labels:
-    """`local_um` follows the noise within the plane, so that a dim part gets a threshold of its own. The report names rows
-    where cells hardly stand out: what is missing there is unknown, and not absent."""
+    """`local_um` follows the noise within the plane, so that a dim part gets a threshold of its own. The notes name rows
+    where few bright
+    cells stand out. The tool cannot tell a dim strip from tissue with few cells."""
     s = [max(diameter_um / 2.35 / v * 0.9, 0.6) for v in crop.voxel_um]
     at, strength = detect_blobs(crop.image, s, k, valid, local_um / crop.voxel_um[1])
     m = blob_masks(crop.image, at, s, reach=2.2, height=height)
@@ -460,7 +462,11 @@ def cells(
     )
     out.provenance["count"] = len(at)
     for a, b in dim_rows(crop):
-        out.notes.append(f"rows {a} to {b} (of {crop.image.shape[1]}) are dim: most cells are missed there")
+        out.notes.append(
+            f"few bright cells stand out in rows {a} to {b} (of {crop.image.shape[1]}): either a dim strip or "
+            f"tissue with few cells. "
+            "Look at another stain"
+        )
     return out
 
 
@@ -503,9 +509,10 @@ def cellpose_sam(crop: Crop, masks: np.ndarray) -> Labels:
         (2, 30),
         "bright vessels in LEC as ridges over a slow glow, best where the glow is low",
         "where the glow is high most of what it finds is noise; capillaries break into pieces, and joining the pieces by their "
-        "direction did not help; two capillaries that touch can "
-        "enclose a false wide one",
-        "not against people",
+        "direction did not help. False wide vessels: a dark hole of 100 um without a wall, the inside of a loop "
+        "of one thin vessel, and "
+        "a mesh of thin lines (6.5 % of the voxels wide against 0.9 % thin, in a made-up image)",
+        "not against people. The wide class was set up and looked at in the same three crops of two slabs",
         stains=("LEC",),
     )
 )
