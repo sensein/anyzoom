@@ -20,6 +20,7 @@ import torch.distributed as dist
 
 from ..data.dataset import _Crops, crop_block
 from ..pool.pins import read_at
+from ..sources.light import DONE
 from ..validation import octave
 
 RATIOS = (0.5, 0.75)
@@ -81,11 +82,18 @@ class FixedCrops(_Crops):
         if self.light:  # slabs with even light, and those for which there is no correction
             how = [self.light.state(c["meta"]) if c["meta"].get("modality") == "lightsheet" else "other" for c in self.crops]
             out["loss_by_light"] = means(loss, ok, how)
+
+        def by_cell(key: str, names: list[str], at) -> dict:
+            at = list(at)
+            names = [names[i] for i in at]
+            scored = Counter(n for n, x in zip(names, ok[:, at].min(0)) if x)  # with something to predict at both ratios
+            return {f"loss_by_dataset_and_{key}": means(loss[:, at], ok[:, at], names),
+                    f"crops_by_dataset_and_{key}": {n: scored[n] for n in sorted(set(names))}}
         for key, of in (("octave", octave), ("level", lambda c: c["meta"]["level"])):  # for score R (compare.py)
             names = [f"{c['meta']['dataset']}|{of(c)}" for c in self.crops]
-            out[f"loss_by_dataset_and_{key}"] = means(loss, ok, names)
-            scored = Counter(n for n, x in zip(names, ok.min(0)) if x)  # crops with something to predict at both ratios
-            out[f"crops_by_dataset_and_{key}"] = {n: scored[n] for n in sorted(set(names))}
+            out |= by_cell(key, names, range(len(names)))
+            if self.light and key == "octave":  # the light-sheet crops with even light by themselves
+                out["even_light_only"] = by_cell(key, names, [i for i, x in enumerate(how) if x == DONE])
         return {**out, "crops": len(self.crops), "seconds": round(time.monotonic() - t0, 2)}
 
     @torch.no_grad()

@@ -7,6 +7,7 @@ import pytest
 
 from anyzoom import cli
 from anyzoom.compare import read_run, rule, score, stop_reasons, table, text
+from anyzoom.sources.light import DONE
 from anyzoom.train.validate import FixedCrops
 
 LS, MRI = "dandi-000108", "dandi-000243"
@@ -262,12 +263,15 @@ def test_a_row_that_was_cut_off_does_not_take_the_next_one_with_it(tmp_path):
 
 def test_only_scored_crops_count():
     crops = FixedCrops.__new__(FixedCrops)
-    crops.light = None
-    crops.crops = [{"crop": [16] * 3, "region": [16] * 3, "meta": {"dataset": LS, "level": 0, "geometry": "slab", "thin_axis": 0,
-                                                                       "voxel_um": [2.0, 2.0, 2.0]}}] * 3
+    meta = {"dataset": LS, "level": 0, "geometry": "slab", "thin_axis": 0, "voxel_um": [2.0, 2.0, 2.0], "modality": "lightsheet"}
+    crops.crops, crops.light = [{"crop": [16] * 3, "region": [16] * 3, "meta": meta}] * 3, None
     crops.losses = lambda *_: (np.array([[1.0, 3.0, 0.0]] * 2), np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]))
+    assert "even_light_only" not in crops.score(None, None, None)
+    crops.light = type("Light", (), {"state": lambda self, m: next(self.states), "states": iter([DONE, "as stored", DONE])})()
     row = crops.score(None, None, None)
     assert row["crops_by_dataset_and_octave"] == {f"{LS}|1": 2} and row["crops_by_dataset_and_level"] == {f"{LS}|0": 2}
+    even = row["even_light_only"]
+    assert even["crops_by_dataset_and_octave"] == {f"{LS}|1": 1} and even["loss_by_dataset_and_octave"][f"{LS}|1"]["0.75"] == 0.5
     assert row["loss_by_dataset_and_octave"][f"{LS}|1"]["0.5"] == 2.0 and row["crops"] == 3
 
 
@@ -276,7 +280,10 @@ def test_the_table_and_the_last_row_of_a_step(tmp_path):
     r = _run(tmp_path, "r", 0, first, _row(ls=0.4, heldout_region=_row(ls=0.44, mri=0.2)), done=False)
     assert r["R"] == pytest.approx(0.3)  # the step was repeated after a restart
     assert r["region"]["difference"] == pytest.approx(0.08 / 3) and r["region"]["octaves"] == 3
-    assert "| 0.4000 | 0.4400 | +0.0400 |" in table([_run(tmp_path, "ls", 0, _row(ls=0.4, heldout_region=_light_sheet(0.44)))])
+    even = _run(tmp_path, "even", 0, _row(even_light_only=_light_sheet(0.4), heldout_region={
+        **_light_sheet(0.5), "even_light_only": _light_sheet(0.42)}))
+    assert "| 0.4000 | 0.5000 | +0.1000 | +0.0200 (2 octaves) |" in table([even])
+    assert "| 0.4000 | 0.4400 | +0.0400 |  |" in table([_run(tmp_path, "ls", 0, _row(ls=0.4, heldout_region=_light_sheet(0.44)))])
     assert "r (running)" in table([r]) and "+0.0267" in table([r])
     assert "fewer than 40 crops: dandi-000243 from 2^8 um (39)" in table([r])
 

@@ -104,7 +104,10 @@ Training blocks, validation crops and the held-out region are treated alike. `an
 the four, and runs on `pilot-v2` that lack one. Losses of run 1a, which had none of them, cannot be compared with these.
 
 - **Light.** The file comes from `anyzoom light-table` for this list, with the corrections of `demo/illumination` in
-  sensein/allineate at commit `050a62a`. Slabs without a correction stay as stored, in all runs the same.
+  sensein/allineate at commit `050a62a`; its SHA-256 begins with `7a1ae7b7adb2`. Slabs without a correction stay as stored, in all
+  runs the same: 10 % of the light-sheet training blocks, 17 % of the validation crops, and 24 % of the crops of the held-out
+  region, most of them from slab 104 LEC. The loss of that region is therefore reported twice, over all crops and over those with
+  even light, against the same kind of validation crops.
 - **Voxel sizes.** MITU01 is measured. For NN, LEC and YO of `sub-MITU01h3` the ratio is measured and the absolute size inferred.
   The sizes of IBA1, SST and NPY of `sub-MITU01h3` are an assumption: it changes 693 training blocks, all IBA1, and leaves 8,650 as
   stated. The cells of R go by the stated sizes, as in the shard list, in all runs the same.

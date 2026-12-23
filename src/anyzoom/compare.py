@@ -39,11 +39,16 @@ def _mean(by_ratio: dict) -> float:
     return statistics.fmean(by_ratio[r] for r in RATIOS)
 
 
+def _cells(row: dict) -> dict:
+    """The loss of every cell with enough crops."""
+    return {c: _mean(v) for c, v in row["loss_by_dataset_and_octave"].items() if row["crops_by_dataset_and_octave"][c] >= LEAST}
+
+
 def score(row: dict) -> dict:
     """R of a row of `validation.jsonl`, the part of each dataset, and the cells that count and do not count."""
     if "loss_by_dataset_and_octave" not in row:
         raise ValueError("the row has no loss by dataset and octave; it was written by older code")
-    cells = {c: _mean(v) for c, v in row["loss_by_dataset_and_octave"].items() if row["crops_by_dataset_and_octave"][c] >= LEAST}
+    cells = _cells(row)
     if not cells:
         raise ValueError(f"no dataset has {LEAST} crops in an octave of voxel size, so there is no score R for this list")
     parts = {d: statistics.fmean(x for c, x in cells.items() if c.rpartition("|")[0] == d)
@@ -56,14 +61,21 @@ def score(row: dict) -> dict:
 
 def region(row: dict) -> dict | None:
     """The loss in the region held out within a donor against the validation crops, over the octaves that both have."""
-    if not row.get("heldout_region"):
+    if not row or not row.get("heldout_region"):
         return None
-    a, b = score(row["heldout_region"])["cells"], score(row)["cells"]
+    a, b = _cells(row["heldout_region"]), _cells(row)
     both = sorted(a.keys() & b.keys())
     if not both:
         return None
     x, y = statistics.fmean(a[c] for c in both), statistics.fmean(b[c] for c in both)
     return {"region": x, "validation": y, "difference": x - y, "octaves": len(both)}
+
+
+def _even(row: dict) -> dict | None:
+    """The row with only the light-sheet crops that got even light, in both sets. Slabs without a correction stay as stored, and
+    the held-out region has more of them than the validation."""
+    a, b = row.get("even_light_only"), (row.get("heldout_region") or {}).get("even_light_only")
+    return {**a, "heldout_region": b} if a and b else None
 
 
 def _rows(path: Path) -> list[dict]:
@@ -124,6 +136,7 @@ def read_run(rd: Path) -> dict:
             "hardware": sorted({f"{r.get('device', 'unknown')}; {r.get('cpu', 'CPU unknown')}" for r in starts}),
             "code": sorted({f"{r.get('commit') or 'unknown'}{' with changes' if r.get('dirty') else ''}" for r in starts}),
             "samples": rows[-1]["samples"], **last, "region": region(rows[-1]),
+            "region_even": region(_even(rows[-1])),
             "over_time": {c: [(r["samples"], score(r)["cells"][c]) for r in rows] for c in FEW if c in last["cells"]},
             "stop": stop_reasons(everything, metrics, train["warmup_samples"]),
             "overfitting": overfitting(rows, _last(metrics), train["warmup_samples"])}
@@ -270,7 +283,8 @@ def _name(cell: str) -> str:
 def table(runs: list[dict]) -> str:
     sets = sorted({d for r in runs for d in r["parts"]})
     head = ["Run", "Seed", "Rate", "Crops", "R", *sets,
-            "Validation, same octaves", "Held-out region", "Region minus validation", "Stop"]
+            "Validation, same octaves", "Held-out region", "Region minus validation",
+            "The same, crops with even light only", "Stop"]
     rows = ["| " + " | ".join(head) + " |", "|" + " --- |" * len(head)]
     for r in runs:
         rows.append("| " + " | ".join([
@@ -278,8 +292,10 @@ def table(runs: list[dict]) -> str:
             f"{r['R']:.4f}",
             *(f"{r['parts'][d]:.4f}" if d in r["parts"] else "" for d in sets),
             *((f"{r['region']['validation']:.4f}", f"{r['region']['region']:.4f}", f"{r['region']['difference']:+.4f}")
-              if r["region"] else ("", "", "")), ", ".join(r["stop"]) or "no"]) + " |")
-    rows += ["", "The held-out region is light-sheet only, so these three columns compare light sheet with light sheet."] if any(
+              if r["region"] else ("", "", "")),
+            f"{r['region_even']['difference']:+.4f} ({r['region_even']['octaves']} octaves)" if r["region_even"] else "",
+            ", ".join(r["stop"]) or "no"]) + " |")
+    rows += ["", "The held-out region is light-sheet only, so these columns compare light sheet with light sheet."] if any(
         r["region"] for r in runs) else []
     for c in FEW:
         if shown := [r for r in runs if c in r["over_time"]]:
