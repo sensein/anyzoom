@@ -150,8 +150,9 @@ def score_training(rd: Path, device: str = "cpu", count: int = 2000) -> dict:
     from .validation import choose
     cfg, model, step = _load(rd, device)
     pool, listed = Layout.from_config(cfg).pool, resolve_path(cfg.data.shard_list)
-    usable = _Crops(cfg.data, cfg.model.modalities, 0, cfg.sources.allowed_licenses, None).usable
-    index = [list(b) for blocks in read_index(pool, listed, usable).values() for b in blocks]
+    known = _Crops(cfg.data, cfg.model.modalities, 0, cfg.sources.allowed_licenses, None)
+    index = [list(b) for blocks in read_index(pool, listed, known.usable).values() for b in blocks
+             if known.rules.kept(b[3]) == 1]  # the crops are shown without blanking
     chosen, _ = choose(index, {}, cfg.data, count, where=lambda _: _ANYWHERE)
     found, _ = _losses(cfg, model, device, pool, chosen)
     return {"run": rd.name, "step": step, "samples": step * cfg.train.global_batch, "shard_list_sha256": file_sha256(listed),

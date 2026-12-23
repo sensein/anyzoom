@@ -39,7 +39,7 @@ from ..pool.pins import Blocks, read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
 from ..sources.heights import Heights
 from ..sources.light import Light
-from ..validation import set_aside
+from ..validation import rules_of
 from . import fast
 from .augment import N_PARAMS, draw
 from .shapes import ORIENTATIONS, crop_shapes, draw_region, draw_shape, max_zoom, patch_for, spread
@@ -189,6 +189,7 @@ class _Crops:
         self.geom = {g.name: g for g in data.geometries}
         self.weights = np.array([g.weight for g in data.geometries], float)
         self.packed = data.batching == "packed"
+        self.rules = rules_of(resolve_path(data.shard_list) if data.shard_list else "")  # which tissue is kept apart
         self.light = Light(resolve_path(data.even_light)) if data.even_light else None
         fast.compile_all()
         self.heights = Heights(data.voxel_heights) if data.voxel_heights else None
@@ -224,7 +225,7 @@ class _Crops:
     def usable(self, shape, meta: dict) -> bool:
         """Whether a block may be trained on. Blocks of older pools name no geometry and are left out."""
         shape = shape[-3:]  # without channels
-        if not self.allowed(meta) or set_aside(meta):  # not the tissue on which runs are compared
+        if not self.allowed(meta) or self.rules.set_aside(meta):  # not the tissue on which runs are compared
             return False
         meta = self.measured(meta)
         g = self.geom.get(meta.get("geometry"))
@@ -555,10 +556,11 @@ class PinnedBatches(_Crops, IterableDataset):
 
     def _read(self, name: str, b: int) -> tuple[np.ndarray, dict]:
         path, offset, size, meta = self.index[name][b]
-        block = self.decoded(read_at(path, offset, size), meta)
+        block = self.rules.blank(self.decoded(read_at(path, offset, size), meta), meta)  # by the stated positions
         c = meta.get("context") if self.data.context_prob else None
         if c:
-            meta = {**meta, "context": {**c, "voxels": self.decoded(read_at(path, *c["at"]), meta, c)}}
+            voxels = self.decoded(read_at(path, *c["at"]), meta, c)
+            meta = {**meta, "context": {**c, "voxels": self.rules.blank(voxels, {**c, "asset": meta.get("asset")})}}
         return block, meta
 
     def _plan(self, taken: list[int], part: range, pool: ThreadPoolExecutor):
