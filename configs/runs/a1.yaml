@@ -1,0 +1,5 @@
+# A1: blocks by the tissue that they do not share with others, balanced over the octaves of voxel size (data/sampling.py)
+data:
+  sampling: tissue
+run:
+  name: v2-s12-a1

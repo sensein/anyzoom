@@ -1,0 +1,5 @@
+# ViT-S with 24 blocks. Put it after the sampling
+model:
+  depth: 24
+run:
+  name: v2-s24

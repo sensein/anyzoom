@@ -1,0 +1,6 @@
+# A2: as A1, with set shares of the datasets. The MRI scan has few distinct places, so it gets less than its 5 % under A0
+data:
+  sampling: tissue
+  shares: {dandi-000108: 0.71, linc-001278-hipct: 0.25, dandi-000243: 0.04}
+run:
+  name: v2-s12-a2

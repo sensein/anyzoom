@@ -1,0 +1,5 @@
+# ViT-B with 12 blocks. Put it after the sampling
+model:
+  size: vit_b
+run:
+  name: v2-b12
