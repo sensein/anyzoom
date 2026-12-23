@@ -60,6 +60,11 @@ lp = f"{base}Labels/sub-{s}/ses-MRI/anat/sub-{s}_ses-MRI_space-EPIC_label-infras
 lt = f"{W}/calib26/sealed/{s}_full.nii.gz"
 sp = f"{base}EPIC/sub-{s}/ses-MRI/anat/{src}"
 st = f"{W}/src26/{s}.nii.gz"
+for path in (lp, sp):  # the very files, before either is fetched
+    if development:
+        HELDOUT.for_development("000026", path)
+    elif entry := HELDOUT.find("000026", path):
+        raise SystemExit(f"{s} is held out ({entry.id}: {entry.reason})")
 meta = {"subject": s, "label": lp, "label_sha256": get(lp, lt), "source": sp}
 L = nib.load(lt)
 a = np.asarray(L.dataobj).squeeze()
