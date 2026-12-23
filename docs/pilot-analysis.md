@@ -139,8 +139,15 @@ with the images: the largest error found is 0.6 mm, and the gap allows for 1 mm.
 - **Neighbors.** Consecutive light-sheet slabs lie 2.0 mm apart by the positions in the files, with no gap. Validation slabs 20,
   115 and 150 of `sub-MITU01` have direct neighbors in training. They are other pieces of tissue, but near ones. Only the region
   held out within the donor has a gap, of about 10 mm on each side.
+  The light-sheet part of R is therefore reported beside the loss in that region.
+- **Octave of the block and of the crop.** Sampling goes by the voxel size of a block, and R by that of the crop after the zoom.
+  Light sheet at 128 to 256 um has 40 validation crops but no training blocks of that octave, only blocks of finer levels whose
+  voxels the zoom makes larger.
 - **Coarse levels of the archive.** Which filter made them was not checked. The nearest training voxel is at least 7 voxels of the
   coarser level away from a validation crop, so only a wide filter could carry tissue across.
+- **MRI at 128 to 256 um.** Its training blocks cover the tissue of about 3 distinct blocks. In 3 M crops each of these is seen
+  about 11,100 times with the present sampling and with A1, and about 4,600 times with A2. The encoder may learn them by heart.
+  The loss of this cell is therefore also reported by itself and over the training time. It still counts in R.
 - **MRI.** The scan is one brainstem. Whether its donor is also one of the light-sheet or HiP-CT donors is not known. It cannot
   show the held-out slabs, which are from a hemisphere.
 - **Reproducibility.** Batches are the same on one CPU type. Between types a few voxels differ slightly. Runs that are compared
@@ -173,7 +180,8 @@ All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the
   below it, HiP-CT at 256 to 512 um with 9 crops, and does not count under either number. Set before any R was read.
 - **HiP-CT tissue shared by several scans** is blanked in all of them. Reason: the validation tissue of one scan was in training
   blocks of another, which would have made HiP-CT losses look too good, most for a sampling with more HiP-CT.
-- **Limits of the validation crops** are written down.
+- **Limits of the validation crops** are written down, and which losses are reported apart because of them: MRI at 128 to
+  256 um, and light sheet in the held-out region.
 - **Score R, the rule, and the stop rules** are added. Reason: a review of the plan found that the runs had no measure fixed in
   advance, and that the mean loss over all crops moves with the mixture of the crops.
 - **Development donors** I55, I63, I64 and EXC022 are added and held out from pretraining. Reason: settings should also be checked
