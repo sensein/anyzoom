@@ -93,9 +93,9 @@ rule is there for this reason.
 ### Rule
 A setting replaces the reference only if all of these hold:
 
-1. **Size of the gain.** R, averaged over the seeds that both have, is lower by at least 1 % of the reference, and by more than
-   twice the standard error of the difference. That error is s x sqrt(2 / n), with s the standard deviation of R over the three
-   seeds of the reference at 3 M crops, and n the number of common seeds.
+1. **Size of the gain.** R, averaged over seeds 0 and 1, is lower by at least 1 % of the reference, and by more than 2 s. Here s is
+   the standard deviation of R over the three seeds of the reference with the present sampling at 3 M crops. With two seeds, 2 s is
+   twice the standard error of the difference.
 2. **Every seed.** The sign is the same for each seed.
 3. **Nothing gets worse.** The part of R of no dataset is worse by more than 1 %, and neither is the loss of light-sheet level 0 or
    level 1.
@@ -107,6 +107,13 @@ Otherwise the simpler setting stays: the present sampling, and the smaller model
 inconclusive. If the probe cannot be used, 1 to 3 decide, the report says so, and settings that change the loss itself (mask ratio,
 weights in the loss) are not compared.
 
+- **Seeds.** The reference has seeds 0, 1 and 2. Every other sampling and every size has seeds 0 and 1. No seed is added after a
+  result is seen.
+- **Smallest gain that can be detected:** the larger of 1 % and 2 s / R. It is reported with every comparison. If s is above 0.5 %
+  of R, a gain of 1 % cannot be detected, and "no difference found" then does not mean "no difference".
+- **Runs that are compared** have finished and are equal in the shard list, the tables for even light and voxel heights, the loader
+  code, the length, the loss and the crops of every cell. Runs of one group differ only in the seed. The runs that give s may
+  differ from the reference in length, sampling and learning rate, because s is measured once.
 - **Two samplings that pass:** the balance over scales (A1) stays, unless the balance over scales and techniques (A2) passes the
   same rule against A1.
 - **Learning rate of a size:** the rate with the lower R at 3 M crops, seed 0. This is a choice among equals and not a
@@ -115,11 +122,15 @@ weights in the loss) are not compared.
 ### Stop rules
 - **A run** stops if the gradient alarm is set, if a loss is not finite, or if R rises at three validations in a row after the
   warm-up. It is reported and not started again with other settings.
-- **After the three seeds of the reference:** stop if the standard deviation of R is above 0.01. A difference of 1 % could not be
-  detected then.
+- **After the three seeds of the reference:** stop if the standard deviation of R is above 1.5 % of R. Only a gain above 3 % could
+  be detected then.
 - **After the samplings:** if neither A1 nor A2 passes, the present sampling stays, and the sizes are compared with it.
 - **After the sizes:** if no larger size is better by 1 %, ViT-S with 12 blocks stays.
-- **Overfitting:** a size is dropped if its training loss falls while its validation loss rises, for any dataset.
+- **Overfitting:** a size is dropped if its training loss falls while its validation loss rises, for any dataset. In numbers: the
+  validation loss of the dataset ends more than 1 % above its lowest value after the warm-up, and its mean training loss before the
+  last validation is lower than before that lowest value. For samplings this is reported and decides nothing.
+- **No verdict:** if a stop rule applies to any run of a comparison, the comparison gives no verdict and names the run and the
+  rule. All rows of the logs count, also those that a restart repeated.
 - **Cost:** a report at 45 H100-hours. A run of 30 M crops needs its own approval.
 
 ### Region held out within a donor
@@ -180,6 +191,13 @@ All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the
   below it, HiP-CT at 256 to 512 um with 9 crops, and does not count under either number. Set before any R was read.
 - **HiP-CT tissue shared by several scans** is blanked in all of them. Reason: the validation tissue of one scan was in training
   blocks of another, which would have made HiP-CT losses look too good, most for a sampling with more HiP-CT.
+- **Seeds** are fixed: 0, 1 and 2 for the reference, 0 and 1 for all others. Reason: the rule spoke of "common seeds", so a seed
+  could have been added after a result. Set before any R was read.
+- **The limit of the spread is relative:** 1.5 % of R, not 0.01. Reason: the gain is relative too. At the expected R of about 0.65
+  the two are about the same, so the rule is no easier than before. The smallest gain that can be detected is always reported. Set
+  before any R was read.
+- **Overfitting and "no verdict"** are defined in numbers, as `anyzoom compare` applies them. Reason: a review found that the
+  command could name a winner although a stop rule applied. Set before any R was read.
 - **Limits of the validation crops** are written down, and which losses are reported apart because of them: MRI at 128 to
   256 um, and light sheet in the held-out region.
 - **Score R, the rule, and the stop rules** are added. Reason: a review of the plan found that the runs had no measure fixed in
