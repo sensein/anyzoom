@@ -83,7 +83,8 @@ The reconstruction loss on the fixed validation crops of the shard list, with th
 
 1. A cell is a dataset and an octave of the voxel size of the crop: the geometric mean of its three sides, from 2^n up to 2^(n+1)
    um.
-2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 40 crops for it.
+2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 40 crops for it. With the fixed masks, 11
+   of the 2,119 crops, all HiP-CT, have nothing to predict at one of the ratios. They still count as crops of the list.
 3. The mean over the cells of a dataset, then over the three datasets, then over the mask ratios 0.5 and 0.75, is R.
 
 R is read at the end of a run. It is compared only between runs on the same list with the same patches and the same normalization.
@@ -107,10 +108,12 @@ the four, and runs on `pilot-v2` that lack one. Losses of run 1a, which had none
   sensein/allineate at commit `050a62a`; its SHA-256 begins with `7a1ae7b7adb2`. Slabs without a correction stay as stored, in all
   runs the same: 10 % of the light-sheet training blocks, 17 % of the validation crops, and 24 % of the crops of the held-out
   region, most of them from slab 104 LEC. The loss of that region is therefore reported twice, over all crops and over those with
-  even light, against the same kind of validation crops.
+  even light, against the same kind of validation crops. Fixed before any result: the number over all crops is the result, and the
+  other stands beside it to show how much the missing corrections matter. Neither enters the rule.
 - **Voxel sizes.** MITU01 is measured. For NN, LEC and YO of `sub-MITU01h3` the ratio is measured and the absolute size inferred.
   The sizes of IBA1, SST and NPY of `sub-MITU01h3` are an assumption: it changes 693 training blocks, all IBA1, and leaves 8,650 as
-  stated. The cells of R go by the stated sizes, as in the shard list, in all runs the same.
+  stated. Satra decided on 23 December 2026, before any result, that all runs of the first round use the corrected sizes,
+  also for `sub-MITU01h3`. The cells of R go by the stated sizes, as in the shard list, in all runs the same.
 
 ### Rule
 A setting replaces the reference only if all of these hold:

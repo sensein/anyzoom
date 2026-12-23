@@ -17,7 +17,7 @@
 # The first five keys of `data` are the same in every run.
 data:
   shard_list: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.json
-  voxel_heights: measured+inferred
+  voxel_heights: measured+inferred  # only here: no other config of a run sets it
   even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz
   crop_offset: true
   loader_code: compiled     # a run without numba stops

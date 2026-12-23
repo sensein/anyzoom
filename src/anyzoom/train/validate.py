@@ -88,7 +88,8 @@ class FixedCrops(_Crops):
             names = [names[i] for i in at]
             scored = Counter(n for n, x in zip(names, ok[:, at].min(0)) if x)  # with something to predict at both ratios
             return {f"loss_by_dataset_and_{key}": means(loss[:, at], ok[:, at], names),
-                    f"crops_by_dataset_and_{key}": {n: scored[n] for n in sorted(set(names))}}
+                    f"crops_by_dataset_and_{key}": dict(sorted(Counter(names).items())),
+                    f"scored_by_dataset_and_{key}": {n: scored[n] for n in sorted(set(names))}}
         for key, of in (("octave", octave), ("level", lambda c: c["meta"]["level"])):  # for score R (compare.py)
             names = [f"{c['meta']['dataset']}|{of(c)}" for c in self.crops]
             out |= by_cell(key, names, range(len(names)))

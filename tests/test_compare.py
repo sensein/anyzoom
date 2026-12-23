@@ -22,6 +22,8 @@ def _row(samples=3_000_000, ls=0.4, mri=0.2, level0=0.5, **more):
             "loss_by_dataset_and_octave": {f"{LS}|1": _two(ls - 0.1), f"{LS}|2": _two(ls + 0.1), f"{MRI}|5": _two(mri),
                                            f"{MRI}|8": _two(9.0)},
             "crops_by_dataset_and_octave": {f"{LS}|1": 300, f"{LS}|2": 40, f"{MRI}|5": 41, f"{MRI}|8": 39},
+            "scored_by_dataset_and_octave": {f"{LS}|1": 299, f"{LS}|2": 39, f"{MRI}|5": 41, f"{MRI}|8": 39},
+            "scored_by_dataset_and_level": {f"{LS}|0": 100, f"{LS}|1": 100, f"{LS}|2": 138},
             "loss_by_dataset_and_level": {f"{LS}|0": _two(level0), f"{LS}|1": _two(0.4), f"{LS}|2": _two(0.3)},
             "crops_by_dataset_and_level": {f"{LS}|0": 100, f"{LS}|1": 100, f"{LS}|2": 140}, **more}
 
@@ -105,7 +107,7 @@ def test_the_text_names_the_runs_the_changes_and_every_cell(tmp_path):
     said = text("A1", rule(ref, _pair(tmp_path, "b", ls=0.37, data={"sampling": "tissue"}), ref))
     assert "Runs of the reference: a0, a1, a2" in said and "Runs of the setting: b0, b1" in said
     assert "Runs of the noise: a0, a1, a2" in said and "The setting changes: data.sampling from blocks to tissue" in said
-    assert f"| {LS} from 2^1 um | 300 | 0.2990 | 0.2700 | -9.70 % |" in said and "a0: not checked" in said
+    assert f"| {LS} from 2^1 um | 299 | 0.2990 | 0.2700 | -9.70 % |" in said and "a0: not checked" in said
     assert "Smallest gain that could be detected: 1.00 %" in said
 
 
@@ -174,11 +176,11 @@ def test_the_seeds_are_fixed_in_advance(tmp_path):
 def test_runs_that_do_not_match_are_refused(tmp_path):
     ref = _three(tmp_path)
     less = _row(ls=0.3)
-    less["crops_by_dataset_and_octave"] = {**less["crops_by_dataset_and_octave"], f"{LS}|1": 299}
+    less["scored_by_dataset_and_octave"] = {**less["scored_by_dataset_and_octave"], f"{LS}|1": 298}
     lower = _row(ls=0.3)
     lower["crops_by_dataset_and_level"] = {**lower["crops_by_dataset_and_level"], f"{LS}|2": 139}
     absent = _row(ls=0.3)
-    absent["crops_by_dataset_and_level"] = {**absent["crops_by_dataset_and_level"], f"{LS}|0": 0}
+    absent["scored_by_dataset_and_level"] = {**absent["scored_by_dataset_and_level"], f"{LS}|0": 0}
     for i, (rows, more, said) in enumerate((
             ((), {"sha": "b"}, "shard list"), ((), {"record": {"loader_code": "compiled"}}, "loader code"),
             ((), {"record": {"even_light_sha256": "c"}}, "even light"),
@@ -213,13 +215,16 @@ def test_every_run_of_pilot_v2_has_the_same_input(tmp_path):
         return _three(tmp_path, f"{name}-ref", **more), _pair(tmp_path, f"{name}-new", **more)
     ref, new = groups("good")
     assert rule(ref, new, ref)["verdict"] == "the setting replaces it"
-    for i, (more, said) in enumerate((({"light": ""}, "even light"), ({"voxel_heights": "measured"}, "data.voxel_heights"),
+    for i, (more, said) in enumerate((({"light": ""}, "even light"), ({"voxel_heights": ""}, "data.voxel_heights"),
                                       ({"crop_offset": False}, "data.crop_offset"), ({"loader": "torch"}, "loader code"))):
         old, other = groups(str(i), **more)
         with pytest.raises(ValueError, match=f"has not the input .* gets: {said}"):  # all runs without it
             rule(old, other, old)
         with pytest.raises(ValueError, match=said):  # some runs without it
             rule(ref, other, ref)
+    _, other = groups("measured", voxel_heights="measured")
+    with pytest.raises(ValueError, match="data.voxel_heights differ"):
+        rule(ref, other, ref)
 
 
 def test_overfitting_drops_a_size(tmp_path):
@@ -261,7 +266,7 @@ def test_a_row_that_was_cut_off_does_not_take_the_next_one_with_it(tmp_path):
     assert r["finished"] and r["samples"] == 3_000_000 and r["stop"] == ["loss not finite"]
 
 
-def test_only_scored_crops_count():
+def test_listed_and_scored_crops_are_counted():
     crops = FixedCrops.__new__(FixedCrops)
     meta = {"dataset": LS, "level": 0, "geometry": "slab", "thin_axis": 0, "voxel_um": [2.0, 2.0, 2.0], "modality": "lightsheet"}
     crops.crops, crops.light = [{"crop": [16] * 3, "region": [16] * 3, "meta": meta}] * 3, None
@@ -269,9 +274,10 @@ def test_only_scored_crops_count():
     assert "even_light_only" not in crops.score(None, None, None)
     crops.light = type("Light", (), {"state": lambda self, m: next(self.states), "states": iter([DONE, "as stored", DONE])})()
     row = crops.score(None, None, None)
-    assert row["crops_by_dataset_and_octave"] == {f"{LS}|1": 2} and row["crops_by_dataset_and_level"] == {f"{LS}|0": 2}
+    assert row["scored_by_dataset_and_octave"] == {f"{LS}|1": 2} and row["scored_by_dataset_and_level"] == {f"{LS}|0": 2}
+    assert row["crops_by_dataset_and_octave"] == {f"{LS}|1": 3} and row["crops_by_dataset_and_level"] == {f"{LS}|0": 3}
     even = row["even_light_only"]
-    assert even["crops_by_dataset_and_octave"] == {f"{LS}|1": 1} and even["loss_by_dataset_and_octave"][f"{LS}|1"]["0.75"] == 0.5
+    assert even["scored_by_dataset_and_octave"] == {f"{LS}|1": 1} and even["loss_by_dataset_and_octave"][f"{LS}|1"]["0.75"] == 0.5
     assert row["loss_by_dataset_and_octave"][f"{LS}|1"]["0.5"] == 2.0 and row["crops"] == 3
 
 
@@ -292,7 +298,7 @@ def test_a_cell_with_few_blocks_is_shown_over_time(tmp_path):
     def row(samples, x):
         r = _row(samples)
         r["loss_by_dataset_and_octave"][f"{MRI}|7"] = {"0.5": x, "0.75": x}
-        r["crops_by_dataset_and_octave"][f"{MRI}|7"] = 40
+        r["crops_by_dataset_and_octave"][f"{MRI}|7"] = r["scored_by_dataset_and_octave"][f"{MRI}|7"] = 40
         return r
     r = _run(tmp_path, "r", 0, row(0, 0.9), row(256_000, 0.3), row(512_000, 0.35))
     assert r["over_time"] == {f"{MRI}|7": [(0, 0.9), (256_000, 0.3), (512_000, 0.35)]}

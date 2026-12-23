@@ -14,7 +14,7 @@ from pathlib import Path
 from .config import Config
 
 RATIOS = ("0.5", "0.75")
-LEAST = 40  # scored crops of a cell (dataset and octave of voxel size) that count
+LEAST = 40  # crops of the list in a cell (dataset and octave of voxel size) that counts
 GAIN = 0.01  # least relative gain, and largest relative loss of a part
 SPREAD = 0.015  # standard deviation of the reference, as a part of its R, above which no setting is judged
 DICE = 0.01  # largest loss of mean Dice on the development donors
@@ -30,9 +30,9 @@ NOISE_MAY_DIFFER = {"train.samples", "train.lr", "data.sampling", "data.shares",
 
 
 LOSS = {"model.mask_ratio"}  # changes the loss itself, so R alone does not judge it
-# Lists whose runs all get the same input ("One input for all runs"): what `same` has to hold. The light needs a file, whichever.
-INPUT = {"pilot-v2": {"even light": None, "data.voxel_heights": "measured+inferred", "data.crop_offset": True,
-                      "loader code": "compiled"}}
+# Lists whose runs all get the same input ("One input for all runs"): what `same` has to hold. None: any
+# value but none. Which light and which voxel sizes is in configs/runs/base.yaml, and equal in all runs that are compared.
+INPUT = {"pilot-v2": {"even light": None, "data.voxel_heights": None, "data.crop_offset": True, "loader code": "compiled"}}
 
 
 def _mean(by_ratio: dict) -> float:
@@ -40,8 +40,9 @@ def _mean(by_ratio: dict) -> float:
 
 
 def _cells(row: dict) -> dict:
-    """The loss of every cell with enough crops."""
-    return {c: _mean(v) for c, v in row["loss_by_dataset_and_octave"].items() if row["crops_by_dataset_and_octave"][c] >= LEAST}
+    """The loss of every cell with enough crops in the list, of which some had anything to predict."""
+    return {c: _mean(v) for c, v in row["loss_by_dataset_and_octave"].items()
+            if row["crops_by_dataset_and_octave"][c] >= LEAST and row["scored_by_dataset_and_octave"][c]}
 
 
 def score(row: dict) -> dict:
@@ -56,7 +57,7 @@ def score(row: dict) -> dict:
     return {"R": statistics.fmean(parts.values()), "parts": parts, "cells": cells,
             "too_small": {c: n for c, n in row["crops_by_dataset_and_octave"].items() if n < LEAST},
             "finest": {c: _mean(v) for c, v in row["loss_by_dataset_and_level"].items()
-                       if c in FINEST and row["crops_by_dataset_and_level"][c]}}
+                       if c in FINEST and row["scored_by_dataset_and_level"][c]}}
 
 
 def region(row: dict) -> dict | None:
@@ -129,10 +130,10 @@ def read_run(rd: Path) -> dict:
             "same": {"shard list": record["shard_list_sha256"], "even light": record.get("even_light_sha256", ""),
                      "voxel height table": record.get("voxel_heights_sha256", ""),
                      "loader code": record.get("loader_code", "torch"), **{k: settings.get(k) for k in SAME},
-                     "crops of the cells": rows[-1]["crops_by_dataset_and_octave"],
-                     "crops of the levels": rows[-1]["crops_by_dataset_and_level"]},
+                     "crops of the cells": [rows[-1][f"{k}_by_dataset_and_octave"] for k in ("crops", "scored")],
+                     "crops of the levels": [rows[-1][f"{k}_by_dataset_and_level"] for k in ("crops", "scored")]},
             "list": Path(cfg["data"].get("shard_list") or "").stem, "val_every": train.get("val_every"),
-            "settings": settings, "crops": rows[-1]["crops_by_dataset_and_octave"],
+            "settings": settings, "crops": rows[-1]["scored_by_dataset_and_octave"],
             "hardware": sorted({f"{r.get('device', 'unknown')}; {r.get('cpu', 'CPU unknown')}" for r in starts}),
             "code": sorted({f"{r.get('commit') or 'unknown'}{' with changes' if r.get('dirty') else ''}" for r in starts}),
             "samples": rows[-1]["samples"], **last, "region": region(rows[-1]),
@@ -341,6 +342,6 @@ def text(name: str, r: dict) -> str:
         lines.append("- WARNING, different train.val_every, so R was seen at different intervals: " + " | ".join(r["val_every"]))
     if len(r["code"]) > 1:
         lines.append("- WARNING, different versions of the code: " + " | ".join(r["code"]))
-    lines += ["", "| Cell | Crops | Reference | Setting | Change |", "| --- | --- | --- | --- | --- |"]
+    lines += ["", "| Cell | Scored crops | Reference | Setting | Change |", "| --- | --- | --- | --- | --- |"]
     lines += [f"| {_name(c)} | {n} | {a:.4f} | {b:.4f} | {percent(b / a - 1)} |" for c, (a, b, n) in r["cells"].items()]
     return "\n".join(lines)
