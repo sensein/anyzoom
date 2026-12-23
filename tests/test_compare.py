@@ -205,13 +205,20 @@ def test_a_change_of_the_loss_needs_the_labels(tmp_path):
     assert "different train.val_every" in text("M", r)
 
 
-def test_every_run_of_pilot_v2_has_even_light(tmp_path):
-    v2 = {"data": {"shard_list": "/x/pilot-v2.json"}}
-    ref, light = _three(tmp_path, **v2), {"record": {"even_light_sha256": "e"}}
-    with pytest.raises(ValueError, match="without data.even_light"):
-        rule(ref, _pair(tmp_path, "b", **v2), ref)
-    ref = _three(tmp_path, "l", **v2, **light)
-    assert rule(ref, _pair(tmp_path, "c", **v2, **light), ref)["verdict"] == "the setting replaces it"
+def test_every_run_of_pilot_v2_has_the_same_input(tmp_path):
+    def groups(name, light="e", loader="compiled", **data):
+        more = {"data": {"shard_list": "/x/pilot-v2.json", "voxel_heights": "measured+inferred", "crop_offset": True, **data},
+                "record": {"even_light_sha256": light, "loader_code": loader}}
+        return _three(tmp_path, f"{name}-ref", **more), _pair(tmp_path, f"{name}-new", **more)
+    ref, new = groups("good")
+    assert rule(ref, new, ref)["verdict"] == "the setting replaces it"
+    for i, (more, said) in enumerate((({"light": ""}, "even light"), ({"voxel_heights": "measured"}, "data.voxel_heights"),
+                                      ({"crop_offset": False}, "data.crop_offset"), ({"loader": "torch"}, "loader code"))):
+        old, other = groups(str(i), **more)
+        with pytest.raises(ValueError, match=f"has not the input .* gets: {said}"):  # all runs without it
+            rule(old, other, old)
+        with pytest.raises(ValueError, match=said):  # some runs without it
+            rule(ref, other, ref)
 
 
 def test_overfitting_drops_a_size(tmp_path):
@@ -255,6 +262,7 @@ def test_a_row_that_was_cut_off_does_not_take_the_next_one_with_it(tmp_path):
 
 def test_only_scored_crops_count():
     crops = FixedCrops.__new__(FixedCrops)
+    crops.light = None
     crops.crops = [{"crop": [16] * 3, "region": [16] * 3, "meta": {"dataset": LS, "level": 0, "geometry": "slab", "thin_axis": 0,
                                                                        "voxel_um": [2.0, 2.0, 2.0]}}] * 3
     crops.losses = lambda *_: (np.array([[1.0, 3.0, 0.0]] * 2), np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 1.0]]))

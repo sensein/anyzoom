@@ -14,10 +14,12 @@
 # made once for the list:
 #   anyzoom light-table -c configs/pilot.yaml --pin <shard_list> --corrections allineate/demo/illumination \
 #     --source sensein/allineate@050a62a --out <even_light>
+# The first five keys of `data` are the same in every run.
 data:
   shard_list: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.json
-  voxel_heights: measured
+  voxel_heights: measured+inferred
   even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz
+  crop_offset: true
   loader_code: compiled     # a run without numba stops
   sampling: blocks          # A0
 model:

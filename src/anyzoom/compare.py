@@ -22,7 +22,7 @@ REFERENCE_SEEDS, SEEDS = (0, 1, 2), (0, 1)  # fixed in advance: no seed is added
 NOISE_CROPS = 3_000_000  # length of the runs that give the noise
 FINEST = ("dandi-000108|0", "dandi-000108|1")  # light-sheet levels that must not get worse
 FEW = ("dandi-000243|7",)  # cells whose training blocks are repeated thousands of times: shown by themselves and over time
-SAME = ("data.geometries", "data.normalization", "data.voxel_heights", "model.norm_pix_loss", "train.samples",
+SAME = ("data.geometries", "data.normalization", "data.voxel_heights", "data.crop_offset", "model.norm_pix_loss", "train.samples",
         "train.global_batch")
 # The noise is measured once, with the present sampling at 3 M crops and one learning rate. Runs that choose a size have another
 # length, and can have another sampling and the rate that was chosen for them. The text names what differs.
@@ -30,7 +30,9 @@ NOISE_MAY_DIFFER = {"train.samples", "train.lr", "data.sampling", "data.shares",
 
 
 LOSS = {"model.mask_ratio"}  # changes the loss itself, so R alone does not judge it
-WITH_LIGHT = {"pilot-v2"}  # lists whose runs all use `data.even_light`
+# Lists whose runs all get the same input ("One input for all runs"): what `same` has to hold. The light needs a file, whichever.
+INPUT = {"pilot-v2": {"even light": None, "data.voxel_heights": "measured+inferred", "data.crop_offset": True,
+                      "loader code": "compiled"}}
 
 
 def _mean(by_ratio: dict) -> float:
@@ -199,8 +201,8 @@ def _check(reference: list[dict], setting: list[dict], noise: list[dict]) -> Non
             raise ValueError(f"{r['name']} has not finished: no DONE.json, or its last validation is before the end")
         if not math.isfinite(r["R"]):
             raise ValueError(f"{r['name']}: R is not a number ({', '.join(r['stop'])})")
-        if r["list"] in WITH_LIGHT and not r["same"]["even light"]:
-            raise ValueError(f"{r['name']} ran without data.even_light, which every run of {r['list']} uses")
+        if wrong := [k for k, v in INPUT.get(r["list"], {}).items() if not r["same"][k] or v not in (None, r["same"][k])]:
+            raise ValueError(f"{r['name']} has not the input that every run of {r['list']} gets: {', '.join(wrong)}")
         if missing := [c for c in FINEST if c not in r["finest"]]:
             raise ValueError(f"{r['name']} has no loss for {', '.join(missing)}, which must not get worse")
         length = {"train.samples"} if any(r is n for n in noise) else set()

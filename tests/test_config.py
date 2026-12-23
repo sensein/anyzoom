@@ -117,7 +117,7 @@ def test_the_runs_that_choose_the_settings_differ_in_one_thing_only():
     assert sum(load("a2").data.shares.values()) == 1 and set(load("a2").data.shares) == {d.name for d in base.sources.datasets}
     assert changed(load("a1"), load("a1", "s24")) == {"model.depth"} and changed(load("a1"), load("a1", "b12")) == {"model.size"}
     assert base.data.even_light.endswith("pilot-v2.even-light.npz") and base.data.shard_list.endswith("pilot-v2.json")
-    assert base.data.voxel_heights == "measured" and base.data.loader_code == "compiled"
+    assert base.data.voxel_heights == "measured+inferred" and base.data.crop_offset and base.data.loader_code == "compiled"
     assert base.stability()["mod_limit"] == 3 and base.train.steps == 11719 and base.train.split(1) == (256, 1)
     runs = [load(*n, over=o) for n in ([], ["a1"], ["a2"], ["a1", "s24"], ["a1", "b12"])
             for o in ([], ["train.seed=1"], ["train.lr=3e-4"])]
