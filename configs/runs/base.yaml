@@ -9,11 +9,16 @@
 #   | R4 | the chosen sampling | train.lr=3e-4 | learning rate of S/12; 1.5e-4 is there from R1 to R3 |
 #   | R4 | the chosen sampling, s24.yaml or b12.yaml | train.lr=1.5e-4, 3e-4 | learning rate of the larger sizes |
 #
-# Stop after R1 if the standard deviation of R is above 0.01. All runs use one version of the code, one loader code and one type of
-# GPU and CPU. `anyzoom compare` reads them.
+# R4 uses seed 0. Stop after R1 if the standard deviation of R is above 1.5 % of R. All runs use one version of the code and one type
+# of GPU and CPU, and a compile cache that no other CPU type has used. `anyzoom compare` reads them. The file for `even_light` is
+# made once for the list:
+#   anyzoom light-table -c configs/pilot.yaml --pin <shard_list> --corrections allineate/demo/illumination \
+#     --source sensein/allineate@050a62a --out <even_light>
 data:
   shard_list: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.json
   voxel_heights: measured
+  even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz
+  loader_code: compiled     # a run without numba stops
   sampling: blocks          # A0
 model:
   size: vit_s
