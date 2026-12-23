@@ -83,19 +83,27 @@ The reconstruction loss on the fixed validation crops of the shard list, with th
 
 1. A cell is a dataset and an octave of the voxel size of the crop: the geometric mean of its three sides, from 2^n up to 2^(n+1)
    um.
-2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 30 crops for it.
+2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 40 crops for it.
 3. The mean over the cells of a dataset, then over the three datasets, then over the mask ratios 0.5 and 0.75, is R.
 
 R is read at the end of a run. It is compared only between runs on the same list with the same patches and the same normalization.
 Every octave counts equally, whatever its share of the training crops, so R by itself favors a balanced sampling. Point 3 of the
 rule is there for this reason.
 
+### One input for all runs
+Every run on `pilot-v2` gets the light-sheet slabs with even light, whatever its sampling, size or rate:
+`data.even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz`. The file comes from `anyzoom light-table` for this list, with
+the corrections of `demo/illumination` in sensein/allineate at commit `050a62a`. Training blocks, validation crops and the held-out
+region are corrected alike. Slabs without a correction stay as stored, in all runs the same. No run goes without the file, and it is
+not changed between runs: `anyzoom compare` refuses runs with another file or none. Losses of run 1a, which had no correction,
+cannot be compared with these.
+
 ### Rule
 A setting replaces the reference only if all of these hold:
 
-1. **Size of the gain.** R, averaged over the seeds that both have, is lower by at least 1 % of the reference, and by more than
-   twice the standard error of the difference. That error is s x sqrt(2 / n), with s the standard deviation of R over the three
-   seeds of the reference at 3 M crops, and n the number of common seeds.
+1. **Size of the gain.** R, averaged over seeds 0 and 1, is lower by at least 1 % of the reference, and by more than 2 s. Here s is
+   the standard deviation of R over the three seeds of the reference with the present sampling at 3 M crops. With two seeds, 2 s is
+   twice the standard error of the difference.
 2. **Every seed.** The sign is the same for each seed.
 3. **Nothing gets worse.** The part of R of no dataset is worse by more than 1 %, and neither is the loss of light-sheet level 0 or
    level 1.
@@ -107,6 +115,14 @@ Otherwise the simpler setting stays: the present sampling, and the smaller model
 inconclusive. If the probe cannot be used, 1 to 3 decide, the report says so, and settings that change the loss itself (mask ratio,
 weights in the loss) are not compared.
 
+- **Seeds.** The reference has seeds 0, 1 and 2. Every other sampling and every size has seeds 0 and 1. No seed is added after a
+  result is seen.
+- **Smallest gain that can be detected:** the larger of 1 % and 2 s / R. It is reported with every comparison. If s is above 0.5 %
+  of R, a gain of 1 % cannot be detected, and "no difference found" then does not mean "no difference".
+- **Runs that are compared** have finished and are equal in the shard list, the tables for even light and voxel heights, the loader
+  code, the length, the loss and the crops of every cell. Runs of one group differ only in the seed. The runs that give s may
+  differ from the reference in length, sampling and learning rate, because s is measured once, always with the present sampling. For
+  runs of 10 M crops at another rate this s is only an estimate.
 - **Two samplings that pass:** the balance over scales (A1) stays, unless the balance over scales and techniques (A2) passes the
   same rule against A1.
 - **Learning rate of a size:** the rate with the lower R at 3 M crops, seed 0. This is a choice among equals and not a
@@ -115,11 +131,16 @@ weights in the loss) are not compared.
 ### Stop rules
 - **A run** stops if the gradient alarm is set, if a loss is not finite, or if R rises at three validations in a row after the
   warm-up. It is reported and not started again with other settings.
-- **After the three seeds of the reference:** stop if the standard deviation of R is above 0.01. A difference of 1 % could not be
-  detected then.
+- **After the three seeds of the reference:** stop if the standard deviation of R is above 1.5 % of R. Only a gain above 3 % could
+  be detected then.
 - **After the samplings:** if neither A1 nor A2 passes, the present sampling stays, and the sizes are compared with it.
 - **After the sizes:** if no larger size is better by 1 %, ViT-S with 12 blocks stays.
-- **Overfitting:** a size is dropped if its training loss falls while its validation loss rises, for any dataset.
+- **Overfitting:** a size is dropped if its training loss falls while its validation loss rises, for any dataset. In numbers: the
+  validation loss of the dataset ends more than 1 % above its lowest value after the warm-up, and its mean training loss before the
+  last validation is lower than before that lowest value. For samplings this is reported and decides nothing.
+- **No verdict:** if a stop rule applies to any run of a comparison, the comparison gives no verdict and names the run and the
+  rule. All rows of the logs count, also those that a restart repeated. The simpler setting then stays, and nothing is run again
+  with other settings.
 - **Cost:** a report at 45 H100-hours. A run of 30 M crops needs its own approval.
 
 ### Region held out within a donor
@@ -131,7 +152,31 @@ group (issue 92), so the place and the preparation cannot be told apart. It is r
 was trained on these slabs.
 
 The ends of the MRI and the HiP-CT scans that serve for validation are blanked in every training block at every level, with a gap.
-Before, blocks at coarse levels showed them.
+Before, blocks at coarse levels showed them. The HiP-CT scans of one hemisphere show the same tissue at several voxel sizes, so the
+validation tissue of one scan is blanked in all the others too, by the positions that the archive publishes. These were compared
+with the images: the largest error found is 0.6 mm, and the gap allows for 1 mm.
+
+### Limits of the validation crops
+- **Neighbors.** Consecutive light-sheet slabs lie 2.0 mm apart by the positions in the files, with no gap. Validation slabs 20,
+  115 and 150 of `sub-MITU01` have direct neighbors in training. They are other pieces of tissue, but near ones. Only the region
+  held out within the donor has a gap, of about 10 mm on each side.
+  The light-sheet part of R is therefore reported beside the loss in that region.
+- **Octave of the block and of the crop.** Sampling goes by the voxel size of a block, and R by that of the crop after the zoom.
+  Light sheet at 128 to 256 um has 40 validation crops but no training blocks of that octave, only blocks of finer levels whose
+  voxels the zoom makes larger.
+- **Coarse levels of the archive.** Which filter made them was not checked. The nearest training voxel is at least 7 voxels of the
+  coarser level away from a validation crop, so only a wide filter could carry tissue across.
+- **MRI at 128 to 256 um.** Its training blocks cover the tissue of about 3 distinct blocks. In 3 M crops each of these is seen
+  about 11,100 times with the present sampling and with A1, and about 4,600 times with A2. The encoder may learn them by heart.
+  The loss of this cell is therefore also reported by itself and over the training time. It still counts in R.
+- **MRI.** The scan is one brainstem. Whether its donor is also one of the light-sheet or HiP-CT donors is not known. It cannot
+  show the held-out slabs, which are from a hemisphere.
+- **Reproducibility.** Batches are the same on one CPU type. Between types a few voxels differ slightly. Runs that are compared
+  should use the same GPU and CPU type where possible, and each run records both.
+
+### Later
+The same tissue of one hemisphere is scanned at 15.7, 7.9, 2.4, 1.8 and 0.86 um. That allows a rare test of what the size input does:
+true resolution against down-sampled images of the same place. No work on this now.
 
 ### Test with three inputs
 On frozen features, with the same labels and the same linear head: local brightness and contrast without a model, the encoder with
@@ -152,6 +197,24 @@ are scored, decides nothing, and neither does the repeat on 64 principal compone
 ## Changes
 All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the pilot had been scored on labels.
 
+- **A cell needs 40 crops,** not 30, before it counts in R. Reason: 40 is what the shard list aims for in every cell. One cell stays
+  below it, HiP-CT at 256 to 512 um with 9 crops, and does not count under either number. Set before any R was read.
+- **HiP-CT tissue shared by several scans** is blanked in all of them. Reason: the validation tissue of one scan was in training
+  blocks of another, which would have made HiP-CT losses look too good, most for a sampling with more HiP-CT.
+- **Seeds** are fixed: 0, 1 and 2 for the reference, 0 and 1 for all others. Reason: the rule spoke of "common seeds", so a seed
+  could have been added after a result. Set before any R was read.
+- **The limit of the spread is relative:** 1.5 % of R, not 0.01. Reason: the gain is relative too. At the expected R of about 0.65
+  the two are about the same, so the rule is no easier than before. The smallest gain that can be detected is always reported. Set
+  before any R was read.
+- **Overfitting and "no verdict"** are defined in numbers, as `anyzoom compare` applies them. Reason: a review found that the
+  command could name a winner although a stop rule applied. Set before any R was read.
+- **Even light in all runs.** Reason: the correction came into the loader after the plan was written, and a mixture of runs with and
+  without it could not be compared. Set before the first run on `pilot-v2`.
+- **The runs that give s** may differ from the reference in length, sampling and learning rate. Reason: they are the three runs with
+  the present sampling at 3 M crops. A2 against A1, and sizes at 10 M crops with their own rate, could not be judged otherwise. Set
+  before any R was read.
+- **Limits of the validation crops** are written down, and which losses are reported apart because of them: MRI at 128 to
+  256 um, and light sheet in the held-out region.
 - **Score R, the rule, and the stop rules** are added. Reason: a review of the plan found that the runs had no measure fixed in
   advance, and that the mean loss over all crops moves with the mixture of the crops.
 - **Development donors** I55, I63, I64 and EXC022 are added and held out from pretraining. Reason: settings should also be checked
