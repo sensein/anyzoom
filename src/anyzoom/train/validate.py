@@ -20,7 +20,6 @@ import torch.distributed as dist
 
 from ..data.dataset import _Crops, crop_block
 from ..pool.pins import read_at
-from ..pool.shards import decode_block
 
 RATIOS = (0.5, 0.75)
 BATCH = 32  # fixed, because the masks of a crop depend on its place in the batch
@@ -61,7 +60,7 @@ class FixedCrops(_Crops):
     def _load(self, i: int) -> tuple:
         c = self.crops[i]
         meta = c["meta"]
-        block = decode_block(read_at(self.root / c["path"], c["offset"], c["bytes"]), meta)
+        block = self.decoded(read_at(self.root / c["path"], c["offset"], c["bytes"]), meta)
         t, vox, _ = crop_block(block[0] if block.ndim == 4 else block, np.asarray(meta["voxel_um"]), c["crop"], meta["thin_axis"],
                                None, place=(c["origin"], c["region"]))
         modality = meta.get("modality", "unknown")
