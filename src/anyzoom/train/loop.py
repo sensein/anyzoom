@@ -356,7 +356,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if not pinned:
             raise SystemExit("data.even_light needs data.shard_list: the file is made for the slabs of a pinned list")
         identity["even_light_sha256"] = file_sha256(resolve_path(cfg.data.even_light))
-    identity["loader_code"] = "compiled" if fast.numba else "torch"  # the two differ in the rounding of a crop
+    identity["loader_code"] = fast.choose(cfg.data.loader_code)  # the two differ in the rounding of a crop
     if is_main:
         (rd / "checkpoints").mkdir(parents=True, exist_ok=True)
         (rd / "REQUEUE").unlink(missing_ok=True)
@@ -369,7 +369,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             old.setdefault("loader_code", "torch")  # runs from before there was compiled code
             for k, v in identity.items():
                 if old.get(k) != v:
-                    hint = " (ANYZOOM_NUMBA=0 uses torch)" if k == "loader_code" else ""
+                    hint = " (set data.loader_code)" if k == "loader_code" else ""
                     raise SystemExit(f"{rd}: {k} {old.get(k)} differs from this run's {v}{hint}; choose a new run.id")
         (rd / "config.yaml").write_text(json.dumps(cfg.to_dict(), indent=1))
     if ddp:

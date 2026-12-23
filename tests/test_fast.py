@@ -65,6 +65,16 @@ def test_other_types_and_a_switch_use_torch(monkeypatch):
     assert not fast.available(np.uint16)
 
 
+def test_a_run_that_asks_for_compiled_code_does_not_go_on_without_it(monkeypatch):
+    assert fast.choose("") == fast.choose("compiled") == "compiled"
+    monkeypatch.setattr(fast, "numba", fast.numba)  # put back afterwards
+    assert fast.choose("torch") == fast.choose("") == "torch"
+    with pytest.raises(SystemExit, match="needs numba"):
+        fast.choose("compiled")
+    with pytest.raises(SystemExit, match="not one of"):
+        fast.choose("fast")
+
+
 def test_workers_start_with_everything_compiled():
     fast.compile_all()
     kernels = (fast._run, fast._gather, fast._add_light, fast._even)

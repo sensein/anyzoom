@@ -185,6 +185,9 @@ class DataConfig:
     # A file from `anyzoom light-table`: blocks of light-sheet slabs get even illumination when they are loaded. "": as stored.
     # Its SHA-256 is part of the run identity, its location is not (sources/light.py).
     even_light: str = ""
+    # Code that cuts crops: compiled (needs numba, else the run stops), torch, or "": compiled if numba is there. Its name is part
+    # of the run identity as `loader_code` (data/fast.py).
+    loader_code: str = ""
     pool_wait_s: float = 900.0  # trainers wait this long for min_pool_shards (they hold a GPU), then exit with code 4
     augment: dict[str, Any] = field(default_factory=lambda: {
         "log_prob": 0.5, "window_lo": [0.5, 5.0], "window_hi": [95.0, 99.9], "gamma": [0.5, 2.0],
@@ -427,7 +430,7 @@ class Config:
                  "train": {"num_workers", "log_every", "val_every", "ckpt_every_s", "keep_ckpts", "keep_every", "ckpt_format",
                            "recompute", "compile", "max_batch_per_gpu"},
                  "pool": {"readers", "compression", "compression_level"},
-                 "data": {"min_pool_shards", "shard_list", "pool_wait_s", "even_light"}}
+                 "data": {"min_pool_shards", "shard_list", "pool_wait_s", "even_light", "loader_code"}}
 
     # Keys added after the first runs, left out while they have their default, so that a run can go on with later code. Every new
     # key belongs here (tests/test_config.py).

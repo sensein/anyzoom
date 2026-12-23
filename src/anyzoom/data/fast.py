@@ -20,6 +20,18 @@ except ImportError:
     numba = None
 
 
+def choose(code: str) -> str:
+    """Set the code for this process and its workers (`data.loader_code`), and return which one it is."""
+    global numba
+    if code not in ("", "compiled", "torch"):
+        raise SystemExit(f"data.loader_code {code!r} is not one of: compiled, torch")
+    if code == "compiled" and numba is None:
+        raise SystemExit("data.loader_code=compiled needs numba (pip install 'anyzoom[train]') and not ANYZOOM_NUMBA=0")
+    if code == "torch":
+        numba = None
+    return "compiled" if numba else "torch"
+
+
 def available(dtype) -> bool:
     return numba is not None and np.dtype(dtype) == np.uint16
 

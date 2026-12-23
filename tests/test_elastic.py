@@ -15,7 +15,7 @@ torch = pytest.importorskip("torch")
 from torch.utils.data import DataLoader, get_worker_info
 
 from anyzoom.config import DataConfig, GeometryConfig, load_config
-from anyzoom.data import dataset
+from anyzoom.data import dataset, fast
 from anyzoom.data.augment import render
 from anyzoom.data.dataset import PinnedBatches, step_geometries
 from anyzoom.pool.pins import Blocks, write_pin
@@ -106,6 +106,7 @@ def test_reading_ahead_changes_no_sample(pool, monkeypatch, ahead):
 def test_slow_storage_costs_little(pool, monkeypatch):
     read = dataset.read_at
     monkeypatch.setattr(dataset, "read_at", lambda *a: (time.sleep(0.02), read(*a))[1])
+    fast.compile_all()  # once per process, and not what is timed here
 
     def seconds(ahead):
         monkeypatch.setattr(PinnedBatches, "AHEAD", ahead)
