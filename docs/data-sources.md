@@ -25,7 +25,7 @@ integers, except OCT and some MRI (32-bit floating point).
 | Human Organ Atlas | human LADAF-2021-17, LADAF-2021-64, S-20-29, S-21-33, S-22-16, I74 | HiP-CT | 0.86 to 42.3, isotropic | 6 to 9 | 1 | 128^3, or shards of whole planes by 64 | 16 scans, about 15 TB (estimate) | 10.0 % |
 | DANDI:001278 (pilot) | human Hb2 | HiP-CT | 0.86 to 23.6, isotropic | 4 to 8 | 1 | 128^3 | 9 scans, 3.0 TB | 2.2 % |
 | DANDI:000243 (pilot) | human S01, brainstem | T2-weighted MRI | 50, isotropic | 6 | 1 | see the pilot | 1, 3 GB | 1.0 % |
-| DANDI:000026 MRI | human I45, I55, I56, I57, I63, I64, EXC022, KC001 | FLASH MRI at two flip angles | 120 to 150, isotropic | made by `anyzoom convert` | 1 per image | 128^3 (512^3) after conversion | 14 NIfTI files, 52 GB | 4.0 % |
+| DANDI:000026 MRI | human I45, I56, I57, KC001; until 23 December 2026 also I55, I63, I64, EXC022 | FLASH MRI at two flip angles | 120 to 150, isotropic | made by `anyzoom convert` | 1 per image | 128^3 (512^3) after conversion | 14 NIfTI files, 52 GB | 4.0 % |
 | DANDI:000874 | human infant SP002, brainstem | OCT | 10, isotropic | 6 to 7 | 1 | 64^3 | 4, 66 GB | 5.0 % |
 
 By modality: light-sheet 78 %, X-ray 12 %, MRI 5 %, OCT 5 %. MRI and OCT are at the lower limit, `pool.min_share`. The Human
@@ -42,7 +42,7 @@ axis, and the share of tissue. Blocks without tissue show the noise of the backg
   DANDI:000108, only `sub-U01hm15x` has them. It holds 5 % of the bytes, and about one read in six of an image with seven levels
   goes to the finest, so 0.8 % of the reads of that dataset show voxels of 0.48 um (calculated, not counted).
 - **Species.** Mouse and macaque. The pilot is human only.
-- **Donors.** 8 human hemispheres in MRI against 1, and 7 human donors in HiP-CT against 1.
+- **Donors.** 4 human hemispheres in MRI against 1, and 7 human donors in HiP-CT against 1.
 - **Stains.** 30 proteins in DANDI:002051, and sparse fluorescent neurons in the ExA-SPIM brains.
 - **An instrument.** OCT. The evaluation set `oct_vessels` then no longer tests transfer to an unseen instrument, but still to an
   unseen donor and scanner. The encoders of the pilot keep that test.
@@ -60,8 +60,10 @@ axis, and the share of tissue. Blocks without tissue show the noise of the backg
 
 ## Evaluation only
 - **DANDI:001372**, macaque MRI and diffusion MRI: the template of the same animals is an evaluation set.
-- **DANDI:000722**, OCT of I46, and the twelve donors of DANDI:000026 in `configs/heldout.yaml`. In the Human Organ Atlas, donor I58
-  is one of them; a URL with the name of a held-out donor is an error.
+- **DANDI:000722**, OCT of I46, and sixteen donors of DANDI:000026 in `configs/heldout.yaml`: twelve for the evaluation, and the
+  development donors I55, I63, I64 and EXC022, on which settings are chosen. The filler leaves all of them out. The number of files,
+  their size, and the shares in the table above were counted before the four were set aside. In the Human Organ Atlas, donor I58 is
+  one of the twelve; a URL with the name of a held-out donor is an error.
 
 ## Not used
 | Source | Reason |

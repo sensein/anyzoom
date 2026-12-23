@@ -1,7 +1,7 @@
 # Data for the scale-up (issue 30): the pilot sources and those of docs/data-sources.md. Nothing is trained on it before gate A.
 # Merge it with a model config, as configs/pilot.yaml. All sources are CC-BY-4.0.
 #
-# Donors and specimens: DANDI:000108 (3 human donors), 000026 (I45, I57, and MRI of eight), 001769 (I65, I80), Human Organ Atlas (6
+# Donors and specimens: DANDI:000108 (3 human donors), 000026 (I45, I57, and MRI of four), 001769 (I65, I80), Human Organ Atlas (6
 # donors), 001278 (Hb2), 000874 (SP002); macaques MF282, MF283, MF284; mice of 002051, 001412 and the Allen Institute.
 storage:
   root: ${ANYZOOM_ROOT}
@@ -92,7 +92,7 @@ sources:
       dandiset: "000243"
       include: ["sub-*/anat/*.ome.zarr"]
       modality: mri
-    - name: dandi-000026-mri  # FLASH images of eight hemispheres at two flip angles; run `anyzoom convert` first
+    - name: dandi-000026-mri  # FLASH images of four hemispheres at two flip angles; run `anyzoom convert` first
       dandiset: "000026"
       include: ["derivatives/EPIC/sub-*/ses-MRI/anat/*_flip-[13]_VFA.nii.gz"]
       modality: mri

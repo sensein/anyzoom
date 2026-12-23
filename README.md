@@ -170,10 +170,12 @@ because the factor is known only approximately.
 
 ## Held-out tissue
 
-`configs/heldout.yaml` lists the donors, slabs and specimens that never enter pretraining, tuning or model selection.
+`configs/heldout.yaml` lists the donors, slabs and specimens that never enter pretraining. Only the four
+development donors in it are used to choose settings.
 It applies to every config and cannot be switched off. The filler removes matching assets and logs how many, the
 trainer skips any pool block that matches, and `run.json` records the file's SHA-256. At present it holds out donor
-SChmi53, slab 156 of MITU01 and the two slabs that touch it (DANDI:000108), and specimens Hb1 and Ha1 (DANDI:001278).
+SChmi53, slab 156 of MITU01 and the two slabs that touch it (DANDI:000108), specimens Hb1 and Ha1 (DANDI:001278), I46
+(DANDI:000722), and sixteen donors of DANDI:000026.
 
 ## Validation
 
