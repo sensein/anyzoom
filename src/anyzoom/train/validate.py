@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -20,6 +20,7 @@ import torch.distributed as dist
 
 from ..data.dataset import _Crops, crop_block
 from ..pool.pins import read_at
+from ..validation import octave
 
 RATIOS = (0.5, 0.75)
 BATCH = 32  # fixed, because the masks of a crop depend on its place in the batch
@@ -80,6 +81,11 @@ class FixedCrops(_Crops):
         if self.light:  # slabs with even light, and those for which there is no correction
             how = [self.light.state(c["meta"]) if c["meta"].get("modality") == "lightsheet" else "other" for c in self.crops]
             out["loss_by_light"] = means(loss, ok, how)
+        for key, of in (("octave", octave), ("level", lambda c: c["meta"]["level"])):  # for score R (compare.py)
+            names = [f"{c['meta']['dataset']}|{of(c)}" for c in self.crops]
+            out[f"loss_by_dataset_and_{key}"] = means(loss, ok, names)
+            scored = Counter(n for n, x in zip(names, ok.min(0)) if x)  # crops with something to predict at both ratios
+            out[f"crops_by_dataset_and_{key}"] = {n: scored[n] for n in sorted(set(names))}
         return {**out, "crops": len(self.crops), "seconds": round(time.monotonic() - t0, 2)}
 
     @torch.no_grad()

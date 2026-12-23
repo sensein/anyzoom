@@ -177,10 +177,13 @@ def test_a_run_scores_the_crops_and_logs_the_loss_of_each_dataset(tmp_path):
     assert val[-1]["loss"]["0.75"] < val[0]["loss"]["0.75"]
     assert val[0]["loss_by_dataset"].keys() == {"ls", "mri"} and val[0]["loss_by_level"].keys() == {"0", "1"}
     assert val[0]["loss_by_geometry"].keys() == {"plane", "slab"}
+    assert sum(val[0]["crops_by_dataset_and_octave"].values()) == sum(val[0]["crops_by_dataset_and_level"].values()) == 12
+    assert val[0]["loss_by_dataset_and_octave"].keys() == val[0]["crops_by_dataset_and_octave"].keys()
     for row in log:
         assert sum(n for _, n in row["loss_by_dataset"].values()) == sum(n for _, n in row["loss_by_level"].values()) == 32
         assert row["loss_by_geometry"].keys() <= {"plane", "slab"}
     record, data = (json.loads((rd / n).read_text()) for n in ("run.json", "data.json"))
+    assert "," in record["cpu"]
     assert record["validation_sha256"] == validation.sha256() and record["data"].keys() == data.keys() == {"ls", "mri"}
     for name, d in data.items():  # what the weights were trained on
         assert d["licenses"] == ["spdx:CC-BY-4.0"] and d["blocks"] == sum(d["assets"].values()) > 0
