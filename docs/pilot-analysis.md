@@ -90,6 +90,14 @@ R is read at the end of a run. It is compared only between runs on the same list
 Every octave counts equally, whatever its share of the training crops, so R by itself favors a balanced sampling. Point 3 of the
 rule is there for this reason.
 
+### One input for all runs
+Every run on `pilot-v2` gets the light-sheet slabs with even light, whatever its sampling, size or rate:
+`data.even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz`. The file comes from `anyzoom light-table` for this list, with
+the corrections of `demo/illumination` in sensein/allineate at commit `050a62a`. Training blocks, validation crops and the held-out
+region are corrected alike. Slabs without a correction stay as stored, in all runs the same. No run goes without the file, and it is
+not changed between runs: `anyzoom compare` refuses runs with another file or none. Losses of run 1a, which had no correction,
+cannot be compared with these.
+
 ### Rule
 A setting replaces the reference only if all of these hold:
 
@@ -198,6 +206,11 @@ All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the
   before any R was read.
 - **Overfitting and "no verdict"** are defined in numbers, as `anyzoom compare` applies them. Reason: a review found that the
   command could name a winner although a stop rule applied. Set before any R was read.
+- **Even light in all runs.** Reason: the correction came into the loader after the plan was written, and a mixture of runs with and
+  without it could not be compared. Set before the first run on `pilot-v2`.
+- **The runs that give s** may differ from the reference in length, sampling and learning rate. Reason: they are the three runs with
+  the present sampling at 3 M crops. A2 against A1, and sizes at 10 M crops with their own rate, could not be judged otherwise. Set
+  before any R was read.
 - **Limits of the validation crops** are written down, and which losses are reported apart because of them: MRI at 128 to
   256 um, and light sheet in the held-out region.
 - **Score R, the rule, and the stop rules** are added. Reason: a review of the plan found that the runs had no measure fixed in
