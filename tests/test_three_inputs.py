@@ -1,11 +1,14 @@
 """The comparison of three inputs on made-up tokens."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
 
 from anyzoom import three_inputs as ti  # noqa: E402
+from anyzoom.evalsets import load_sets  # noqa: E402
 from anyzoom.metrics import confusion, scores  # noqa: E402
 
 CLASSES = ["a", "b", "c"]
@@ -47,7 +50,8 @@ def test_both_tables_find_the_input_that_holds_the_classes():
     settings = ti.choose(inputs, dev, CLASSES)
     early = ti.early_check(inputs, settings, dev, CLASSES)
     assert {r["input"] for r in early} == {"patch", "trained", "random-0", "majority"}
-    assert "random, 1 seeds" in ti.table(early, CLASSES)
+    text = ti.table(early, CLASSES)
+    assert "random, 1 seeds" in text and "prevalence of the class" in text
 
 
 def test_components_and_baseline_shapes():
@@ -57,6 +61,14 @@ def test_components_and_baseline_shapes():
     assert a.shape == (50, 4) and b.shape == (7, 4)
 
 
-def test_held_out_donors_are_refused(tmp_path):
-    with pytest.raises(SystemExit, match="held out"):
+def test_only_development_paths_may_be_opened(tmp_path):
+    sets = load_sets()
+    ti.development_paths(sets["development_layers"], ["I55", "I63", "I64", "EXC022"])
+    good = sets["development_layers"].cases[0]
+    closed = next(c for c in sets["cortical_layers"].cases if c.specimen == "I38")
+    for case in (closed, replace(good, labels=closed.labels)):  # the path strings only, no file is opened
+        wrong = replace(sets["development_layers"], cases=(replace(case, specimen="I55"),))
+        with pytest.raises(PermissionError, match="not a development donor"):
+            ti.development_paths(wrong, ["I55"])
+    with pytest.raises(PermissionError, match="not a development donor"):
         ti.main(["--encoder", "x", "--set", "cortical_layers", "--donors", "I38", "--out", str(tmp_path)])

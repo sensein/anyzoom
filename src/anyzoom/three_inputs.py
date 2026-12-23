@@ -5,9 +5,10 @@ Same places for all: neighboring crops over the labels, one display (the one sco
 token, spread over its voxels. 384 numbers per token for every input. The head is one linear layer; its weight decay, and for
 the networks the depth of the features, are chosen on donors that are not scored.
 
-Only labeled donors that are not held out are read. Two tables. The main one: two donors in the head, one that chooses the
-settings and one that is scored. The early check, settings tuned on the same donors: each donor left out once, the other three
-in the head, with the settings that are best on average over these same donors, so it leans to the good side.
+Only development donors are read: every path is checked with `HeldOut.for_development` before it is opened. Two tables. The
+main one: two donors in the head, one that chooses the settings and one that is scored. The early check, settings tuned on the
+same donors: each donor left out once, the other three in the head, with the settings that are best on average over these same
+donors, so it leans to the good side.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from . import finetune as ft
 from .config import load_config
 from .evalsets import Volume, load_sets
 from .fetchd import make_fetcher
+from .heldout import HeldOut
 from .metrics import BINS, scores
 from .storage import Layout
 
@@ -231,7 +233,51 @@ def table(rows: list[dict], classes: list[str]) -> str:
         share = ", ".join(f"{c} {f(mine['majority']['classes'][c]['prevalence'])}" for c in classes)
         lines.append(f"| {d} | random, {len(random)} seeds: mean Dice {f(float(np.mean(random)))} "
                      f"(range {f(min(random))} to {f(max(random))}); prevalence: {share} |" + " |" * (2 + 2 * len(classes)))
+    return "\n".join(lines) + "\n\n" + spread(rows, classes)
+
+
+def spread(rows: list[dict], classes: list[str]) -> str:
+    """Markdown: per input the mean over the donors and their smallest and largest value, per class and for the mean Dice, with
+    the prevalence of each class. The random networks are first averaged over their seeds in each donor."""
+    def over(x):
+        x = [v for v in x if v is not None]
+        return f"{np.mean(x):.3f} ({min(x):.3f} to {max(x):.3f})" if x else "none"
+
+    def pick(t, what, c):
+        return t["mean_dice"] if c is None else t["classes"][c][what]
+
+    of: dict[str, dict[str, list]] = {}
+    for r in rows:
+        name = "random" if r["input"].startswith("random") else r["input"]
+        of.setdefault(name, {}).setdefault(r["donor"], []).append(r["test"])
+    lines = ["Over donors: mean (smallest to largest).", "",
+             "| Input | " + " | ".join(f"Dice {c}" for c in classes) + " | Mean Dice | "
+             + " | ".join(f"PR-AUC {c}" for c in classes) + " |", "|" + " --- |" * (2 + 2 * len(classes))]
+    for name, donors in of.items():
+        cells = []
+        for what, c in [("dice", c) for c in classes] + [("dice", None)] + [("pr_auc", c) for c in classes]:
+            values = []
+            for tests in donors.values():
+                x = [v for t in tests if (v := pick(t, what, c)) is not None]
+                values.append(float(np.mean(x)) if x else None)
+            cells.append(over(values))
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    share = [over([t["test"]["classes"][c]["prevalence"] for t in rows if t["input"] == "majority"]) for c in classes]
+    lines += ["| prevalence of the class | " + " | ".join(share) + " |" + " |" * (1 + len(classes))]
     return "\n".join(lines) + "\n"
+
+
+def development_paths(which, donors: list[str]) -> None:
+    """PermissionError unless every file that would be opened for these donors belongs to a development donor, by its path."""
+    cases = {c.specimen: c for c in which.cases}
+    if unknown := sorted(set(donors) - set(cases)):
+        raise SystemExit(f"{which.id} has no case of {unknown}")
+    heldout = HeldOut.load()
+    for donor in donors:
+        c = cases[donor]
+        for path in (c.image, c.labels, c.mask):
+            if path:
+                heldout.for_development(which.source["dandiset"], path)
 
 
 def main(argv=None) -> None:
@@ -246,9 +292,7 @@ def main(argv=None) -> None:
 
     a.out.mkdir(parents=True, exist_ok=True)
     tag = f"-pc{a.components}" if a.components else ""
-    closed = {c.specimen for c in load_sets()["cortical_layers"].cases}
-    if set(a.donors) & closed:
-        raise SystemExit(f"{sorted(set(a.donors) & closed)} are held out: not to be read here")
+    development_paths(load_sets()[a.dev_set], a.donors)  # before anything is opened
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     _, cfg = ft.encoder_from(a.encoder, None)(0)
