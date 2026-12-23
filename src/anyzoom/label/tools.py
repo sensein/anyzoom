@@ -1,7 +1,8 @@
 """The tools of the labeling agent: one function each, the same input and the same output, and a card of where it works.
 
 Input is a `Crop`: voxels with their size, and what is known about them. Output is a `Labels`: an image of the same shape in
-which 0 means that nobody said anything, the names of the values, a confidence for each name, and the record of how it was made.
+which 0 means that nobody said anything, the names of the values, a confidence for each name, and the record of how it was
+made.
 
 The confidence is a reading by the one who ran the tool. It is no accuracy. The cards say what was measured against people.
 """
@@ -128,8 +129,7 @@ def tissue_mask(crop: Crop, share: float | None = None, smooth_um: float | None 
     """Tissue: brighter than `share` of the way from empty space to the bright part (90th percentile) of the crop.
 
     In light-sheet `crop.empty` says how bright empty space is in this slab, so a crop full of tissue comes back as tissue.
-    In MRI and
-    HiP-CT the darkest voxels of the crop stand for it, and a crop full of tissue loses its darkest part.
+    In MRI and HiP-CT the darkest voxels of the crop stand for it, and a crop full of tissue loses its darkest part.
     """
     from scipy.ndimage import binary_fill_holes, gaussian_filter
 
@@ -375,8 +375,10 @@ def profile(image: np.ndarray, depth_: np.ndarray, where: np.ndarray, bins: int 
         (5, 160),
         "bands of cortex at fixed shares of the depth between two borders that are right; the shares come from the "
         "profile and the picture",
-        "borders that are off carry the error into every layer; layers do not keep their share of the depth between crowns and "
-        "fundi, nor across areas; names of layers need cells or an atlas",
+        "borders that are off carry the error into every layer. Around the bottom of a sulcus layers do not keep "
+        "their share: the "
+        "border of layers I and II went from 0.16 to 0.40 of the depth, and the model of equal volume did not repair it (0.19 to "
+        "0.35; on a bank it was worse). Draw each border there. Names of layers need cells or an atlas",
         "MRI: Dice 0.83 to 0.87 for two layer groups after three human examples; light-sheet unchecked",
         stains=("YO", "NN"),
     )
@@ -396,6 +398,20 @@ def layers(crop: Crop, outer: np.ndarray, inner: np.ndarray, cortex: np.ndarray,
     )
 
 
+def dim_rows(crop: Crop, share: float = 0.6, over_um: float = 60.0) -> list[tuple[int, int]]:
+    """Ranges of rows, across the strips, in which bright detail stands out from the haze, relative to its brightness, less than
+    `share` of what it does in the crop as a whole."""
+    from scipy.ndimage import gaussian_filter1d, label
+
+    v = crop.image.astype(np.float32)
+    mid = np.median(v, axis=2)
+    top = (np.percentile(v, 98, axis=2) - mid) / np.maximum(mid, 1)
+    top = gaussian_filter1d(np.median(top, axis=0), over_um / crop.voxel_um[1])
+    parts, n = label(top < share * np.median(top))
+    rows = [np.flatnonzero(parts == i + 1) for i in range(n)]
+    return [(int(q[0]), int(q[-1]) + 1) for q in rows if len(q) * crop.voxel_um[1] >= over_um]
+
+
 @tool(
     Card(
         "cells",
@@ -404,15 +420,29 @@ def layers(crop: Crop, outer: np.ndarray, inner: np.ndarray, cortex: np.ndarray,
         (1, 6),
         "bright round cells of known size, YO and NN at 1 to 3 um; counts and centers",
         "cells darker than their surroundings, as in an inverted image: it finds the gaps between them. Touching "
-        "cells merge or split; NN in some slabs; 5 um voxels show most large cells only; masks are rough",
-        "CellSeg3D (people): F1 of centers 0.91; YO slab 164 agrees with Cellpose-SAM on 91 to 92 % of cells, which is "
+        "cells merge or split; dim strips. The notes name rows where few cells stand out, which can be white "
+        "matter as well; NN in some slabs; 5 um voxels show most large "
+        "cells only; masks are rough",
+        "CellSeg3D (people): F1 of centers 0.91, 0.81 with one setting for all volumes. With half of each volume dimmed to 35 %, "
+        "`local_um` raises 0.73 to 0.77. In a dim strip of slab 128 it finds 19 % of the usual number in place "
+        "of 9 %; YO slab 164 agrees with Cellpose-SAM on 91 to 92 % of cells, which is "
         "no accuracy",
         stains=("YO", "NN"),
     )
 )
-def cells(crop: Crop, diameter_um: float, k: float = 4.0, valid: np.ndarray | None = None, height: float = 0.45) -> Labels:
+def cells(
+    crop: Crop,
+    diameter_um: float,
+    k: float = 4.0,
+    valid: np.ndarray | None = None,
+    height: float = 0.45,
+    local_um: float = 0.0,
+) -> Labels:
+    """`local_um` follows the noise within the plane, so that a dim part gets a threshold of its own. The notes name rows
+    where few bright
+    cells stand out. The tool cannot tell a dim strip from tissue with few cells."""
     s = [max(diameter_um / 2.35 / v * 0.9, 0.6) for v in crop.voxel_um]
-    at, strength = detect_blobs(crop.image, s, k, valid)
+    at, strength = detect_blobs(crop.image, s, k, valid, local_um / crop.voxel_um[1])
     m = blob_masks(crop.image, at, s, reach=2.2, height=height)
     out = Labels(
         m,
@@ -426,10 +456,17 @@ def cells(crop: Crop, diameter_um: float, k: float = 4.0, valid: np.ndarray | No
             diameter_um=diameter_um,
             k=k,
             height=height,
+            local_um=local_um or None,
         ),
         instances=True,
     )
     out.provenance["count"] = len(at)
+    for a, b in dim_rows(crop):
+        out.notes.append(
+            f"few bright cells stand out in rows {a} to {b} (of {crop.image.shape[1]}): either a dim strip or "
+            f"tissue with few cells. "
+            "Look at another stain"
+        )
     return out
 
 
@@ -471,18 +508,63 @@ def cellpose_sam(crop: Crop, masks: np.ndarray) -> Labels:
         ("lightsheet",),
         (2, 30),
         "bright vessels in LEC as ridges over a slow glow, best where the glow is low",
-        "where the glow is high most of what it finds is noise; large vessels with a bright wall and a dark middle "
-        "come out as two "
-        "ridges; capillaries break into pieces, more so along z",
-        "not against people",
+        "where the glow is high most of what it finds is noise; capillaries break into pieces, and joining the pieces by their "
+        "direction did not help. False wide vessels: a dark hole of 100 um without a wall, the inside of a loop "
+        "of one thin vessel, and "
+        "a mesh of thin lines (6.5 % of the voxels wide against 0.9 % thin, in a made-up image)",
+        "not against people. The wide class was set up and looked at in the same three crops of two slabs",
         stains=("LEC",),
     )
 )
 def vessels(
-    crop: Crop, radii_um=(5.0, 10.0), glow_um: float = 40.0, high: float = 9.0, low: float = 4.0, min_length_um: float = 40.0
+    crop: Crop,
+    radii_um=(5.0, 10.0),
+    glow_um: float = 40.0,
+    high: float = 9.0,
+    low: float = 4.0,
+    min_length_um: float = 40.0,
+    wide_um: float = 40.0,
 ) -> Labels:
-    """Hysteresis on a ridge measure in units of its robust noise."""
-    from scipy.ndimage import find_objects, gaussian_filter, label
+    """Thin vessels (1) are ridges, by hysteresis in units of the robust noise of the ridge measure. Vessels wider than
+    `wide_um` (2) are bright bodies at a coarser scale, with what a closed bright wall encloses, so that a hollow one comes
+    out whole. 0 turns that off."""
+    from scipy.ndimage import find_objects, label
+
+    best = _ridge(crop, radii_um, glow_um)
+    r = best / (np.median(best[best > 0]) + 1e-9)
+    parts, _ = label(r > low, np.ones((3, 3, 3)))
+    boxes = find_objects(parts)
+    keep = [
+        k
+        for k in np.unique(parts[r > high])
+        if k and np.sqrt(sum(((b.stop - b.start) * v) ** 2 for b, v in zip(boxes[k - 1], crop.voxel_um))) > min_length_um
+    ]
+    out = np.isin(parts, keep).astype(np.uint8)
+    names = {1: "vessel_segment"}
+    if wide_um:
+        wide = _wide(crop, out > 0, wide_um)
+        out[wide] = 2
+        names[2] = "wide_vessel"
+    return Labels(
+        out,
+        names,
+        dict.fromkeys(names.values(), 0.6),
+        _record(
+            crop,
+            "vessels",
+            "ridges of the log image over a slow glow, hysteresis; wide ones by body and wall",
+            radii_um=list(radii_um),
+            glow_um=glow_um,
+            high=high,
+            low=low,
+            min_length_um=min_length_um,
+            wide_um=wide_um,
+        ),
+    )
+
+
+def _ridge(crop: Crop, radii_um, glow_um: float) -> np.ndarray:
+    from scipy.ndimage import gaussian_filter
 
     u = np.log1p(np.maximum(crop.image, 0).astype(np.float32))
     u = u - gaussian_filter(u, _um(crop, glow_um))
@@ -496,32 +578,47 @@ def vessels(
         m = np.stack([np.stack([h[min(i, j), max(i, j)] for j in range(3)], -1) for i in range(3)], -2)
         w = np.linalg.eigvalsh(m)
         best = np.maximum(best, np.where((w[..., 0] < 0) & (w[..., 1] < 0), np.sqrt(np.abs(w[..., 0] * w[..., 1])), 0))
-    noise = np.median(best[best > 0]) + 1e-9
-    r = best / noise
-    parts, _ = label(r > low, np.ones((3, 3, 3)))
-    keep = np.unique(parts[r > high])
-    boxes = find_objects(parts)
-    keep = [
-        k
-        for k in keep[keep > 0]
-        if np.sqrt(sum(((b.stop - b.start) * v) ** 2 for b, v in zip(boxes[k - 1], crop.voxel_um))) > min_length_um
-    ]
-    out = np.isin(parts, keep).astype(np.uint8)
-    return Labels(
-        out,
-        {1: "vessel_segment"},
-        {"vessel_segment": 0.6},
-        _record(
-            crop,
-            "vessels",
-            "ridges of the log image over a slow glow, hysteresis",
-            radii_um=list(radii_um),
-            glow_um=glow_um,
-            high=high,
-            low=low,
-            min_length_um=min_length_um,
-        ),
+    return best
+
+
+KEEPS = 0.55  # share of its height that a vessel of the asked width keeps when it is smoothed
+
+
+def _wide(crop: Crop, thin: np.ndarray, wide_um: float) -> np.ndarray:
+    """Vessels wider than `wide_um`: bodies that are bright after smoothing over a third of that width, and the inside of closed
+    walls."""
+    from scipy.ndimage import (
+        binary_closing,
+        binary_fill_holes,
+        binary_opening,
+        distance_transform_edt,
+        gaussian_filter,
+        label,
+        maximum_filter,
     )
+
+    vox = np.asarray(crop.voxel_um, float)
+    u = np.log1p(np.maximum(crop.image, 0).astype(np.float32))
+    g = gaussian_filter(u, _um(crop, wide_um / 4)) - gaussian_filter(u, _um(crop, 3 * wide_um))
+    noise = 1.4826 * np.median(np.abs(g - np.median(g))) + 1e-6
+    bright = g > np.median(g) + 4 * noise
+    # a thin vessel fades when it is smoothed over the width that is asked for, a wide one does not
+    sharp = gaussian_filter(u, _um(crop, wide_um / 16)) - gaussian_filter(u, _um(crop, 3 * wide_um))
+    peak = maximum_filter(sharp, size=[max(1, int(wide_um / v) | 1) for v in vox])
+    seed = bright & (g > KEEPS * peak) & (distance_transform_edt(bright, sampling=vox) > 0.4 * wide_um)
+    body = bright & (distance_transform_edt(~seed, sampling=vox) < 0.6 * wide_um)
+    wall = binary_closing(thin | body, np.ones((1, 3, 3)), iterations=2)
+    out = body.copy()
+    plane = vox[1] * vox[2]
+    for z in range(len(out)):
+        holes, _ = label(binary_fill_holes(wall[z]) & ~wall[z])
+        area = np.bincount(holes.ravel()) * plane
+        area[0] = 0
+        inside = binary_opening(((area > (wide_um / 3) ** 2) & (area < (6 * wide_um) ** 2))[holes])
+        if inside.any():
+            rim = distance_transform_edt(~inside, sampling=vox[1:]) < wide_um / 2
+            out[z] |= inside | (rim & wall[z])
+    return out
 
 
 @tool(
