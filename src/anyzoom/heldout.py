@@ -16,6 +16,7 @@ import yaml
 _REPO = Path(__file__).resolve().parents[2] / "configs" / "heldout.yaml"
 _WHEEL = Path(__file__).resolve().parent / "heldout.yaml"  # placed there when a wheel is built
 _WIDE = {"MITU01"}  # a training donor of which only some slabs are held out
+DEVELOPMENT = "000026-development"  # the entry of the donors on which settings may be compared (docs/pilot-analysis.md)
 _NAME = re.compile(r"^dandi:(\d{6})/(.*)$")
 
 
@@ -51,6 +52,14 @@ class HeldOut:
 
     def find(self, dandiset: str, path: str) -> Entry | None:
         return next((e for e in self.entries if e.matches(dandiset, path)), None)
+
+    def for_development(self, dandiset: str, path: str) -> Entry:
+        """For code that tunes a method on labels: the entry of a development donor. All other tissue is refused, held out or
+        not, so that no such code can open an evaluation donor by a wrong name. `find` still holds these donors out."""
+        e = self.find(dandiset, path)
+        if e is None or e.id != DEVELOPMENT:
+            raise PermissionError(f"not a development donor: {dandiset}/{path}" + (f", held out as {e.id}" if e else ""))
+        return e
 
     def find_name(self, name: str) -> Entry | None:
         """The entry that holds out an asset named `dandi:<dandiset>/<path>`, or by its URL, as pool blocks record it."""

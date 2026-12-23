@@ -1,8 +1,11 @@
-"""Crop a source volume to the box of its hand-made labels. The labels go to sealed/ unopened: only their box is used and printed."""
+"""Crop a source volume to the box of its hand-made labels. The labels go to sealed/ unopened: only their box is used and printed.
+
+layers_fetch.py SPECIMEN SOURCE [--development]: with the option, one of the four development donors of configs/heldout.yaml, and no other."""
 
 import os, sys, gzip, pickle, requests, numpy as np, nibabel as nib, json, hashlib
 
 s, src = sys.argv[1:3]
+development = sys.argv[3:] == ["--development"]
 W = os.environ["ANYZOOM_LABELS"]
 A = pickle.load(open(W + "/data/assets26.pkl", "rb"))
 base = "derivatives/"
@@ -10,7 +13,10 @@ base = "derivatives/"
 from anyzoom.heldout import HeldOut
 
 HELDOUT = HeldOut.load()
-if (entry := HELDOUT.find("000026", f"{base}Labels/sub-{s}/x")) or (entry := HELDOUT.find("000026", f"{base}EPIC/sub-{s}/x")):
+if development:
+    for part in ("Labels", "EPIC"):
+        HELDOUT.for_development("000026", f"{base}{part}/sub-{s}/x")
+elif (entry := HELDOUT.find("000026", f"{base}Labels/sub-{s}/x")) or (entry := HELDOUT.find("000026", f"{base}EPIC/sub-{s}/x")):
     raise SystemExit(f"{s} is held out ({entry.id}: {entry.reason})")
 if s == "KC001":
     raise SystemExit("KC001 is kept for the light-sheet alignment")

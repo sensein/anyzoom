@@ -1,0 +1,34 @@
+title: Development donors for the choice of settings, labels as in cortical_layers
+source: {dandiset: "000026", version: draft, url: "https://dandiarchive.org/dandiset/000026"}
+license: CC-BY-4.0
+license_source: metadata of the dandiset (dandiset.jsonld), read 2026-12-22
+modality: mri
+roles: [label_efficiency]          # for the choice of settings only, never a test of new donors
+provenance: human
+provenance_note: >-
+  Partly by a program. "Manual labels are drawn on every 10th slice of the MRI volume and input to the SmartInterpol program
+  which propogates labels through the rest of the BA 44/45 volume. Labels are then manually touched up for accuracy."
+  (dataset_description.json of the labels). Only a block around Brodmann areas 44 and 45 is labeled.
+zero: unknown                 # outside the labeled block nobody looked, and the file does not mark the block
+# The layer groups have no term of their own in UBERON; the term is that of the cortex, which contains them.
+# size_um of the layer groups: half the thickness of the cortex in configs/ontology.yaml
+classes:
+  1: white_matter
+  2: {name: infragranular_layers, term: "UBERON:0000956", size_um: [900, 2250]}
+  3: {name: supragranular_layers, term: "UBERON:0000956", size_um: [900, 2250]}
+# The development donors of configs/heldout.yaml (000026-development). The label agent calibrates its method on them (issue 56), so they
+# are no test of new donors. I57, the fifth donor used there, is left out: its labels are lines. The image is the source that the JSON
+# file beside the labels names.
+cases:
+  - specimen: I55
+    image: derivatives/EPIC/sub-I55/ses-MRI/anat/sub-I55_ses-MRI_flip-2_VFA.nii.gz
+    labels: derivatives/Labels/sub-I55/ses-MRI/anat/sub-I55_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I63
+    image: derivatives/EPIC/sub-I63/ses-MRI/anat/sub-I63_ses-MRI_flip-4_VFA.nii.gz
+    labels: derivatives/Labels/sub-I63/ses-MRI/anat/sub-I63_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: I64
+    image: derivatives/EPIC/sub-I64/ses-MRI/anat/sub-I64_ses-MRI_flip-2_VFA.nii.gz
+    labels: derivatives/Labels/sub-I64/ses-MRI/anat/sub-I64_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz
+  - specimen: EXC022
+    image: derivatives/EPIC/sub-EXC022/ses-MRI/anat/sub-EXC022_ses-MRI_flip-1_VFA.nii.gz
+    labels: derivatives/Labels/sub-EXC022/ses-MRI/anat/sub-EXC022_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz

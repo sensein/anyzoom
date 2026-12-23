@@ -98,3 +98,35 @@ def test_the_scaleup_selects_no_heldout_specimen_and_states_a_license():
         assert d.dandiset or d.license == "spdx:CC-BY-4.0"
         assert not any(h.find_url(u) for u in d.urls)
     assert cfg.storage.sizes()["max_bytes"] <= 2 * 10**12
+
+
+def test_only_development_donors_are_opened_for_development():
+    h = HeldOut.load()
+    path = "derivatives/Labels/sub-{0}/ses-MRI/anat/sub-{0}_ses-MRI_space-EPIC_label-infrasupra_dseg.nii.gz"
+    for donor in ("I55", "I63", "I64", "EXC022"):
+        assert h.for_development("000026", path.format(donor)).id == "000026-development"
+        assert h.find("000026", path.format(donor)) and h.find_name("dandi:000026/" + path.format(donor))  # not for pretraining
+    closed = next(e for e in h.entries if e.id == "000026-layers").subjects
+    assert len(closed) == 12
+    for donor in (*(s.removeprefix("sub-") for s in closed), "KC001", "I57", "I5", "I555"):
+        with pytest.raises(PermissionError):
+            h.for_development("000026", path.format(donor))
+    for entry, (dandiset, name) in OUT.items():
+        if entry != "000026-development":
+            with pytest.raises(PermissionError):
+                h.for_development(dandiset, name)
+
+
+def test_the_development_set_and_the_evaluation_set_share_no_donor():
+    from anyzoom.evalsets import load_sets
+    sets, h = load_sets(), HeldOut.load()
+    dev, test = sets["development_layers"], sets["cortical_layers"]
+    assert {c.specimen for c in dev.cases} == {"I55", "I63", "I64", "EXC022"} and dev.roles == ("label_efficiency",)
+    assert len(test.cases) == 12 and not {c.specimen for c in dev.cases} & {c.specimen for c in test.cases}
+    assert dev.classes == test.classes and dev.terms == test.terms and dev.sizes == test.sizes and dev.license == "CC-BY-4.0"
+    for c in dev.cases:
+        assert f"sub-{c.specimen}_" in c.image and f"sub-{c.specimen}_" in c.labels
+        assert h.for_development("000026", c.image) and h.for_development("000026", c.labels)
+    for c in test.cases:
+        with pytest.raises(PermissionError):
+            h.for_development("000026", c.labels)
