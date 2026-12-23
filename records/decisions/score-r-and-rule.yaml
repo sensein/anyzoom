@@ -1,0 +1,21 @@
+title: One score and one rule for the choice of settings
+status: valid
+date: 2026-12-23 17:36
+by: The analysis plan; the public record does not name one person
+timing: before
+what: Score R and the rule by which a setting replaces the reference are fixed. Every voxel size counts equally in R, and
+  a gain counts from 1 % and 2 standard deviations on.
+why: The runs had no measure fixed in advance, and the mean loss over all crops moves with the mixture of the crops.
+alternatives: The mean loss over all validation crops.
+about:
+- r1
+- r2
+- r3
+- r4
+links:
+- text: Score R
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#score-r
+- text: Rule
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#rule
+- text: Score and rule (#107)
+  url: https://github.com/sensein/anyzoom/pull/107

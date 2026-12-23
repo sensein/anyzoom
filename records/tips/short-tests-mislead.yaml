@@ -1,0 +1,12 @@
+title: A fast start does not always win
+status: measured
+group: Training
+do: Repeat the best settings of a short test in a longer one before you choose.
+why: A learning rate of 1.2e-3 was 3.6 % better than the default at 1 M crops. At 3 M crops it had stalled at 0.8545, against
+  0.7648 for the default.
+applies: Learning rate and other optimizer settings.
+records:
+- lr-sweep
+links:
+- text: Report of the sweep
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7953271380

@@ -1,0 +1,29 @@
+title: R0 to R4 come before any larger run
+status: valid
+date: 2026-12-23 23:14
+by: The analysis plan; longer runs need approval by Satra
+timing: before
+what: The sampling, the learning rate and then the size are chosen with runs of 3 M and 10 M crops. A run of 30 M crops needs
+  its own approval. A report is due at 45 H100 GPU-hours.
+why: 'The public record gives no reason in one place. What it says: run 1a cost 11.0 H100 GPU-hours, and the first plan had
+  no measure fixed in advance.'
+alternatives: Go on with the comparison runs 1b to 1f of the first plan, at about 11 H100 GPU-hours each, as the report of
+  run 1a listed them.
+based_on:
+- run-1a
+about:
+- r0
+- r1
+- r2
+- r3
+- r4
+- runs-1b-to-2c
+notes:
+- '"Before" refers to the results of R0 to R4. The cost of run 1a was known.'
+links:
+- text: Stop rules
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#stop-rules
+- text: Table of the runs
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/runs/base.yaml
+- text: Issue 26
+  url: https://github.com/sensein/anyzoom/issues/26

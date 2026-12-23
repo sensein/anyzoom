@@ -1,0 +1,14 @@
+title: Look for the same tissue in several scans
+status: measured
+group: Evaluation
+do: If one specimen was scanned more than once, blank the validation tissue in all of its scans, with a gap that allows for
+  the error of the positions.
+why: HiP-CT scans of one hemisphere show the same tissue at several voxel sizes, so validation tissue of one scan was in training
+  blocks of another. Blanking it left 20,144 of 22,428 blocks. The published positions were right to within 0.6 mm where they
+  could be checked.
+applies: Data with overview scans and zooms of the same specimen.
+records:
+- shared-hipct-tissue
+links:
+- text: The list pilot-v2 (#113)
+  url: https://github.com/sensein/anyzoom/pull/113

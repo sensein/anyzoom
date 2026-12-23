@@ -1,0 +1,15 @@
+title: Leave room for the file cache in the memory of a job
+status: measured
+group: Cluster jobs
+do: Log the memory of the process apart from the file cache. Let a job that is killed go on from its last checkpoint.
+why: A test run was killed at a limit of 96 GB, although its processes used only 15 to 17 GB. The rest was the file cache,
+  which grew by about 13 GB per minute. Reading ahead and dropping blocks after use (#97) makes the cache grow about four
+  times less.
+applies: Jobs that read many large files under a memory limit.
+records:
+- lr-sweep
+links:
+- text: Measurement
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7953271380
+- text: Blocks are dropped from the cache (#97)
+  url: https://github.com/sensein/anyzoom/pull/97

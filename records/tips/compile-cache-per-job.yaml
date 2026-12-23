@@ -1,0 +1,10 @@
+title: Give each job its own compile cache
+status: measured
+group: Cluster jobs
+do: Set TORCHINDUCTOR_CACHE_DIR to a new, empty folder for each job, or at least for each type of processor.
+why: A test on one CPU type ended with an illegal instruction in a compiled kernel. With a new cache all 22 tests pass on
+  the same machine, so the kernel most likely came from another processor type through a shared cache.
+applies: Clusters with several CPU types and a shared file system.
+links:
+- text: Report in issue 112
+  url: https://github.com/sensein/anyzoom/issues/112#issuecomment-8011886823

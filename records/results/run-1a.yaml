@@ -1,0 +1,76 @@
+title: 'Run 1a finished: validation score 0.6918, stable'
+status: valid
+date: 2026-12-23 15:58
+experiment: run-1a
+kind: reconstruction
+front: true
+short: The first full pretraining run (ViT-S, 30 M crops) finished without an alarm. Its loss on hidden patches is 0.6918,
+  where 1.0 is a guess by the mean of a patch.
+table:
+  columns:
+  - Crops
+  - Validation score
+  rows:
+  - - 3 M
+    - '0.7460'
+  - - 5 M
+    - '0.7228'
+  - - 7 M
+    - '0.7147'
+  - - 10 M
+    - '0.7063'
+  - - 20 M
+    - '0.6945'
+  - - 30 M
+    - '0.6918'
+tables:
+- columns:
+  - At 30 M crops
+  - Loss
+  rows:
+  - - Light-sheet (DANDI:000108)
+    - '0.524'
+  - - MRI (DANDI:000243)
+    - '0.750'
+  - - HiP-CT (DANDI:001278)
+    - '0.801'
+- columns:
+  - Training blocks minus validation crops, mask ratio 0.75
+  - Light-sheet
+  - MRI
+  - HiP-CT
+  rows:
+  - - 7 M
+    - '+0.0089'
+    - '-0.0363'
+    - '+0.0362'
+  - - 10 M
+    - '+0.0089'
+    - '-0.0357'
+    - '+0.0391'
+  - - 20 M
+    - '+0.0086'
+    - '-0.0357'
+    - '+0.0422'
+  - - 30 M
+    - '+0.0084'
+    - '-0.0359'
+    - '+0.0430'
+shows:
+- The model learned to fill in hidden patches, and stayed stable where the first attempt failed.
+- 'No sign of overfitting: the difference between training blocks and validation crops hardly changes for light-sheet and
+  MRI. For HiP-CT it rises, but because the validation loss falls faster.'
+limits:
+- It does not show that the features are useful for labels.
+- One seed. The three datasets come from three donors.
+- Fine detail stays blurred, and HiP-CT is the weakest. This was read by eye by an agent, not checked by a person.
+notes:
+- 'Score: the loss on hidden patches of 2,000 fixed validation crops, as the mean over mask ratios 0.5 and 0.75, then over
+  the three datasets with equal weight. 1.0 is what filling a patch with its mean gives. Lower is better.'
+links:
+- text: Final report
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7999275441
+- text: Check at 10 M
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7976618587
+- text: Check at 20 M
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7983342929

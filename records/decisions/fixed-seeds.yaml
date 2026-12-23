@@ -1,0 +1,16 @@
+title: The seeds are fixed before the runs
+status: valid
+date: 2026-12-23 22:34
+by: The analysis plan; the public record does not name one person
+timing: before
+what: Seeds 0, 1 and 2 for the reference, 0 and 1 for every other sampling and size. No seed is added after a result is seen.
+why: The rule spoke of "common seeds", so a seed could have been added after a result.
+about:
+- r1
+- r2
+- r3
+links:
+- text: Changes in the plan
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#changes
+- text: Change (#119)
+  url: https://github.com/sensein/anyzoom/pull/119

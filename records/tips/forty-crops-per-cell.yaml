@@ -1,0 +1,14 @@
+title: Count a cell of a score only with enough crops
+status: experience
+group: Evaluation
+do: Fix a least number of crops for each cell (dataset and voxel size) before any score is read. We use 40.
+why: The validation list has cells of very different size. HiP-CT at 256 to 512 um has only 9 crops, and in a mean over cells
+  it would count as much as a cell with more than a hundred.
+applies: When a score is a mean over groups of unequal size.
+records:
+- forty-crops
+links:
+- text: The change (#119)
+  url: https://github.com/sensein/anyzoom/pull/119
+- text: Score R
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#score-r

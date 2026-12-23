@@ -1,0 +1,12 @@
+title: Use one type of CPU and GPU for runs that are compared
+status: measured
+group: Loading and speed
+do: Run everything that is compared on the same type of CPU and GPU, and record both.
+why: Batches are the same bit by bit on one CPU type only. Between types about 0.005 % of the voxels of a batch differ slightly,
+  because PyTorch interpolates with other instructions.
+applies: Comparisons where small differences matter, and checks by hash.
+links:
+- text: Measured in the check of old lists (#113)
+  url: https://github.com/sensein/anyzoom/pull/113
+- text: The CPU type is recorded (#120)
+  url: https://github.com/sensein/anyzoom/pull/120

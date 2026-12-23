@@ -1,0 +1,154 @@
+title: Test of the options against the instability
+status: done
+date: 2026-12-22 18:20
+question: Do a limited modulation and normalized queries and keys keep a run stable at a learning rate that failed without
+  them?
+summary: The learning rate of 1.2e-3 stalled within 3 M crops without the options. All three options are on together, so the
+  test cannot say which one is needed.
+rule:
+  text: The test passes if the gradient norm shows no build-up and the validation loss at 3 M crops is no worse than 0.765,
+    the value of the default learning rate at 3 M. Only then does run 1a start again.
+  fixed: 22 December 2026, 16:35 UTC, before the test; the options were changed at 16:54 UTC, also before it
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7959033442
+configs:
+- configs/pilot.yaml
+- configs/pilot1_vits_mae.yaml
+- configs/pilot1_vits_mae_stable.yaml
+- 'train.lr=1.2e-3 train.samples=3000000 train.warmup_samples=150000 (seed 1: 1000000 and 50000)'
+notes:
+- Two of the options, the normalized conditioning vector and the limit on the modulation, are our own remedy. Only normalized
+  queries and keys have support in the literature.
+links:
+- text: The options (#100)
+  url: https://github.com/sensein/anyzoom/pull/100
+- text: Plan of the test
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7962507120
+- text: Report at 3 M crops
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7964866156
+- text: Report of seed 1
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7970851629
+runs:
+- name: sw-stable-lr1.2e-3-3M-191877c321
+  state: finished
+  started: 2026-12-22 18:20
+  finished: 2026-12-22 19:26
+  starts: 1
+  commit: 4ed5412b863118801f1253fca95b2d17e5146e99
+  uncommitted_changes: false
+  config_hash: 99679e6608e9186ffa79d76fe204dffc8bf110be5b56bf05ee97f924642e8030
+  seed: 0
+  samples_planned: 3000000
+  samples_at_last_validation: 3000064
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.normalization: window
+    train.lr: 0.0012
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v1
+    sha256: 17c30e20d6a4c565865ea646bdf6f2677c0137bff18ec8a6bbc3207f6169a00d
+    heldout_sha256: ea0b21a1daf3fcc187efcac343d8cbbbe657f7aa8d1faf02eaa0c1e190fb6824
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 223845
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 9713
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 22454
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 22813824
+    sha256: e48074b8083d945774169b34aefe3632e295920c767957c693313ece28071336
+- name: sw-stable-lr1.2e-3-seed1-e6aaee7a6a
+  state: finished
+  started: 2026-12-22 19:35
+  finished: 2026-12-22 19:59
+  starts: 1
+  commit: 4ed5412b863118801f1253fca95b2d17e5146e99
+  uncommitted_changes: false
+  config_hash: d41a7f0e2d5905c12f8312f3dec43594eb459ef8abb12ba723782aa6f905a43c
+  seed: 1
+  samples_planned: 1000000
+  samples_at_last_validation: 1000192
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.normalization: window
+    train.lr: 0.0012
+    train.warmup_samples: 50000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v1
+    sha256: 17c30e20d6a4c565865ea646bdf6f2677c0137bff18ec8a6bbc3207f6169a00d
+    heldout_sha256: ea0b21a1daf3fcc187efcac343d8cbbbe657f7aa8d1faf02eaa0c1e190fb6824
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 223845
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 9713
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 22454
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 22813824
+    sha256: a169b6095ac86c0f0bcbdaec7b9960b3987aa1a83cd3b1203bf8568866aae26f

@@ -1,0 +1,24 @@
+title: Primary comparison for gate A
+status: planned
+date: 2026-12-22
+question: Does pretraining help to label structures in donors that the encoder has not seen, when few labels are available?
+summary: Pretrained encoders against the same networks from random weights, with 10 % of the labels, on twelve donors that
+  stay closed until then.
+rule:
+  text: A mean difference of at least 0.02 Dice over twelve donors, with a sign-flip test corrected for two models. The same
+    model is also better for both donors of a second set, and the loader keeps the GPUs busy for more than 80 % of the time.
+  fixed: 22 December 2026, before any encoder of the pilot was trained; Satra confirmed the threshold on the same day
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#gate-a
+data: 'cortical_layers: twelve donors of DANDI:000026 (MRI, labels by people). Second set: subcortical_nuclei, two donors
+  of DANDI:001278.'
+notes:
+- All of this is MRI. A positive result will say nothing about light-sheet, X-ray or OCT.
+links:
+- text: Analysis plan
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#primary-comparison
+- text: Issue 27
+  url: https://github.com/sensein/anyzoom/issues/27
+- text: Analysis plan written (#86)
+  url: https://github.com/sensein/anyzoom/pull/86
+- text: Threshold confirmed (#93)
+  url: https://github.com/sensein/anyzoom/pull/93

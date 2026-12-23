@@ -1,0 +1,47 @@
+title: Run 1a became unstable at 7.1 M crops
+status: valid
+date: 2026-12-22 16:25
+experiment: run-1a-first
+kind: reconstruction
+short: The first long run became unstable at about 7.1 M crops, and its loss did not come back.
+table:
+  columns:
+  - Crops
+  - Validation score
+  rows:
+  - - 0.5 M
+    - '0.9140'
+  - - 1 M
+    - '0.8416'
+  - - 2 M
+    - '0.7626'
+  - - 3 M
+    - '0.7404'
+  - - 4 M
+    - '0.7279'
+  - - 5 M
+    - '0.7204'
+  - - 6.5 M
+    - '0.7143'
+  - - 7 M
+    - '0.7146'
+  - - 7.5 M
+    - '0.7761'
+  - - 8 M
+    - '0.776'
+shows:
+- The gradient norm rose from 0.06 at 7.10 M crops to 57 at 7.31 M.
+- All datasets, levels and geometries rose together.
+limits:
+- One run. Tests of 3 M crops could not have shown it.
+- This result does not say what the cause is.
+notes:
+- 'Score: the loss on hidden patches of 2,000 fixed validation crops, as the mean over mask ratios 0.5 and 0.75, then over
+  the three datasets with equal weight. 1.0 is what filling a patch with its mean gives. Lower is better.'
+links:
+- text: Report
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7958700736
+- text: Reading of the logs
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7958866433
+- text: Scores at 7 and 7.5 M crops
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7976618587

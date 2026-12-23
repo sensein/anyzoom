@@ -1,0 +1,12 @@
+title: Measure the noise between seeds before you compare settings
+status: measured
+group: Evaluation
+do: Repeat one setting with other seeds first. Do not trust a difference that is smaller than what the seed alone does.
+why: At 1 M crops, two seeds of the same setting differed by 2.6 %. The rule asked about differences of 1 %.
+applies: Short runs, and any choice between settings that look close.
+records:
+- lr-sweep
+- r1
+links:
+- text: Report of the sweep
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7953271380

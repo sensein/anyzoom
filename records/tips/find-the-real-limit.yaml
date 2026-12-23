@@ -1,0 +1,16 @@
+title: Profile before you repair a slow loader
+status: measured
+group: Loading and speed
+do: Measure each step from the read to the GPU, and look at how busy the GPU is.
+why: We first thought that slow reads were the limit. Reading ahead gave no clear gain (0.96 and 1.04 times). The limit was
+  one thread that put batches together. Without it, ViT-S went from about 1,190 to 2,070 crops per second.
+applies: When the GPU waits for data.
+records:
+- loader-speed
+links:
+- text: The repair (#106)
+  url: https://github.com/sensein/anyzoom/pull/106
+- text: The first idea (#97)
+  url: https://github.com/sensein/anyzoom/pull/97
+- text: 'Tool: profile_loader.py'
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/scripts/orcd_tools/profile_loader.py

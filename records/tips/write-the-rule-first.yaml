@@ -1,0 +1,14 @@
+title: Write the rule down before you see a number
+status: experience
+group: Evaluation
+do: Fix the score, the least gain, the seeds and the stop rules in a merged file before the first run. If you decide against
+  the rule later, say so.
+why: The rule for score R was changed several times in review, each time before a score was read. The restart of run 1a went
+  against its line (0.773 against 0.765), and the record says so.
+applies: Every comparison that leads to a choice.
+records:
+- score-r-and-rule
+- restart-run-1a
+links:
+- text: Changes in the plan
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#changes

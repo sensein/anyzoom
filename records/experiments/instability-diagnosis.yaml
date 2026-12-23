@@ -1,0 +1,86 @@
+title: What grew before run 1a failed
+status: done
+date: 2026-12-22 16:53
+question: Which part of the model grew when run 1a became unstable?
+summary: Four checkpoints of run 1a and the last checkpoints of the short tests are compared on the same 256 validation crops.
+  One new run trains without conditioning.
+rule:
+  text: No rule for a decision. The plan was to compare checkpoints from before and after the build-up on the same crops,
+    and to add normalized queries and keys unless this pointed to another cause.
+  fixed: 22 December 2026, 16:35 UTC, before the comparison
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7959033442
+configs:
+- configs/pilot.yaml
+- configs/pilot1_vits_mae.yaml
+- model.conditioning=false train.lr=1.2e-3 train.samples=1000000 train.warmup_samples=50000
+started_from:
+- run-1a-first
+- lr-sweep
+notes:
+- The comparison of checkpoints used code at commit 7fe3bb4ad5552d74bd2c244975bea32dd9bb57da. Only the run without conditioning
+  is listed below.
+links:
+- text: Checkpoints of run 1a
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7959623765
+- text: Checkpoints of the tests, and the run without conditioning
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7960636018
+- text: Script
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/scripts/orcd_tools/diagnose_modulation.py
+runs:
+- name: sw-lr1.2e-3-nocond-d274478b03
+  state: finished
+  started: 2026-12-22 16:54
+  finished: 2026-12-22 17:17
+  starts: 1
+  commit: 9c0db6e7f348673dd2f62b50874b0e328bb704b4
+  uncommitted_changes: false
+  config_hash: 65692f56b05405389f66126854b38283123ff2ebfc7640a2529fba7394d121ab
+  seed: 0
+  samples_planned: 1000000
+  samples_at_last_validation: 1000192
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.mask_ratio: 0.75
+    data.normalization: window
+    train.lr: 0.0012
+    train.warmup_samples: 50000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v1
+    sha256: 17c30e20d6a4c565865ea646bdf6f2677c0137bff18ec8a6bbc3207f6169a00d
+    heldout_sha256: ea0b21a1daf3fcc187efcac343d8cbbbe657f7aa8d1faf02eaa0c1e190fb6824
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 223845
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 9713
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 22454
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 21615744
+    sha256: 6ae107f2fa708c5ae3e0c92da5bfbf939cc8208e93d1a5a7962f126034d35d05

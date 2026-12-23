@@ -1,0 +1,28 @@
+title: 'R2: sampling by distinct tissue (A1)'
+status: planned
+date: 2026-12-23
+question: Is R lower when blocks are drawn by the tissue they do not share with others, balanced over voxel sizes?
+summary: Two runs of 3 M crops, seeds 0 and 1, against the reference R1.
+rule:
+  text: A1 replaces the present sampling only if R is lower by at least 1 % and by more than 2 s, in both seeds, no dataset
+    and no fine light-sheet level is worse by more than 1 %, and the mean Dice on the development donors is not lower by more
+    than 0.01.
+  fixed: 23 December 2026, before any score R was read
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#rule
+configs:
+- configs/pilot.yaml
+- configs/runs/base.yaml
+- configs/runs/a1.yaml
+- train.seed=0, 1
+data: 'The list pilot-v2. Its SHA-256 follows with the runs. Even light: SHA-256 begins with 7a1ae7b7adb2.'
+links:
+- text: Table of the runs and their config
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/runs/base.yaml
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#choice-of-settings-of-the-pretraining
+- text: Configs and the command that applies the rule (#120)
+  url: https://github.com/sensein/anyzoom/pull/120
+- text: The data list
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/pins/pilot-v2.yaml
+- text: The samplings A0, A1 and A2 (#114)
+  url: https://github.com/sensein/anyzoom/pull/114

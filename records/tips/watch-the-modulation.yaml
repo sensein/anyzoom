@@ -1,0 +1,15 @@
+title: Log the gradient norm and keep more checkpoints
+status: experience
+group: Training
+do: Watch the gradient norm, set an alarm for a lasting rise, and keep a checkpoint every 1 M crops (train.keep_every).
+why: The build-up in the first run took about 500 steps. Only the two newest checkpoints were kept, so the one from before
+  the failure had to be saved by hand.
+applies: Runs of several hours or more.
+records:
+- run-1a-first
+- instability-diagnosis
+links:
+- text: Reading of the logs
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7958866433
+- text: Report
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7958700736

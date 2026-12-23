@@ -1,0 +1,18 @@
+title: Start run 1a again although the test missed its line
+status: valid
+date: 2026-12-22 21:40
+by: Satra
+timing: after
+what: Run 1a starts again from zero with the options, at the default learning rate, for 30 M crops, with stop rules.
+why: The test was stable. With the options the second seed was better (0.847 against 0.863), and the two seeds differ by 0.5
+  % in place of 2.6 %.
+alternatives: Follow the rule and do not start, because the loss was 0.773 and the line was 0.765.
+based_on:
+- stable-test
+about:
+- run-1a
+notes:
+- This is a decision with the miss known, and not a pass of the test.
+links:
+- text: Decision and stop rules
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7968707166
