@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import multiprocessing
 import os
 import socket
 import subprocess
@@ -267,16 +268,28 @@ def test_batches_arrive_on_the_gpu(pool):
         assert torch.equal(a["augment"], b["augment"]) and torch.equal(a["block"], b["block"])
 
 
+def _train_on(root, device: str, dies: bool) -> None:
+    """Takes all batches in a process of its own, because torch may report a dead worker at any moment afterwards."""
+    if dies:
+        part = PinnedBatches._part
+
+        def _part(self, name, step, *rest):
+            if step == 9 and get_worker_info().id == 1:
+                os._exit(1)  # as if killed for its memory
+            return part(self, name, step, *rest)
+        PinnedBatches._part = _part
+    multiprocessing.set_start_method("fork", force=True)  # so that the workers have the change above
+    with contextlib.closing(loop.Batches(_dataset(root, start_step=0, steps=40), 2, torch.device(device))) as it:
+        n = len(list(it))
+    os._exit(0 if n == 40 else 3)
+
+
+@pytest.mark.parametrize("dies", [False, True])
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
     not torch.cuda.is_available(), reason="needs a GPU"))])
-def test_a_dead_worker_ends_the_training(pool, monkeypatch, device):
-    part = PinnedBatches._part
+def test_a_dead_worker_ends_the_training(pool, device, dies):
+    p = multiprocessing.get_context("spawn").Process(target=_train_on, args=(pool, device, dies))
+    p.start()
+    p.join(120)
+    assert p.exitcode == (1 if dies else 0)  # 1: an error that nothing caught; None: it hangs
 
-    def dies(self, name, step, *rest):
-        if step == 9 and get_worker_info().id == 1:
-            os._exit(1)  # as if killed for its memory
-        return part(self, name, step, *rest)
-    monkeypatch.setattr(PinnedBatches, "_part", dies)
-    with contextlib.closing(loop.Batches(_dataset(pool, start_step=0, steps=40), 2, torch.device(device))) as it, \
-            pytest.raises(RuntimeError, match="worker"):
-        list(it)
