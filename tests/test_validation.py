@@ -277,4 +277,4 @@ def test_a_scale_bar_has_the_length_it_names():
     draw_scale_bar(ax, (100, 200), 5.0)  # 1 mm wide: a bar of 200 um is 40 pixels
     line, label = ax.lines[0].get_xdata(), ax.texts[0].get_text()
     plt.close(fig)
-    assert label == "200 um" and line[1] - line[0] == 40
+    assert label == "200 \u00b5m" and line[1] - line[0] == 40

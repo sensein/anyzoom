@@ -121,7 +121,7 @@ def draw_scale_bar(ax, shape: tuple[int, int], um: float, size: float = 7) -> No
     w, x, y = length / um, cols * 0.95, rows * 0.93
     outline = [withStroke(linewidth=3, foreground="black")]
     ax.plot([x - w, x], [y, y], color="white", linewidth=2, solid_capstyle="butt", path_effects=outline)
-    ax.text(x - w / 2, y - rows * 0.025, length_label(length), color="white", fontsize=size, ha="center", va="bottom",
+    ax.text(x - w / 2, y - rows * 0.025, length_label(length).replace("um", "\u00b5m"), color="white", fontsize=size, ha="center", va="bottom",
             path_effects=outline)
 
 
