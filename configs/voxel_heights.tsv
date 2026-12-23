@@ -1,0 +1,26 @@
+# Height of the voxels (y, across the strips; um at level 0) of light-sheet slabs of which many files state another one.
+# `use_um` is nominal, sure to about 2 %; the microscope settings decide. From November 2021 on it is one of the two values that the
+# files themselves state, the one nearer to the fit against photos of the sections (`fitted_um`). The fit includes any swelling or
+# shrinking of the tissue.
+# * YO against NN: well known. From the steps of the stage, YO is 3.17 to 3.26 by session if NN is 3.456; the table uses the nominal
+#   3.231 for all. With the values by session, both stains of a slab have the same shape (ratio 1.000, 30 slabs, sd 0.008).
+# * NN and LEC, 3.456: chosen by an earlier fit to the same photos, so the later check against the photos (3.50 to 3.54; YO 3.29 to
+#   3.31) is not independent of it.
+# The loader changes z by the same factor as y, which keeps z = y / 1.414 of the files.
+# * Measured: the voxel of YO is smaller than that of NN by the same factor in z and y (z over y 1.003, 95 % range 1.001 to 1.004,
+#   37 images; small blocks matched within strips), and equal in x.
+# * Not measured: the absolute z, and that z of NN and LEC changes from 2.564 to 2.444 where y changes from 3.625 to 3.456.
+# * Not repaired: in YO from November 2021 on, x also shifts with depth, by about 0.07 voxel per voxel.
+# Not listed, so left as stated: MITU01h3 and all other subjects, for which there are no photos, and stains of MITU01 from November
+# 2021 on other than NN, LEC and YO.
+dandiset	subject	first_day	last_day	stains	stated_um	use_um	fitted_um	range_95	images	basis
+000108	sub-MITU01	0	20211031	*	3.625	3.625	3.610-3.640	3.59-3.66	155	measured on the photos
+000108	sub-MITU01	20211101	99999999	NN	3.231	3.456	3.51	3.49-3.55	18	measured on the photos
+000108	sub-MITU01	20211101	99999999	NN	3.456	3.456	3.49	3.40-3.63	11	measured on the photos
+000108	sub-MITU01	20211101	99999999	NN	3.625	3.456	3.47	3.35-3.54	5	measured on the photos
+000108	sub-MITU01	20211101	99999999	LEC	3.231	3.456	3.51	3.48-3.52	13	measured on the photos
+000108	sub-MITU01	20211101	99999999	LEC	3.456	3.456	3.46	3.41-3.54	6	measured on the photos
+000108	sub-MITU01	20211101	99999999	LEC	3.625	3.456			0	inferred: as NN of the same slabs, no fit for this case
+000108	sub-MITU01	20211101	99999999	YO	3.231	3.231	3.3	3.24-3.32	17	measured on the photos
+000108	sub-MITU01	20211101	99999999	YO	3.456	3.231	3.26	3.17-3.39	11	measured on the photos
+000108	sub-MITU01	20211101	99999999	YO	3.625	3.231	3.3	3.20-3.34	4	measured on the photos

@@ -50,6 +50,7 @@ packages = ["src/anyzoom"]
 "configs/ontology.yaml" = "anyzoom/ontology.yaml"
 "configs/weights.yaml" = "anyzoom/weights.yaml"
 "configs/faults.yaml" = "anyzoom/faults.yaml"
+"configs/voxel_heights.tsv" = "anyzoom/voxel_heights.tsv"
 "configs/validation.yaml" = "anyzoom/validation.yaml"
 "configs/eval" = "anyzoom/eval"
 

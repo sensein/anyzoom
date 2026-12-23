@@ -254,6 +254,27 @@ differ in the rounding of a crop, so runs that are compared with each other shou
 stops a run that finds no numba, and `data.loader_code=torch` leaves the compiled code out. `run.json` records which one was used,
 and a run that restarts with the other one stops.
 
+## Voxel heights
+
+Many light-sheet files of DANDI 000108 state a wrong voxel height (y), by -7 % to +12 %, and with it a wrong depth (z). With `data.voxel_heights: measured`
+the loader uses the height in [configs/voxel_heights.tsv](configs/voxel_heights.tsv), found by comparing the slabs with their
+photos, both for the crop and for the conditioning. The value of the file stays in the block's record as `voxel_um_stated`.
+Another table can be given as a path. `run.json` and the log give the table and how many training blocks and validation crops it
+changes, with inferred heights counted apart. The default is off, so that older runs repeat.
+
+* The heights are nominal, sure to about 2 %; the microscope settings decide. The ratio between the stains is known better. For NN
+  and LEC, 3.456 um came from an earlier fit to the same photos, so the later check against them is not independent.
+* Depth (z) changes by the same factor, which keeps the relation z = y / 1.414 that the files state. Measured: the voxel of YO is
+  smaller than that of NN by the same factor in z and y (z over y 1.003, 37 images), and equal in x. Not measured: the absolute z, and
+  that z of NN and LEC changes from 2.564 to 2.444 um where y changes from 3.625 to 3.456 um.
+* In YO from November 2021 on, x also shifts with depth, by about 0.07 voxel per voxel. A voxel size cannot repair that.
+* The voxels of the pool don't change. Its strips were joined at the places and heights that the files state, and so were the tissue
+  masks. In images with a wrong height, half of the joints are off by more than 0.15 mm and one in ten by more than 0.5 mm, with this
+  option or without it. Only blocks inside one strip are right throughout.
+* A pool that is filled anew should join the strips at corrected places. The list of corrected places (version 3.4 or later) has two sets: one
+  for the stated heights and one for the proposed heights, which for YO differ by session. Places and heights must come from the same
+  set. The table here is for blocks that were joined as stated.
+
 ## Intensity augmentation
 
 `src/anyzoom/data/augment.py` changes each crop (on the GPU, with numbers that the loader draws) as an instrument and a

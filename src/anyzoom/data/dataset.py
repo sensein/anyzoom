@@ -37,6 +37,7 @@ from ..heldout import HeldOut
 from ..pool.faults import data_share, lacks_data, misplaced
 from ..pool.pins import Blocks, read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
+from ..sources.heights import Heights
 from ..sources.light import Light
 from ..validation import set_aside
 from . import fast
@@ -190,11 +191,17 @@ class _Crops:
         self.packed = data.batching == "packed"
         self.light = Light(resolve_path(data.even_light)) if data.even_light else None
         fast.compile_all()
+        self.heights = Heights(data.voxel_heights) if data.voxel_heights else None
 
     def decoded(self, data: bytes, meta: dict, part: dict | None = None) -> np.ndarray:
         """The voxels of a block, or of its context `part`, with even light if the run uses that."""
         block = decode_block(data, part or meta)
         return self.light.apply(block, meta, part) if self.light else block
+
+    def measured(self, meta: dict) -> dict:
+        """The metadata of a block with the measured height of its voxels, if the run uses one. Regions are set aside by the
+        positions that the archive states, so this comes afterwards."""
+        return self.heights.apply(meta) if self.heights else meta
 
     def _mod(self, name: str) -> int:
         return self.modalities.index(name) if name in self.modalities else 0
@@ -219,6 +226,7 @@ class _Crops:
         shape = shape[-3:]  # without channels
         if not self.allowed(meta) or set_aside(meta):  # not the tissue on which runs are compared
             return False
+        meta = self.measured(meta)
         g = self.geom.get(meta.get("geometry"))
         if g is None or g.oriented != (meta.get("thin_axis") is not None):
             return False
@@ -229,6 +237,7 @@ class _Crops:
         return all(n >= c for n, c in zip(shape, g.crop)) and max_zoom(shape, g.crop) >= self.data.zoom[0]
 
     def sample(self, block: np.ndarray, meta: dict, g, rng: np.random.Generator) -> tuple:
+        meta = self.measured(meta)
         crop, patch = g.crop, g.patch
         use = [0]
         if block.ndim == 4:  # some of the channels, at least one, in random order
