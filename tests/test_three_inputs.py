@@ -37,17 +37,17 @@ def donor(seed):
     return {"patch": flat, "trained": said, "random-0": noise}, counts
 
 
-def test_the_two_stages_find_the_input_that_holds_the_classes():
-    data = {d: donor(i) for i, d in enumerate(["p", "q", "r", "s", "t"])}
+def test_both_tables_find_the_input_that_holds_the_classes():
+    data = {d: donor(i) for i, d in enumerate(["p", "q", "r", "s"])}
     inputs = ti.Inputs(data, torch.device("cpu"), 0)
     dev = ["p", "q", "r", "s"]
     rows = ti.development(inputs, dev, CLASSES)
     best = {r["input"]: r["test"]["mean_dice"] for r in rows if r["donor"] == "p"}
     assert best["trained"] > 0.95 and best["patch"] < 0.5 and best["random-0"] < 0.5
     settings = ti.choose(inputs, dev, CLASSES)
-    held = ti.final(inputs, settings, dev, ["t"], CLASSES)
-    assert {r["input"] for r in held} == {"patch", "trained", "random-0", "majority"}
-    assert "random, 1 seeds" in ti.table(held, CLASSES)
+    early = ti.early_check(inputs, settings, dev, CLASSES)
+    assert {r["input"] for r in early} == {"patch", "trained", "random-0", "majority"}
+    assert "random, 1 seeds" in ti.table(early, CLASSES)
 
 
 def test_components_and_baseline_shapes():
@@ -57,6 +57,6 @@ def test_components_and_baseline_shapes():
     assert a.shape == (50, 4) and b.shape == (7, 4)
 
 
-def test_held_out_donors_are_refused_for_development(tmp_path):
+def test_held_out_donors_are_refused(tmp_path):
     with pytest.raises(SystemExit, match="held out"):
-        ti.main(["dev", "--encoder", "x", "--set", "cortical_layers", "--dev", "I38", "--out", str(tmp_path)])
+        ti.main(["--encoder", "x", "--set", "cortical_layers", "--donors", "I38", "--out", str(tmp_path)])

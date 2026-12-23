@@ -5,9 +5,9 @@ Same places for all: neighboring crops over the labels, one display (the one sco
 token, spread over its voxels. 384 numbers per token for every input. The head is one linear layer; its weight decay, and for
 the networks the depth of the features, are chosen on donors that are not scored.
 
-`dev` uses the development donors only: it reports each of them (two train, one chooses, one is scored) and writes the settings
-(the best mean Dice when each is left out in turn). `final` reads the settings, trains on the development donors and scores the
-held-out donors, once: it refuses to run when its results are already there.
+Only labeled donors that are not held out are read. Two tables: an early check, each donor left out once with the other
+three in the head and the settings that are best on average over these same donors (so it leans to the good side); and a
+stricter one, with two donors in the head, one that chooses the settings and one that is scored.
 """
 
 from __future__ import annotations
@@ -200,9 +200,11 @@ def development(inputs: Inputs, donors: list[str], classes: list[str]) -> list[d
     return rows
 
 
-def final(inputs: Inputs, settings: dict, train: list[str], held: list[str], classes: list[str]) -> list[dict]:
+def early_check(inputs: Inputs, settings: dict, donors: list[str], classes: list[str]) -> list[dict]:
+    """Each donor left out once, the head from all others, with the settings that `choose` took from these same donors."""
     rows = []
-    for test in held:
+    for test in donors:
+        train = [d for d in donors if d != test]
         for name in inputs.names:
             s = settings[name]
             rows.append({"donor": test, "input": name, "test": inputs.run(name, s["depth"], s["decay"], train, test, classes)})
@@ -234,12 +236,9 @@ def table(rows: list[dict], classes: list[str]) -> str:
 
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("stage", choices=("dev", "final"))
     p.add_argument("--encoder", required=True, help="encoder.pt of the trained run")
     p.add_argument("--set", required=True, dest="dev_set", help="evaluation set of the development donors")
-    p.add_argument("--held-set", default="cortical_layers")
-    p.add_argument("--dev", nargs="+", required=True)
-    p.add_argument("--held", nargs="+", default=[])
+    p.add_argument("--donors", nargs="+", required=True)
     p.add_argument("--components", type=int, default=0, help="64: the repeat on principal components")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--config", default="configs/pilot.yaml", help="for the fetch cache and the converted files")
@@ -247,15 +246,9 @@ def main(argv=None) -> None:
 
     a.out.mkdir(parents=True, exist_ok=True)
     tag = f"-pc{a.components}" if a.components else ""
-    result, chosen = a.out / f"{a.stage}{tag}.json", a.out / f"settings{tag}.json"
-    held_out_donors = {c.specimen for c in load_sets()[a.held_set].cases}
-    if set(a.dev) & held_out_donors:
-        raise SystemExit(f"{sorted(set(a.dev) & held_out_donors)} are held out: not development donors")
-    if a.stage == "final":
-        if result.exists():
-            raise SystemExit(f"{result} exists: the held-out donors are scored once")
-        if not a.held or not chosen.exists():
-            raise SystemExit("final needs --held and the settings that dev wrote")
+    closed = {c.specimen for c in load_sets()["cortical_layers"].cases}
+    if set(a.donors) & closed:
+        raise SystemExit(f"{sorted(set(a.donors) & closed)} are held out: not to be read here")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     _, cfg = ft.encoder_from(a.encoder, None)(0)
@@ -267,10 +260,9 @@ def main(argv=None) -> None:
     here = load_config([a.config])
     fetcher = make_fetcher(here, mode="direct")
     sets, data, classes = load_sets(), {}, None
-    wanted = [(d, a.dev_set) for d in a.dev] + [(d, a.held_set) for d in (a.held if a.stage == "final" else [])]
     try:
-        for donor, which in wanted:
-            volume = sets[which].open(donor, fetcher, Layout.from_config(here).converted, training=True)
+        for donor in a.donors:
+            volume = sets[a.dev_set].open(donor, fetcher, Layout.from_config(here).converted, training=True)
             margin = max(plan.crop) * max(volume.pyramid.levels[plan.level].voxel_um)
             data[donor] = extract(volume.cached([plan.level], margin), plan, cfg, encoders, device)
             classes = classes or [c.name for c in volume.set.ontology.classes]
@@ -279,14 +271,15 @@ def main(argv=None) -> None:
         fetcher.close()
 
     inputs = Inputs(data, device, a.components)
-    if a.stage == "dev":
-        rows = development(inputs, a.dev, classes)
-        chosen.write_text(json.dumps(choose(inputs, a.dev, classes), indent=1))
-    else:
-        rows = final(inputs, json.loads(chosen.read_text()), a.dev, a.held, classes)
-    result.write_text(json.dumps({"encoder": a.encoder, "plan": {"crop": plan.crop, "patch": plan.patch}, "rows": rows}, indent=1))
-    (a.out / f"{a.stage}{tag}.md").write_text(table(rows, classes))
-    print(table(rows, classes))
+    settings = choose(inputs, a.donors, classes)
+    early, strict = early_check(inputs, settings, a.donors, classes), development(inputs, a.donors, classes)
+    (a.out / f"three-inputs{tag}.json").write_text(json.dumps(
+        {"encoder": a.encoder, "plan": {"crop": plan.crop, "patch": plan.patch}, "donors": a.donors, "settings": settings,
+         "early_check": early, "strict": strict}, indent=1))
+    text = ("Early check (settings tuned on the same donors)\n\n" + table(early, classes)
+            + "\nStrict (settings from another donor, two donors in the head)\n\n" + table(strict, classes))
+    (a.out / f"three-inputs{tag}.md").write_text(text)
+    print(text)
 
 
 if __name__ == "__main__":
