@@ -35,7 +35,7 @@ from torch.utils.data import IterableDataset, get_worker_info
 from ..config import DataConfig
 from ..heldout import HeldOut
 from ..pool.faults import data_share, lacks_data, misplaced
-from ..pool.pins import read_at, read_index
+from ..pool.pins import Blocks, read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
 from ..validation import set_aside
 from .augment import N_PARAMS, draw
@@ -274,11 +274,11 @@ class _Crops:
         return draw(t, modality, self.data.augment, np.random.default_rng(seed), level, meta.get("log_stats"),
                     self.data.normalization)
 
-    def collate(self, samples: list[tuple], g=None) -> dict:
+    def collate(self, samples: list[tuple], g=None, into: torch.Tensor | None = None) -> dict:
         """A batch of equal shapes; or, for packed batches and with contexts, `groups` of such batches, one per shape of
         crop, patch and context."""
         if not self.packed and not self.data.context_prob and not any(len(s) > 8 and s[8]["channels"] for s in samples):
-            return self._stack(samples, g.name)
+            return self._stack(samples, g.name, into)
         same: dict[tuple, list[tuple]] = {}
         for s in samples:
             key = (*s[0].shape, *s[6], *((*s[7][0].shape, *s[7][5]) if s[7] else ()), len(s[8]["channels"]) if len(s) > 8 else 0)
@@ -288,9 +288,10 @@ class _Crops:
         return {"groups": groups, "geometry": name, "block": torch.cat([b["block"] for b in groups])}
 
     @staticmethod
-    def _stack(samples: list[tuple], name: str) -> dict:
+    def _stack(samples: list[tuple], name: str, into: torch.Tensor | None = None) -> dict:
         """`image` holds raw intensities in half precision (11 significant bits), because the copy to the trainer's process
-        takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them."""
+        takes much of a worker's time. `augment` is what `augment.render` needs to make the model's input of them. With `into`,
+        the images are written there and are not part of the result."""
         imgs, params, spacing, level, modality, ids, patches, around, *more = zip(*samples)
         more, context = more[0] if more else ({},) * len(samples), {}
         if more[0].get("of"):
@@ -319,9 +320,13 @@ class _Crops:
                 context["context"]["channels"] = further("context", lambda i: {})
         if more[0].get("again") is not None:
             context["augment_local"] = torch.from_numpy(np.stack([m["again"] for m in more]))
+        if into is None:
+            context["image"] = torch.stack([x.clamp_max(65504).half() for x in imgs])[:, None]
+        else:
+            for x, place in zip(imgs, into):
+                place.copy_(x.clamp_max(65504))
         return {
             **context,
-            "image": torch.stack([x.clamp_max(65504).half() for x in imgs])[:, None],
             "augment": torch.from_numpy(np.stack(params)),
             "spacing_um": torch.tensor(np.stack(spacing), dtype=torch.float32),
             "level": torch.tensor(level, dtype=torch.float32),
@@ -415,6 +420,20 @@ class PoolBatches(_Crops, IterableDataset):
             n += nw
 
 
+class BatchBuffers:
+    """Images of `count` batches in memory that all workers and the trainer share. Workers write their part of a batch where it
+    belongs, so the trainer neither puts parts together nor allocates memory for each batch. Batch n uses buffer n % `count`. The
+    reader must be done with batch n before the workers may begin batch n + `count` (`train.loop.Batches`)."""
+
+    def __init__(self, count: int, batch_size: int, crops: list[list[int]]):
+        self.count, self.batch_size = count, batch_size
+        self.values = torch.empty(count, batch_size * max(math.prod(c) for c in crops), dtype=torch.half).share_memory_()
+
+    def images(self, n: int, crop) -> torch.Tensor:
+        """The images (B, D, H, W) of batch `n`."""
+        return self.values[n % self.count, :self.batch_size * math.prod(crop)].view(self.batch_size, *crop)
+
+
 class PinnedBatches(_Crops, IterableDataset):
     """Batches over a pinned shard list. Each worker yields its part of every batch; `join` puts the parts together.
 
@@ -427,6 +446,7 @@ class PinnedBatches(_Crops, IterableDataset):
     Storage that answers slowly then costs little, and the samples are the same as without.
     """
     AHEAD, READERS = 24, 8
+    buffers: BatchBuffers | None = None  # with it, workers write the images there; a part then names its batch as `batch`
 
     def __init__(self, pool_root: str | Path, data: DataConfig, modalities: list[str], global_batch: int, steps: int,
                  seed: int = 0, rank: int = 0, world: int = 1, start_step: int = 0, accumulate: int = 1,
@@ -436,6 +456,10 @@ class PinnedBatches(_Crops, IterableDataset):
         self.rank, self.world, self.accumulate = rank, world, accumulate
         self.batch_size = global_batch // world // accumulate
         self.index = read_index(pool_root, data.shard_list, self.usable)
+        # what buffers can hold: batches of one shape, without contexts or further channels
+        self.plain = not self.packed and not data.context_prob and all(
+            len(b[3]["shape"]) == 3 for blocks in self.index.values() for b in blocks)
+        self.index = {name: Blocks(blocks) for name, blocks in self.index.items()}
         missing = [g.name for g in data.geometries if g.weight > 0 and not self.index.get(g.name)]
         if missing:
             raise ValueError(f"{data.shard_list} holds no usable blocks for {missing}")
@@ -483,8 +507,8 @@ class PinnedBatches(_Crops, IterableDataset):
         ahead: collections.deque = collections.deque()
         pool = ThreadPoolExecutor(self.READERS)
         try:
-            for one in self._plan(taken, part, pool):
-                ahead.append(one)
+            for n, one in enumerate(self._plan(taken, part, pool)):
+                ahead.append((*one, n, part))
                 if len(ahead) > self.AHEAD:
                     yield self._part(*ahead.popleft())
             while ahead:
@@ -492,13 +516,17 @@ class PinnedBatches(_Crops, IterableDataset):
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
-    def _part(self, name: str, step: int, items: list[tuple]) -> dict | None:
-        """The samples of this worker for one forward pass."""
+    def _part(self, name: str, step: int, items: list[tuple], n: int, part: range) -> dict | None:
+        """The samples of this worker for the n-th forward pass since the start: the places `part` of the batch."""
         samples = []
         for gi, p, block in items:
             rng = np.random.default_rng([self.seed, 3, step * self.global_batch + p])
             samples.append(self.sample(*block.result(), self.data.geometries[gi], rng))
-        return self.collate(samples, self.geom[name]) if samples else None
+        if not samples or not self.buffers:
+            return self.collate(samples, self.geom[name]) if samples else None
+        out = self.collate(samples, self.geom[name], self.buffers.images(n, self.geom[name].crop)[part.start:part.stop])
+        # as arrays, because every tensor would go through a shared file of its own
+        return {"batch": n, **{k: v.numpy() if torch.is_tensor(v) else v for k, v in out.items()}}
 
     def _read(self, name: str, b: int) -> tuple[np.ndarray, dict]:
         path, offset, size, meta = self.index[name][b]
@@ -533,6 +561,10 @@ class PinnedBatches(_Crops, IterableDataset):
     @staticmethod
     def join(parts: list[dict | None]) -> dict:
         parts = [p for p in parts if p is not None]
+        if "batch" in parts[0]:  # the images are in the buffers
+            if len({p["batch"] for p in parts}) > 1:
+                raise RuntimeError(f"parts of different batches: {[p['batch'] for p in parts]}")
+            parts = [{k: torch.from_numpy(v) if isinstance(v, np.ndarray) else v for k, v in p.items()} for p in parts]
         if "groups" in parts[0]:
             same: dict[tuple, list[dict]] = {}
             for g in (g for p in parts for g in p["groups"]):

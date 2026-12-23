@@ -17,7 +17,7 @@ from anyzoom.config import DataConfig, GeometryConfig, load_config
 from anyzoom.data import dataset
 from anyzoom.data.augment import render
 from anyzoom.data.dataset import PinnedBatches, step_geometries
-from anyzoom.pool.pins import write_pin
+from anyzoom.pool.pins import Blocks, write_pin
 from anyzoom.pool.shards import PoolPinnedError, ShardWriter, block_codec, list_shards
 from anyzoom.train import loop
 
@@ -217,3 +217,49 @@ def test_accumulation_matches_one_pass(pool):
     assert _run(cfg) == 0
     last = [json.loads(line) for line in (loop.run_dir(load_config(str(cfg))) / "metrics.jsonl").read_text().splitlines()][-1]
     assert last["step"] == 8 and last["samples"] == 64
+
+
+def _dataset(root, start_step, steps):
+    data = DataConfig(geometries=GEOMS, crops_per_block=3, shard_list=str(root / "pool" / "pins" / "a.json"))
+    return PinnedBatches(root / "pool", data, ["unknown", "mri"], 8, steps, seed=5, start_step=start_step,
+                         allowed_licenses=["spdx:CC-BY-4.0"])
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_batches_in_shared_buffers_are_the_same(pool, workers):
+    """Images that workers write into the buffers, with a restart in between, against those that are put together."""
+    def batches(start, steps, buffers):
+        ds = _dataset(pool, start_step=start, steps=steps)
+        assert ds.plain
+        if buffers:
+            ds.buffers = dataset.BatchBuffers(6, ds.batch_size, [g.crop for g in ds.data.geometries])
+        for b in loop.micro_batches(DataLoader(ds, batch_size=None, num_workers=workers, prefetch_factor=4)):
+            if buffers:
+                b["image"] = ds.buffers.images(b.pop("batch"), ds.geom[b["geometry"]].crop)[:, None].clone()
+            yield b
+    want = list(batches(0, 30, False))
+    for got in (list(batches(0, 30, True)), list(batches(0, 30, True))[:11] + list(batches(11, 30, True))):
+        assert len(got) == len(want) == 30
+        for a, b in zip(want, got):
+            assert a.keys() == b.keys()
+            assert all(torch.equal(v, b[k]) and v.dtype == b[k].dtype if torch.is_tensor(v) else v == b[k] for k, v in a.items())
+
+
+def test_the_index_is_kept_as_text():
+    blocks = [("/a/x.tar", 512 * i, 10 + i, {"voxel_um": [2.564, 3.625, 1 / 3], "asset": "ü", "n": i}) for i in range(5)]
+    got = Blocks(blocks)
+    assert list(got) == blocks and len(got) == 5 and got[3] == blocks[3]
+    assert len(Blocks([])) == 0
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_batches_arrive_on_the_gpu(pool):
+    ds = _dataset(pool, start_step=0, steps=40)
+    want = list(loop.micro_batches(DataLoader(ds, batch_size=None, num_workers=2)))
+    it = loop.Batches(_dataset(pool, start_step=0, steps=40), 2, torch.device("cuda"))
+    got = list(it)
+    it.close()
+    assert len(got) == 40 and ds.buffers is None and it.ds.buffers is not None
+    for a, b in zip(want, got):
+        assert b["image"].device.type == "cuda" and torch.equal(a["image"], b["image"].cpu())
+        assert torch.equal(a["augment"], b["augment"]) and torch.equal(a["block"], b["block"])
