@@ -20,7 +20,7 @@ from ..sources.slab import Slab
 from ..structures.io import open_image, write_labels
 from ..structures.view import panel, percentile_display, sheet
 from .place import PLACE_ERROR, SUBJECT, Places
-from .tools import TOOLS, Crop, Labels, Strip, cells, fitting, gray_white_grain, regions, tissue, vessels
+from .tools import TOOLS, Crop, Labels, Strip, cells, fitting, regions, tissue, vessels
 
 STAINS = {"YO": "YOYO: nuclei of all cells", "NN": "NeuN: cell bodies of neurons", "LEC": "lectin: walls of vessels"}
 SHOWS = {
@@ -71,6 +71,15 @@ def strips_of(im, level: int, lo, hi) -> tuple[Strip, ...]:
     return tuple(out)
 
 
+def empty_value(im) -> float | None:
+    """The brightness of empty space around the tissue of a whole slab or strip: a low percentile at the coarsest level,
+    without the
+    voxels that hold no data. A crop alone can't tell, because it may be full of tissue."""
+    v = im.read(len(im.pyramid.levels) - 1)
+    v = v[v > 0]
+    return float(np.percentile(v, 0.5)) if v.size else None
+
+
 def read_crop(source: str, level: int, box, stitch: bool | None = None, fetcher=None, assets=None) -> Crop:
     """`source` is dandiset:path; `box` is z0 y0 x0 z1 y1 x1 in voxels of the level. A held-out image is refused before it is
     read."""
@@ -94,6 +103,7 @@ def read_crop(source: str, level: int, box, stitch: bool | None = None, fetcher=
         sample[1] if sample else "",
         subject[1] if subject else "",
         strips_of(im, level, lo, hi),
+        empty_value(im) if modality_of(path) == "lightsheet" else None,
     )
 
 
@@ -158,8 +168,6 @@ def by_itself(crop: Crop, structure: str, places: Places | None = None) -> Label
     """The tool that labels a structure without a person or an agent choosing settings from the picture."""
     fits = {c.name for c in fitting(crop)}
     voxel = max(crop.voxel_um[1:])
-    if structure in ("cortex", "white_matter") and "gray_white_grain" in fits:
-        return gray_white_grain(crop)
     if structure == "nucleus_soma" and "cells" in fits:
         return cells(crop, diameter_um=13.0 if crop.stain == "NN" else 10.0)
     if structure == "vessel_segment" and "vessels" in fits:
@@ -231,6 +239,7 @@ def run(crop: Crop, out: str | Path, structures=(), places: Places | None = None
             "names": r.names,
             "share": r.share(),
             "confidence": r.confidence,
+            "notes": r.notes,
             "checked": "no: look at it before you use it",
         }
     picture(crop, made).save(out / "picture.png")

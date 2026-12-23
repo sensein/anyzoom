@@ -52,7 +52,7 @@ def test_grain_tells_cortex_from_white_matter_of_the_same_brightness():
     v = np.full((3, 120, 160), 500.0) + rng.normal(0, 3, (3, 120, 160))
     v[:, :, 80:] += rng.normal(0, 60, (3, 120, 80))
     v[:, :20] = 5
-    r = tools.gray_white_grain(Crop(v, (40.0, 40.0, 40.0), "lightsheet", "YO"), over_um=120)
+    r = tools.gray_white_grain(Crop(v, (40.0, 40.0, 40.0), "lightsheet", "YO", empty=5.0), over_um=120)
     inside = r.labels[1, 30:]
     assert (inside[:, 90:] == 2).mean() > 0.95 and (inside[:, :70] == 1).mean() > 0.95 and (r.labels[1, :15] == 3).all()
 
@@ -112,8 +112,10 @@ def places(tmp_path):
     return place.Places(tmp_path / "s.json", tmp_path / "r.nii.gz")
 
 
-def crop_at(lo_um, size_um, stain="YO", subject="MITU01", sample="7", strips=(), voxel=250.0):
+def crop_at(lo_um, size_um, stain="YO", subject="MITU01", sample="7", strips=None, voxel=250.0):
     shape = tuple(max(1, round(q / voxel)) for q in size_um)
+    if strips is None:
+        strips = [tools.Strip("a", (0, shape[1]), tuple(map(float, lo_um)), (voxel,) * 3)]
     source = f"dandi:000108/sub-{subject}/x_sample-{sample}_stain-{stain}_run-1_SPIM.ome.zarr"
     return Crop(np.ones(shape), (voxel,) * 3, "lightsheet", stain, source, 5, tuple(lo_um), sample, subject, tuple(strips))
 
@@ -160,14 +162,16 @@ def test_every_row_of_a_crop_goes_through_the_strip_that_covers_it(places):
     assert places.scanner_mm(only_b, np.zeros((1, 3)))[0, 0] == pytest.approx(4.125 + 5)
 
 
-def test_a_slab_with_a_matrix_for_each_strip_needs_the_strip(places):
-    assert places.matrix("7", "NN", "a")[0, 3] == 0 and places.matrix("7", "NN", "b")[0, 3] == 5
-    c = crop_at((4000, 11000, 4000), (2000, 2000, 2000), "NN")
-    with pytest.raises(ValueError, match="matrix for each strip"):
-        places.expected(c)
-    with pytest.raises(ValueError, match="matrix for each strip"):
-        tools.regions(c, places)
-    assert "not known" in run.describe(c, places)["place"]["note"]
+@pytest.mark.parametrize("stain", ["YO", "NN"])  # one matrix for the slab, and one for each strip
+def test_a_strip_that_the_table_leaves_out_has_no_place(places, stain):
+    at = (4000.0, 11000.0, 4000.0)
+    for strips in ([], [tools.Strip("z", (0, 8), at, (250.0,) * 3)]):
+        c = crop_at(at, (2000, 2000, 2000), stain, strips=strips)
+        with pytest.raises(ValueError, match="strip"):
+            places.expected(c)
+        with pytest.raises(ValueError, match="strip"):
+            tools.regions(c, places)
+        assert run.describe(c, places)["place"]["regions"] == []
 
 
 def test_strips_keep_the_positions_that_their_files_state():
@@ -234,8 +238,49 @@ def grain(shape, noise, level=500.0):
     return np.full(shape, level) + rng.normal(0, 1, shape) * noise
 
 
-def test_grain_refuses_a_crop_of_one_tissue():
-    one = Crop(grain((3, 120, 160), 60), (40.0, 40.0, 40.0), "lightsheet", "YO")
+def sheet_crop(v, empty=10.0):
+    return Crop(v, (40.0, 40.0, 40.0), "lightsheet", "YO", empty=empty)
+
+
+def test_cortex_and_white_matter_do_not_swap_in_a_crop_without_empty_space():
+    v = np.concatenate([grain((3, 120, 80), 12, 400.0), grain((3, 120, 80), 45, 900.0)], 2)  # white matter darker and smooth
+    right = np.r_[np.ones(80), np.full(80, 2)]
+    r = tools.gray_white_grain(sheet_crop(v), over_um=120)
+    assert (r.labels[1] == right)[:, np.r_[:70, 90:160]].mean() > 0.95
+    with pytest.raises(ValueError, match="empty space"):
+        tools.gray_white_grain(sheet_crop(v, None))
+
+
+def test_the_brightness_of_empty_space_comes_from_the_whole_slab():
+    class Im:
+        pyramid = type("P", (), {"levels": [0, 1, 2]})
+
+        def read(self, level):
+            assert level == 2
+            v = np.full((4, 50, 50), 700.0)
+            v[:, :10], v[:, 10:20] = 0, 9  # no data, and empty space
+            return v
+
+    assert run.empty_value(Im()) == 9
+
+
+def test_cortex_does_not_run_by_itself(tmp_path):
+    c = sheet_crop(grain((3, 60, 60), 60))
+    r = run.run(c, tmp_path, ["cortex", "white_matter", "tissue"])
+    assert not r["labels"]["cortex"]["made"] and not r["labels"]["white_matter"]["made"]
+    assert "gray_white_grain" in r["labels"]["cortex"]["why"]
+    assert "by itself" in tools.TOOLS["gray_white_grain"][0].fails
+
+
+def test_warnings_of_a_tool_are_in_the_report(tmp_path):
+    run.run(sheet_crop(grain((3, 60, 60), 20)), tmp_path, ["tissue"])
+    assert json.loads((tmp_path / "report.json").read_text())["labels"]["tissue"]["notes"] == [
+        "no background found: all of the crop is called tissue"
+    ]
+
+
+def test_grain_refuses_what_looks_like_one_tissue():
+    one = sheet_crop(grain((3, 120, 160), 60))
     with pytest.raises(ValueError, match="cortex only or white matter only"):
         tools.gray_white_grain(one)
     assert (tools.gray_white_grain(one, split=-99.0).labels == 2).mean() > 0.99  # the reader decides
@@ -245,18 +290,17 @@ def test_grain_refuses_a_crop_of_one_tissue():
 def test_a_darker_part_of_the_tissue_is_not_background(step):
     v = grain((3, 120, 160), 20, 600.0)
     v[:, :, :80] /= step
-    m = tools.tissue_mask(Crop(v, (40.0, 40.0, 40.0), "lightsheet", "YO"))
-    assert m.all()
+    assert tools.tissue_mask(sheet_crop(v)).all()
     v[:, :, :40] = 8
-    m = tools.tissue_mask(Crop(v, (40.0, 40.0, 40.0), "lightsheet", "YO"))
+    m = tools.tissue_mask(sheet_crop(v))
     assert not m[:, :, :35].any() and m[:, :, 45:].all()
 
 
 def test_an_empty_crop_is_said_to_be_empty(tmp_path):
-    empty = Crop(np.zeros((3, 40, 40), np.uint16), (40.0, 40.0, 40.0), "lightsheet", "YO")
+    empty = sheet_crop(np.zeros((3, 40, 40), np.uint16))
     assert not tools.tissue_mask(empty).any()
     with pytest.raises(ValueError, match="empty"):
-        run.run(empty, tmp_path, ["cortex"])
+        run.run(empty, tmp_path, ["tissue"])
 
 
 def test_a_shape_on_the_first_plane_does_not_move_down():
@@ -298,55 +342,74 @@ def browser():
     return a
 
 
+def link_to(sub="MITU01", sample="105", source=None, **more):
+    source = source or f"precomputed://{SITE}virtual/{'a' * 32}/slab/{OPEN}"
+    layers = [{"type": "image", "source": source}, {"type": "annotation", "source": {"url": "local://annotations"}}]
+    view = {"v": 1, "ui": {"sub": sub, "sample": sample, "stain": "YO", **more}, "ng": {"layers": layers}}
+    return SITE + "index.html#s=" + urllib.parse.quote(json.dumps(view))
+
+
 @pytest.mark.parametrize("sub, sample", [("MITU01", "156"), ("MITU01", "155"), ("MITU01", "157"), ("SChmi53", "4")])
 def test_held_out_tissue_does_not_load_in_the_annotator(browser, sub, sample):
-    s = urllib.parse.quote(json.dumps({"ui": {"sub": sub, "sample": sample}}))
-    for how in (
-        {"sample": sample, "stain": "YO", "sub": sub},
-        {"link": f"{SITE}?sub={sub}&sample={sample}&stain=YO"},
-        {"link": f"{SITE}index.html#s={s}"},
-    ):
+    for how in ({"sample": sample, "stain": "YO", "sub": sub}, {"link": link_to(sub, sample)}):
         with pytest.raises(PermissionError):
             browser.open(**how)
     assert browser.page.asked == []
 
 
-@pytest.mark.parametrize(
-    "link",
-    [
-        "https://elsewhere.example/",
-        "https://site.example/other/",
-        "https://site.example.evil.example/allineate/",
-        "http://site.example/allineate/",
-        "file:///etc/hosts",
-        f"{SITE}?data=000026",
-        f"{SITE}#id=" + "3" * 8 + "-3333-4333-8333-" + "3" * 12,
-        SITE + "#s=" + urllib.parse.quote(json.dumps({"ui": {"image": {"dandiset": "000026"}}})),
-    ],
-)
-def test_a_link_to_another_place_does_not_load(browser, link):
-    with pytest.raises(ValueError):
-        browser.open(link=link)
-    assert browser.page.asked == []
-
-
-def test_an_image_id_in_a_link_is_looked_up(browser):
-    source = json.dumps(
-        {"ui": {"sub": "MITU01", "sample": "105"}, "ng": {"layers": [{"source": f"precomputed://x/virtual/slab/{HELD}"}]}}
-    )
-    for link in (
-        f"{SITE}#id={HELD}",
-        SITE + "#s=" + urllib.parse.quote(source),
-        SITE + "#s=" + urllib.parse.quote(urllib.parse.quote(source)),
+def test_a_link_of_the_site_loads(browser):
+    for how in (
+        {"link": link_to()},
+        {"link": link_to().replace("index.html", "?app=workbench")},
+        {"sample": "105", "stain": "YO"},
     ):
-        with pytest.raises((PermissionError, ValueError)):
-            browser.open(link=link)
+        with pytest.raises(InterruptedError):
+            browser.open(**how)
+    assert len(browser.page.asked) == 3
+
+
+GOOD = link_to()
+BAD_LINKS = {
+    "elsewhere": "https://elsewhere.example/",
+    "beside": "https://site.example/other/#" + GOOD.split("#")[1],
+    "longer name": GOOD.replace("site.example", "site.example.evil.example", 1),
+    "not encrypted": GOOD.replace("https", "http", 1),
+    "file": "file:///etc/hosts",
+    "names in the address": f"{SITE}?sub=MITU01&sample=105&stain=YO",
+    "sample twice": f"{SITE}?sample=156&sample=105",
+    "sample in both parts": f"{SITE}?sample=156#sample=105",
+    "sample beside a view": GOOD.replace("index.html", "?sample=156"),
+    "app twice": GOOD.replace("index.html", "?app=workbench&app=explore"),
+    "two views, held-out first": link_to("SChmi53", "4") + "&" + GOOD.split("#")[1],
+    "two views, held-out last": GOOD + "&" + link_to("SChmi53", "4").split("#")[1],
+    "a key beside the view": GOOD + "&id=" + HELD,
+    "an id": f"{SITE}#id={OPEN}",
+    "another dandiset": f"{SITE}?data=000026",
+    "an image of another dandiset": link_to(image={"dandiset": "000026"}),
+    "held-out strip": link_to(source=f"precomputed://{SITE}virtual/slab/{HELD}"),
+    "held-out strip, dashes hidden": GOOD.replace(OPEN, HELD.replace("-", "%5Cu002d")),
+    "held-out strip, encoded twice": GOOD.replace(OPEN, HELD.replace("-", "%252d")),
+    "held-out strip after an open one": link_to(source=f"precomputed://{SITE}virtual/slab/{OPEN}+{HELD}"),
+    "held-out strip in capitals": link_to(source=f"precomputed://{SITE}virtual/slab/{HELD.upper()}".replace("2", "A")),
+    "held-out strip of the archive": link_to(source=f"zarr://https://dandiarchive.s3.amazonaws.com/zarr/{HELD}/"),
+    "held-out strip among the choices": link_to(strip=HELD),
+    "a strip that is not listed": link_to(source=f"precomputed://{SITE}virtual/slab/" + OPEN.replace("1", "3")),
+    "a computed layer": link_to(source=f"precomputed://{SITE}virtual/seg/abc"),
+    "a source elsewhere": link_to(source="zarr://https://elsewhere.example/a.zarr"),
+    "a key twice": SITE
+    + "#s="
+    + urllib.parse.quote('{"v":1,"ui":{"sub":"SChmi53","sub":"MITU01","sample":"105","stain":"YO"},"ng":{"layers":[]}}'),
+    "no slab named": SITE + "#s=" + urllib.parse.quote('{"v":1,"ui":{},"ng":{"layers":[]}}'),
+    "a plus": GOOD.replace("%20", "+"),
+}
+
+
+@pytest.mark.parametrize("why", BAD_LINKS)
+def test_every_other_link_is_refused_before_the_page_loads(browser, why):
+    assert BAD_LINKS[why] != GOOD
+    with pytest.raises((ValueError, PermissionError)):
+        browser.open(link=BAD_LINKS[why])
     assert browser.page.asked == []
-    with pytest.raises(InterruptedError):
-        browser.open(link=SITE + "#s=" + urllib.parse.quote(source.replace(HELD, OPEN)))
-    with pytest.raises(InterruptedError):
-        browser.open(sample="105", stain="YO")
-    assert len(browser.page.asked) == 2
 
 
 def test_chromium_keeps_its_sandbox():
@@ -379,6 +442,7 @@ def test_live_window_after_a_shape_and_the_class_in_the_export(tmp_path):
     """ALLINEATE_SITE: the assembled site. CHROMIUM: the browser, if playwright does not have its own."""
     with annotator.Annotator(os.environ["ALLINEATE_SITE"], os.environ.get("CHROMIUM")) as a:
         a.open("105", "YO")
+        a.open(link=a.page.evaluate("() => window.__shell.shareUrl()"))  # a link as the site copies it
         a.go(2830, 14600, 81400, 12)
         square = [(13600, 80400), (13600, 82400), (15600, 82400), (15600, 80400)]
         a.label("hippocampus fimbria", "UBERON:0002310")

@@ -669,7 +669,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--level", type=int)
     s.add_argument("--box", type=int, nargs=6, metavar=("Z0", "Y0", "X0", "Z1", "Y1", "X1"), help="in voxels of the level")
     s.add_argument("--structures", nargs="*", default=[],
-                   help="cortex, white_matter, nucleus_soma, vessel_segment, tissue, regions")
+                   help="nucleus_soma, vessel_segment, tissue, regions")
     s.add_argument("--out", default="label-out")
     s.add_argument("--slabs", help="slabs.json of the stack model of sensein/allineate")
     s.add_argument("--regions", help="SynthSeg result on the MRI of sub-MITU01 (scripts/label/synthseg_mri.py)")

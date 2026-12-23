@@ -46,6 +46,7 @@ Write your own rating before anyone answers, and keep it back.
 
 - My eye is too lenient: at 15 of 26 places I rated the border better than the person did. A label that nobody checked is not for training.
 - The border of cortex lies where brightness **and** grain change most steeply at its inner edge. The sign of the brightness flips between slabs and sessions, the grain does not.
+- The value of empty space must come from the whole slab. Taken from a crop full of tissue, it swapped cortex and white matter in most windows of slab 164.
 - Distance to the surface is no feature for cortex: it makes the thickness come out as expected.
 - Tissue just under the cortex can be brighter than the cortex in YOYO. It is smooth, and dark in NeuN: superficial white matter, not a layer.
 - A correction of uneven light can create false structures. Check the raw image.
@@ -64,7 +65,7 @@ One specimen for each kind of image. The Dice values are agreement between my ou
 
 | Group | Tool | Agreement, or my own reading | Does not work |
 | ----- | ---- | ---------------------------- | ------------- |
-| Cortex and white matter | outline by hand; `gray_white_grain` | light-sheet at 40 um: Dice 0.94, counted only where both had labels, left of x 10 mm; at 20 um: 0.90 | at 80 um the grain is gone. A crop with only one of the two is refused, by a limit from two images |
+| Cortex and white matter | outline by hand; `gray_white_grain` | light-sheet at 40 um: Dice 0.96, counted left of x 10 mm only; at 20 um: 0.90 | at 80 um the grain is gone. The tool does not run by itself, because it can find two tissues in a crop that holds one |
 | Layers | hand lines and `layers`; density of cells | layer I, and the dense middle band in YOYO | II against III, V against VI; which band is IV in NeuN; the inner end of layer VI in YOYO, where white matter looks the same |
 | Regions | SynthSeg on the MRI, carried by the slab matrix | says what to look for | as a label. Hippocampus in slab 105: Dice 0.66, and the centers of the two outlines are 3.7 mm apart in this plane, which is no error of the border |
 | Hippocampus | outline by hand in allineate | granule layer, hilus, CA3 and CA2, fimbria | CA1 against subiculum; a threshold for the granule layer (Dice 0.43) |

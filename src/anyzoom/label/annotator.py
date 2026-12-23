@@ -48,12 +48,28 @@ CLASSES = {
     "UBERON:0005395": ("layers", 12),
 }
 UNKNOWN_CLASS = ("regions", 254)
-UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+UI_KEYS = set(
+    "sub stain sample session mode strip even seams alpha model exp depth diam auto app annotate ch".split()
+)  # what allineate writes into a link about its controls; `image`, an image of another dandiset, is left out
 
 # In the frame of the viewer: the matrix from pixels around the middle of the panel to x, y, z in voxels of level 0.
 _PANEL = """() => { const v = window.viewer, p = [...v.display.panels].filter((q) => q.sliceView && q.element.getBoundingClientRect().width > 100)[0];
   if (!p) return null; const b = p.element.getBoundingClientRect(), q = p.sliceView.projectionParameters.value, s = v.navigationState.pose.displayDimensions.value;
   const names = Array.from(v.coordinateSpace.value.names); return { box: [b.left, b.top, b.width, b.height], m: Array.from(q.invViewMatrix), dims: Array.from(s.displayDimensionIndices).map((i) => names[i]) }; }"""
+
+
+def _texts(v):
+    """Every text in decoded JSON, keys included."""
+    if isinstance(v, dict):
+        for k, q in v.items():
+            yield k
+            yield from _texts(q)
+    elif isinstance(v, list):
+        for q in v:
+            yield from _texts(q)
+    elif isinstance(v, str):
+        yield v
 
 
 class _Quiet(http.server.SimpleHTTPRequestHandler):
@@ -127,32 +143,63 @@ class Annotator:
     @staticmethod
     def _allowed(sub: str, sample: str, stain: str = "YO") -> None:
         for v in (sub, sample, stain):
-            if not re.fullmatch(r"[A-Za-z0-9]+", str(v)):
+            if not isinstance(v, (str, int)) or not re.fullmatch(r"[A-Za-z0-9]+", str(v)):
                 raise ValueError(f"not a name of a subject, sample or stain: {v!r}")
         path = f"sub-{sub}/ses-1/micr/sub-{sub}_ses-1_sample-{sample}_stain-{stain}_run-1_SPIM.ome.zarr"
         if entry := HeldOut.load().find("000108", path):
             raise PermissionError(f"sub-{sub} sample {sample} is held out ({entry.id}: {entry.reason})")
 
     def check_link(self, link: str) -> str:
-        """The link, if it opens this site and only images that may be seen. Every image id in it must be one that the site lists."""
-        site, to = urllib.parse.urlsplit(self.site), urllib.parse.urlsplit(link)
-        if (to.scheme, to.netloc) != (site.scheme, site.netloc) or not to.path.startswith(site.path.rsplit("/", 1)[0] + "/"):
-            raise ValueError(f"a link must lead to {self.site}")
-        text = link
-        for _ in range(3):  # a link may be encoded more than once
-            text = urllib.parse.unquote(text)
-        query = {**dict(urllib.parse.parse_qsl(to.query)), **dict(urllib.parse.parse_qsl(to.fragment))}
-        if extra := set(query) - {"app", "sub", "sample", "stain", "channels", "even", "id", "s"}:
-            raise ValueError(f"unknown parts in the link: {sorted(extra)}")
-        ui = json.loads(query["s"]).get("ui", {}) if "s" in query else {}
-        if "image" in ui:
-            raise ValueError("the link opens an image of another dandiset, which cannot be checked here")
-        ids = set(UUID.findall(text.lower()))
-        listed = self._assets() if ids else {}
-        if unknown := ids - set(listed):
-            raise ValueError(f"the site does not list {sorted(unknown)[0]}")
-        for a in [*(listed[i] for i in ids), {"sub": "MITU01", "sample": "90", **query}, {"sub": "MITU01", "sample": "90", **ui}]:
-            self._allowed(a.get("sub", ""), a.get("sample", ""))
+        """The link, if it has the narrow form of one that this site copies. Everything else is refused, also what the page might take.
+
+        It is the address of the site, with `app` at most before the `#`, and one `s=` after it: JSON without repeated keys, that names
+        a slab, and whose layers read strips of that slab or hold outlines.
+        """
+        head, _, state = link.partition("#")
+        if not re.fullmatch(re.escape(self.site) + r"(index\.html)?(\?app=[a-z]+)?", head):
+            raise ValueError(
+                f"a link must lead to {self.site}, with nothing but `app` before the #: open a slab by its name instead"
+            )
+        if not re.fullmatch(r"s=(?:[A-Za-z0-9\-_.!~*'(),:;@$/?\[\]{}]|%[0-9A-Fa-f]{2})+", state):
+            raise ValueError("a link must hold one part after the #, `s=` and the encoded view")
+
+        def once(pairs):
+            if len({k for k, _ in pairs}) != len(pairs):
+                raise ValueError("a key appears twice in the link")
+            return dict(pairs)
+
+        view = json.loads(urllib.parse.unquote(state[2:], errors="strict"), object_pairs_hook=once)
+        if (
+            not isinstance(view, dict)
+            or set(view) - {"v", "ui", "ng"}
+            or not all(isinstance(view.get(k), dict) for k in ("ui", "ng"))
+        ):
+            raise ValueError("the link does not hold a view of a slab")
+        ui, ng = view["ui"], view["ng"]
+        if extra := set(ui) - UI_KEYS:
+            raise ValueError(f"unknown choices in the link: {sorted(extra)}")
+        self._allowed(ui.get("sub"), ui.get("sample"), ui.get("stain"))
+        layers = ng.get("layers")
+        if not isinstance(layers, list) or not all(
+            isinstance(q, dict) and q.get("type") in ("image", "annotation") for q in layers
+        ):
+            raise ValueError("only images and outlines may be in a link")
+        virtual = re.compile("precomputed://" + re.escape(self.site) + rf"virtual/(?:[0-9a-f]{{32}}/)?slab/({UUID}(?:\+{UUID})*)")
+        strip = re.compile(rf"zarr://https://dandiarchive\.s3\.amazonaws\.com/zarr/({UUID})/")
+        ids = set()
+        for text in _texts(view):
+            if m := virtual.fullmatch(text) or strip.fullmatch(text) or re.fullmatch(f"({UUID})", text):
+                ids |= set(m[1].split("+"))
+            elif text != "local://annotations" and ("://" in text or re.search(UUID, text, re.I)):
+                raise ValueError(f"a source that is not a strip of a slab: {text[:80]}")
+        listed = self._assets()
+        for i in ids:
+            if i not in listed:
+                raise ValueError(f"the site does not list {i}")
+            a = listed[i]
+            self._allowed(a["sub"], a["sample"])
+            if (a["sub"], str(a["sample"])) != (ui["sub"], str(ui["sample"])):
+                raise ValueError(f"the link names sample {ui['sample']} and reads sample {a['sample']}")
         return link
 
     def open(self, sample: str = "", stain: str = "", sub: str = "MITU01", link: str | None = None) -> None:

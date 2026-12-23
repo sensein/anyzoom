@@ -44,6 +44,7 @@ class Crop:
     sample: str = ""
     subject: str = ""  # without "sub-"
     strips: tuple[Strip, ...] = ()
+    empty: float | None = None  # brightness of empty space in the whole slab, for light-sheet
 
 
 @dataclass
@@ -120,29 +121,36 @@ def _um(crop: Crop, um: float) -> list[float]:
     return [um / v if n > 1 else 0.0 for v, n in zip(crop.voxel_um, crop.image.shape)]
 
 
-EMPTY = 0.2  # light-sheet: empty space is darker than this share of the tissue. In the pilot crops it was 0.03 to 0.1
+TISSUE = 0.2  # light-sheet: tissue is brighter than this share of the way from empty space to the bright part of the crop
 
 
-def tissue_mask(crop: Crop, share: float = 0.25, smooth_um: float | None = None) -> np.ndarray:
-    """Tissue: brighter than `share` of the way from the darkest to the middle bright values, in log intensity for light-sheet.
+def tissue_mask(crop: Crop, share: float | None = None, smooth_um: float | None = None) -> np.ndarray:
+    """Tissue: brighter than `share` of the way from empty space to the bright part (90th percentile) of the crop.
 
-    In light-sheet a darker part that is not dark enough to be empty is tissue too, and the whole crop comes back as tissue.
+    In light-sheet `crop.empty` says how bright empty space is in this slab, so a crop full of tissue comes back as tissue.
     In MRI and
-    HiP-CT the empty value has an offset, so this cannot be told, and a crop full of tissue loses its darkest part.
+    HiP-CT the darkest voxels of the crop stand for it, and a crop full of tissue loses its darkest part.
     """
     from scipy.ndimage import binary_fill_holes, gaussian_filter
 
-    v = crop.image.astype(np.float32)
-    v = np.log1p(np.maximum(v, 0)) if crop.modality == "lightsheet" else v
-    g = gaussian_filter(v, _um(crop, smooth_um or 2 * max(crop.voxel_um[1:])))
-    lo, hi = np.percentile(g, 0.5), np.percentile(g, 90)
+    g = gaussian_filter(crop.image.astype(np.float32), _um(crop, smooth_um or 2 * max(crop.voxel_um[1:])))
+    if crop.modality == "lightsheet":
+        lo, share = empty_of(crop), TISSUE if share is None else share
+    else:
+        lo, share = float(np.percentile(g, 0.5)), 0.25 if share is None else share
+    hi = float(np.percentile(g, 90))
     m = g > lo + share * (hi - lo)
-    if m.all() or not m.any():
-        return np.full(m.shape, bool(crop.image.any()))
-    if crop.modality == "lightsheet" and np.median(crop.image[~m]) > EMPTY * np.median(crop.image[m]):
-        return np.ones(m.shape, bool)
-    m = largest_parts(m)
-    return np.stack([binary_fill_holes(p) for p in m]) if share < 1 else m
+    if hi <= lo or m.all() or not m.any():
+        return np.full(m.shape, bool(hi > lo and m.any()))
+    return np.stack([binary_fill_holes(p) for p in largest_parts(m)])
+
+
+def empty_of(crop: Crop) -> float:
+    if crop.empty is None:
+        raise ValueError(
+            "give `empty`, the brightness of empty space in this slab: a crop alone cannot tell (anyzoom.label.run.empty_value)"
+        )
+    return crop.empty
 
 
 @tool(
@@ -151,13 +159,13 @@ def tissue_mask(crop: Crop, share: float = 0.25, smooth_um: float | None = None)
         ("tissue",),
         ("lightsheet", "xray", "mri"),
         (2, 1000),
-        "tissue against empty background, when the crop holds both",
+        "tissue against empty background",
         "a crop full of tissue in MRI and HiP-CT: it then calls the darkest part background. Embedding medium of "
         "the same gray (HiP-CT)",
         "not against people; one threshold for a picture",
     )
 )
-def tissue(crop: Crop, share: float = 0.25) -> Labels:
+def tissue(crop: Crop, share: float | None = None) -> Labels:
     m = tissue_mask(crop, share)
     out = np.where(m, 2, 1).astype(np.uint8)
     notes = ["no background found: all of the crop is called tissue"] if m.all() else []
@@ -188,8 +196,7 @@ def graininess(crop: Crop, detail_um: float | None = None, over_um: float = 180.
     along the strips (x) are taken out first."""
     from scipy.ndimage import gaussian_filter, uniform_filter1d
 
-    v = crop.image.astype(np.float32)
-    v = v - np.percentile(v, 0.1)
+    v = crop.image.astype(np.float32) - empty_of(crop)
     p = max(crop.voxel_um[1:])
     s, w = [0.0, *_um(crop, detail_um or 1.2 * p)[1:]], [0.0, *_um(crop, over_um)[1:]]
     h = v - gaussian_filter(v, s)
@@ -201,7 +208,7 @@ def graininess(crop: Crop, detail_um: float | None = None, over_um: float = 180.
     return 0.5 * np.log(np.maximum(gaussian_filter(e, w) / n, 1e-3)) - np.log(np.maximum(m, 1))
 
 
-APART = 0.5  # natural log. Windows of 1.5 to 4 mm in two images: cortex only up to 0.42, both tissues mostly 0.5 to 1.3
+APART = 0.5  # natural log; a limit from two images, not a tested check
 
 
 @tool(
@@ -212,12 +219,15 @@ APART = 0.5  # natural log. Windows of 1.5 to 4 mm in two images: cortex only up
         (10, 60),
         "cortex against white matter in YO and NN at about 20 to 60 um, where bright cells show as grain, in a crop that holds "
         "both. It was used where cortex was brighter than white matter and where it was darker",
-        "a crop with only one of the two: it is refused when the two groups lie too close, but this check comes from two images. "
+        "It does not run by itself: a crop with only one of the two can still come out as both, and there is no tested check for "
+        "it. Look first whether both are there. Cortex and white matter came out swapped in 11 % of the windows of slab 24. "
         "80 um and coarser. Dark cells, or an inverted image, were never tried, and the measure divides by the brightness. "
         "Vessels and strip edges are grainy too; deep gray nuclei count as cortex; the border is right to about 0.2 mm only",
-        "graininess ranks cortex above white matter with an area under the curve of 0.82 to 0.96 in 7 images of 3 "
-        "slabs; the whole "
-        "procedure with the MRI had 0 wrong of 27 random places judged by a person, this tool alone was not judged",
+        "windows of 2 mm that hold both, median share of voxels that agree with the label: 0.96 in slab 164, 0.87 in 24, 1.00 in "
+        "127, where a person checked the label but grain helped to make it; 0.94 in 58 and 0.85 in 165, against "
+        "outlines of a model. "
+        "The tool alone was not judged by a person",
+        extra="the brightness of empty space in the whole slab (`empty`; `read_crop` finds it)",
         stains=("YO", "NN"),
     )
 )

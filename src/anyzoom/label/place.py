@@ -132,18 +132,16 @@ class Places:
         self.table = json.loads(Path(slabs).read_text())
         self.regions, self.medial_mm = regions, medial_mm
 
-    def matrix(self, sample: str, stain: str, strip: str | None = None) -> np.ndarray:
-        """[R, A, S] in mm of file coordinates [x, y, z, 1] in um. Some slabs have a matrix for each strip: then `strip`, its
-        zarr id, is needed. The matrices of two strips can differ by the width of the slab."""
+    def matrix(self, sample: str, stain: str, strip: str) -> np.ndarray:
+        """[R, A, S] in mm of file coordinates [x, y, z, 1] in um, for a strip by its zarr id. The table leaves out strips
+        whose place is
+        not known, and some slabs have a matrix for each strip, which can differ by the width of the slab."""
         if str(sample) in self.table["held_out"]:
             raise PermissionError(f"slab {sample} is held out")
         s = self.table["slabs"][str(sample)]["stains"][stain]
-        if "strip_matrices" in s:
-            if strip not in s["strips"]:
-                raise ValueError(f"slab {sample} {stain} has a matrix for each strip, and strip {strip} is not one of them")
-            m = s["strip_matrices"][s["strips"].index(strip)]
-        else:
-            m = s["scanner_um_from_file_um"]
+        if strip not in s["strips"]:
+            raise ValueError(f"the stack model does not place strip {strip} of slab {sample} {stain}")
+        m = s["strip_matrices"][s["strips"].index(strip)] if "strip_matrices" in s else s["scanner_um_from_file_um"]
         return np.asarray(m, float) / 1000
 
     def error_mm(self, sample: str, stain: str) -> float:
@@ -163,10 +161,8 @@ class Places:
         self.check(crop)
         zyx = np.asarray(zyx, float)
         out = np.full((len(zyx), 3), np.nan)
-        if not crop.strips:  # the slab as one piece: right only if it has one matrix
-            m = self.matrix(crop.sample, crop.stain)
-            um = (zyx + 0.5) * np.asarray(crop.voxel_um) + np.asarray(crop.origin_um)
-            return um[:, ::-1] @ m[:, :3].T + m[:, 3]
+        if not crop.strips:
+            raise ValueError("the crop does not say which strips it is of")
         middle = np.array([sum(s.rows) / 2 for s in crop.strips])
         row = zyx[:, 1] + 0.5
         cover = np.array([(row >= s.rows[0]) & (row <= s.rows[1]) for s in crop.strips])
