@@ -51,6 +51,7 @@ packages = ["src/anyzoom"]
 "configs/weights.yaml" = "anyzoom/weights.yaml"
 "configs/faults.yaml" = "anyzoom/faults.yaml"
 "configs/voxel_heights.tsv" = "anyzoom/voxel_heights.tsv"
+"configs/voxel_heights_inferred.tsv" = "anyzoom/voxel_heights_inferred.tsv"
 "configs/validation.yaml" = "anyzoom/validation.yaml"
 "configs/eval" = "anyzoom/eval"
 

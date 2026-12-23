@@ -3,14 +3,17 @@
 import numpy as np
 import pytest
 
+from anyzoom.pool.pins import file_sha256
+from anyzoom.sources import heights
 from anyzoom.sources.heights import Heights
 
 ASSET = "dandi:000108/{}/ses-{}h10m00s00/micr/{}_ses-{}h10m00s00_sample-5_stain-{}_run-1_SPIM.ome.zarr"
 
 
-def _meta(y, level=0, subject="sub-MITU01", day="20211203", stain="NN"):
+def _meta(y, level=0, subject="sub-MITU01", day="20211203", stain="NN", time="h10m00s00"):
     f = 2**level
-    return {"asset": ASSET.format(subject, day, subject, day, stain), "dataset": "dandi-000108", "level": level,
+    return {"asset": ASSET.format(subject, day, subject, day, stain).replace("h10m00s00", time),
+            "dataset": "dandi-000108", "level": level,
             "voxel_um": [2.285 * f, y * f, 2.285 * f], "origin_um": [10.0, 1000.0, 20.0],
             "context": {"voxel_um": [9.0, 4 * y * f, 9.0], "origin_um": [1.0, 500.0, 1.0]}}
 
@@ -49,6 +52,19 @@ def test_inferred_heights_are_counted_apart():
     assert h.record(metas)["blocks"] == {"dandi-000108": {"times 0.953, inferred": 2, "times 0.953": 1}}
 
 
+@pytest.mark.parametrize("stain, stated, time, want, how", [
+    ("NN", 3.231, "h10m00s00", 3.456, "times 1.070, inferred"), ("LEC", 3.456, "h10m00s00", 3.456, "as stated, inferred"),
+    ("YO", 3.456, "h21m05s48", 3.231, "times 0.935, inferred"), ("YO", 3.456, "h18m42s25", 3.456, "as stated, inferred"),
+    ("SST", 3.456, "h10m00s00", 3.456, "as stated, assumed"), ("IBA1", 3.231, "h10m00s00", 3.456, "times 1.070, assumed")])
+def test_heights_of_the_specimen_without_photos(stain, stated, time, want, how):
+    meta = _meta(stated, subject="sub-MITU01h3", day="20211209", stain=stain, time=time)
+    assert Heights("measured").apply(meta) is meta
+    h = Heights("measured+inferred")
+    assert h.apply(meta)["voxel_um"][:2] == pytest.approx([2.285 * want / stated, want])
+    assert h.record([meta, _meta(3.231)])["blocks"]["dandi-000108"] == {how: 1, "times 1.070": 1}
+    assert heights.sha256("measured") == file_sha256(heights.tables("measured")[0]) != heights.sha256("measured+inferred")
+
+
 def test_another_table_and_the_record(tmp_path):
     (tmp_path / "t.tsv").write_text("# note\ndandiset\tsubject\tfirst_day\tlast_day\tstains\tstated_um\tuse_um\n"
                                     "000108\tsub-MITU01\t0\t99999999\tNN\t3.231\t3.5\n")
@@ -56,7 +72,7 @@ def test_another_table_and_the_record(tmp_path):
     metas = [_meta(3.231), h.apply(_meta(3.231)), _meta(3.456)]
     assert metas[1]["voxel_um"][1] == pytest.approx(3.5)
     r = h.record(metas)
-    assert r["blocks"] == {"dandi-000108": {"times 1.083": 2, "not in the table": 1}} and len(r["sha256"]) == 64
+    assert r["blocks"] == {"dandi-000108": {"times 1.083": 2, "not in the table": 1}} and len(r["tables"]["t.tsv"]) == 64
     (tmp_path / "bad.tsv").write_text("dandiset\tsubject\tfirst_day\tlast_day\tstains\tstated_um\tuse_um\n1\ta\t0\t1\t*\t3\t30\n")
     with pytest.raises(ValueError, match="impossible height"):
         Heights(str(tmp_path / "bad.tsv"))
