@@ -225,3 +225,29 @@ def test_a_run_with_the_options(tmp_path, monkeypatch, capsys, compiled):
         assert line in card
     off = model_card(load_config(tmp_path / "c.yaml"), record, 1)
     assert "vector normalized: no" in off and "gate: none" in off
+
+
+def test_compiled_code_is_right_with_the_instructions_of_other_processors():
+    """With AVX2 and new memory filled with a pattern, vectorized code of PyTorch 2.16 read outside its arrays (#112)."""
+    code = """
+import torch
+from anyzoom.model import vit
+torch.manual_seed(0)
+rope = vit.PhysicalRoPE(24, 1.0, 1000.0)
+blk = vit.Block(48, 2, rope, True)
+mod, ang = torch.randn(37, 288) / 10, rope.angles(torch.rand(37, 3) * 100)
+x = torch.randn(37, 48)
+results = []
+for f in (vit._before, vit.compiled(vit._before)):
+    y = x.clone().requires_grad_()
+    out = torch.cat([v.flatten() for v in f(blk, y, *ang, mod)])
+    out.sum().backward()
+    results.append(torch.cat([out.detach(), y.grad.flatten()]))
+assert torch.allclose(*results, atol=1e-4), (results[0] - results[1]).abs().max()
+"""
+    import os
+    import subprocess
+    import sys
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                          env={**os.environ, "ATEN_CPU_CAPABILITY": "avx2", "MALLOC_PERTURB_": "85"})
+    assert done.returncode == 0, done.stderr[-2000:]

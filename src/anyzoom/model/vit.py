@@ -270,9 +270,21 @@ def _after(blk: Block, x: torch.Tensor, attended: torch.Tensor, mod: torch.Tenso
     return x + (1 + g2) * blk.mlp(blk.norm2(x) * (1 + c2) + s2)
 
 
+def compiled(f):
+    """`f` compiled for inputs of changing size.
+
+    The vectorized code that PyTorch 2.16 generates for CPUs reads and writes outside its arrays: gradients and outputs of a
+    block were NaN with AVX2, and memory was corrupted with AVX-512 (#112). One value at a time is right on both. This setting
+    is for CPUs only; code for GPUs comes from another generator.
+    """
+    import torch._inductor.config as config
+    config.cpp.simdlen = 1
+    return torch.compile(f, dynamic=True)
+
+
 @functools.cache
 def _compiled():
-    return torch.compile(_before, dynamic=True), torch.compile(_after, dynamic=True)
+    return compiled(_before), compiled(_after)
 
 
 def compile_blocks(model: nn.Module) -> nn.Module:

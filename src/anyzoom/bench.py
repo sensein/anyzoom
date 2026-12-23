@@ -258,6 +258,7 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
 
     from .model.build import build_model
     from .model.vit import compile_blocks
+    from .model.vit import compiled as compiled_model
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     where = {"device": torch.cuda.get_device_name() if device.type == "cuda" else "cpu", "torch": torch.__version__, **machine()}
     if device.type == "cuda":
@@ -283,7 +284,7 @@ def bench_model(cfg: Config, sizes: list[str], seconds: float = 10.0, max_batch:
             if comp and vit and kind == "shared":
                 compile_blocks(model)
             elif comp:
-                net = torch.compile(model, dynamic=True)
+                net = compiled_model(model)
             opt = torch.optim.AdamW(model.parameters(), lr=1e-4, fused=device.type == "cuda")
             for case in cfg.data.geometries if kind == "per_shape" else ways:
                 name = case.name if not isinstance(case, str) else f"packed, {case}" if vit else "packed"

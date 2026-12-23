@@ -47,7 +47,7 @@ from ..data.dataset import BatchBuffers, PinnedBatches, PoolBatches, ReuseCounte
 from ..heldout import HeldOut
 from ..init import initialize
 from ..model.build import build_model
-from ..model.vit import ViTEncoder, check_rope, compile_blocks, patchify, recompute_blocks
+from ..model.vit import ViTEncoder, check_rope, compile_blocks, compiled, patchify, recompute_blocks
 from ..pool.pins import file_sha256
 from ..pool.shards import pool_digest, record_usage
 from ..storage import Layout, reserve_bytes
@@ -407,7 +407,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 cfg.data.batching == "packed" or cfg.data.context_prob or cfg.distill.on):
             compile_blocks(model)  # several token counts per batch
         else:
-            net = torch.compile(net, dynamic=True)
+            net = compiled(net)
 
     heldout = HeldOut.load()
     if is_main:
