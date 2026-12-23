@@ -9,6 +9,7 @@ waiting for `next(batch)`, the share of a step in which the GPU has work, what n
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -122,6 +123,8 @@ def main() -> None:
     record["with_loader"] = [measure(seconds / 2, it) for _ in range(2)]
     record["max_gpu_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 1)
     print(json.dumps(record), flush=True)
+    for w in multiprocessing.active_children():  # a worker that lives on would keep the memory of the GPU
+        w.kill()
     os._exit(0)
 
 

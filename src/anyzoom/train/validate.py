@@ -69,13 +69,16 @@ class FixedCrops(_Crops):
         return t, params, vox, meta["level"], self._mod(modality), i, self.geom[meta["geometry"]].patch, None, more
 
     def score(self, model, prepare, autocast) -> dict:
-        """Mean losses, over all crops and for each dataset, level and geometry. `prepare` makes the model's input of a batch.
-        Every process has to call this."""
+        """Mean losses, over all crops and for each dataset, level and geometry, and by even light. `prepare` makes the model's
+        input of a batch. Every process has to call this."""
         t0 = time.monotonic()
         loss, ok = self.losses(model, prepare, autocast)
         out = {"loss": means(loss, ok, ["all"] * len(self.crops)).get("all")}
         for key in ("dataset", "level", "geometry"):
             out[f"loss_by_{key}"] = means(loss, ok, [str(c["meta"][key]) for c in self.crops])
+        if self.light:  # slabs with even light, and those for which there is no correction
+            how = [self.light.state(c["meta"]) if c["meta"].get("modality") == "lightsheet" else "other" for c in self.crops]
+            out["loss_by_light"] = means(loss, ok, how)
         return {**out, "crops": len(self.crops), "seconds": round(time.monotonic() - t0, 2)}
 
     @torch.no_grad()

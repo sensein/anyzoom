@@ -1,5 +1,6 @@
 """Pinned shard lists, restarts on another number of GPUs and reproducible sampling (issue 8)."""
 
+import contextlib
 import json
 import os
 import socket
@@ -11,7 +12,7 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, get_worker_info
 
 from anyzoom.config import DataConfig, GeometryConfig, load_config
 from anyzoom.data import dataset
@@ -263,3 +264,18 @@ def test_batches_arrive_on_the_gpu(pool):
     for a, b in zip(want, got):
         assert b["image"].device.type == "cuda" and torch.equal(a["image"], b["image"].cpu())
         assert torch.equal(a["augment"], b["augment"]) and torch.equal(a["block"], b["block"])
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="needs a GPU"))])
+def test_a_dead_worker_ends_the_training(pool, monkeypatch, device):
+    part = PinnedBatches._part
+
+    def dies(self, name, step, *rest):
+        if step == 9 and get_worker_info().id == 1:
+            os._exit(1)  # as if killed for its memory
+        return part(self, name, step, *rest)
+    monkeypatch.setattr(PinnedBatches, "_part", dies)
+    with contextlib.closing(loop.Batches(_dataset(pool, start_step=0, steps=40), 2, torch.device(device))) as it, \
+            pytest.raises(RuntimeError, match="worker"):
+        list(it)

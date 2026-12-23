@@ -95,6 +95,33 @@ def _instrument(x: torch.Tensor, valid: torch.Tensor, g: Params, eps: torch.Tens
     return torch.where(valid, x * torch.exp(gain), x)
 
 
+def _instrument_at(x: np.ndarray, p: np.ndarray, eps: np.ndarray, u: list[np.ndarray]) -> np.ndarray:
+    """`_instrument` for a list of voxels of one crop, all with data, at the positions `u`. NumPy, because the loader does this
+    for every sample and torch is several times slower on a few thousand numbers."""
+    def g(name: str, i: int = 0) -> np.float32:
+        return p[_AT[name] + i]
+    gain = np.zeros_like(x)
+    if g("sigma"):
+        shot = np.clip(np.exp(-0.5 * (np.log(1 + x) - g("median"))), 0.5, 4.0)
+        gain += np.minimum(g("sigma") * shot, g("most")) * eps
+    for i in range(WAVES if p[_AT["wave_a"]:_AT["wave_a"] + WAVES].any() else 0):
+        at = g("wave_z", i) * u[0] + g("wave_y", i) * u[1] + g("wave_x", i) * u[2]
+        gain += g("wave_a", i) * np.cos(at + g("wave_phase", i))
+    if g("seam_step"):
+        along = g("seam_y") * u[1] + g("seam_x") * u[2]
+        gain += g("seam_step") * (1 / (1 + np.exp(np.minimum(-(along - g("seam_at")) / g("seam_width"), 80))) - 0.5)
+    return x * np.exp(gain) if gain.any() else x
+
+
+def _quantiles(x: np.ndarray, q) -> list[float]:
+    """As `torch.quantile`, linear between neighbors."""
+    x = np.sort(x)
+    at = np.asarray(q) * (len(x) - 1)
+    i = np.floor(at).astype(int)
+    a, b = x[i].astype(float), x[np.minimum(i + 1, len(x) - 1)].astype(float)
+    return (a + (b - a) * (at - i)).tolist()
+
+
 def _shown(x: torch.Tensor, g: Params) -> torch.Tensor:
     """Intensity before the window: the darkest voxel subtracted, then the optional log."""
     y = (x - g("black")).clamp_min(0)
@@ -149,7 +176,7 @@ def render(x: torch.Tensor, params: torch.Tensor) -> torch.Tensor:
     return _display(_instrument(x, valid, g, eps, u), valid, g, u)
 
 
-def draw(x: torch.Tensor, modality: str, cfg: dict, rng: np.random.Generator, level: float = 0.0,
+def draw(x: torch.Tensor | np.ndarray, modality: str, cfg: dict, rng: np.random.Generator, level: float = 0.0,
          stats: tuple[float, float] | None = None, normalization: str = "window") -> np.ndarray:
     """The parameters of one crop (D, H, W) of raw intensities, 0 for no data.
 
@@ -165,18 +192,18 @@ def draw(x: torch.Tensor, modality: str, cfg: dict, rng: np.random.Generator, le
     put("gamma", 1.0)
     put("scale", 1.0)
     put("seam_width", 1.0)
-    n = x.numel()
+    x = x.numpy() if torch.is_tensor(x) else x
+    n = x.size
     if n > BANK:
         raise ValueError(f"crop {tuple(x.shape)} is larger than the noise bank")
     put("offset", int(rng.integers(0, BANK - n + 1)))
     idx = np.arange(n) if n <= POINTS else rng.integers(0, n, POINTS)
-    pts = x.reshape(-1)[torch.from_numpy(idx)].float()
+    pts = x.reshape(-1)[idx].astype(np.float32)
     has = pts > 0
     if not has.any():
         return p
-    pts, idx = pts[has], idx[has.numpy()]
-    log = torch.log1p(pts)
-    q16, q50, q84 = torch.quantile(log, torch.tensor([0.16, 0.5, 0.84])).tolist()
+    pts, idx = pts[has], idx[has]
+    q16, q50, q84 = _quantiles(np.log(1 + pts), [0.16, 0.5, 0.84])
     contrast = (q84 - q16) / 2
     put("median", stats[0] if stats else q50)
     if rng.random() < cfg.get("noise_prob", 0.7):
@@ -200,12 +227,11 @@ def draw(x: torch.Tensor, modality: str, cfg: dict, rng: np.random.Generator, le
     else:  # the viewer's display: optional log, a percentile window over the voxels with data, gamma
         put("log", float(rng.random() < cfg.get("log_prob", 0.5)))
         lo, hi = rng.uniform(*cfg.get("window_lo", [0.5, 5.0])), rng.uniform(*cfg.get("window_hi", [95.0, 99.9]))
-        g = Params(torch.from_numpy(p)[None], 2)
-        u = [torch.from_numpy((c + 0.5) / k).float()[None] for c, k in zip(np.unravel_index(idx, x.shape), x.shape)]
-        eps = torch.from_numpy(rng.standard_normal(len(idx), dtype=np.float32))[None]
-        y = _instrument(pts[None], torch.ones(1, len(idx), dtype=torch.bool), g, eps, u)  # percentiles of what is shown
+        u = [((c + 0.5) / k).astype(np.float32) for c, k in zip(np.unravel_index(idx, x.shape), x.shape)]
+        y = _instrument_at(pts, p, rng.standard_normal(len(idx), dtype=np.float32), u)  # percentiles of what is shown
         put("black", float(y.min()))
-        a, b = torch.quantile(_shown(y, g)[0], torch.tensor([lo / 100, hi / 100])).tolist()
+        y = np.maximum(y - p[_AT["black"]], 0)
+        a, b = _quantiles(np.log(1 + y) if p[_AT["log"]] else y, [lo / 100, hi / 100])
         put("lo", a)
         put("hi", max(b, a + 1e-6 * max(1.0, abs(a))))
         put("gamma", _logu(rng, *cfg.get("gamma", [0.5, 2.0])))
