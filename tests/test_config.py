@@ -102,3 +102,23 @@ def test_a_new_key_does_not_change_the_identity_of_earlier_runs():
     with_size = load_config(overrides=["sources.datasets=[{name: a, modality: mri, dandiset: '000243', url_bytes: 1TB}]",
                                        "model.size=vit_s"])
     assert with_size.hash() != cfg.hash()
+
+
+def test_the_runs_that_choose_the_settings_differ_in_one_thing_only():
+    def load(*names, over=()):
+        return load_config(["configs/pilot.yaml", "configs/runs/base.yaml", *(f"configs/runs/{n}.yaml" for n in names)],
+                           ["storage.root=/x", *over])
+
+    def changed(a, b):
+        a, b = a.to_dict(), b.to_dict()
+        return {f"{s}.{k}" for s in a if isinstance(a[s], dict) for k in a[s] if a[s][k] != b[s][k]} - {"run.name"}
+    base = load()
+    assert changed(base, load("a1")) == {"data.sampling"} and changed(load("a1"), load("a2")) == {"data.shares"}
+    assert sum(load("a2").data.shares.values()) == 1 and set(load("a2").data.shares) == {d.name for d in base.sources.datasets}
+    assert changed(load("a1"), load("a1", "s24")) == {"model.depth"} and changed(load("a1"), load("a1", "b12")) == {"model.size"}
+    assert base.data.even_light.endswith("pilot-v2.even-light.npz") and base.data.shard_list.endswith("pilot-v2.json")
+    assert base.data.voxel_heights.startswith("measured") and base.data.crop_offset and base.data.loader_code == "compiled"
+    assert base.stability()["mod_limit"] == 3 and base.train.steps == 11719 and base.train.split(1) == (256, 1)
+    runs = [load(*n, over=o) for n in ([], ["a1"], ["a2"], ["a1", "s24"], ["a1", "b12"])
+            for o in ([], ["train.seed=1"], ["train.lr=3e-4"])]
+    assert len({r.hash() for r in runs}) == len(runs)

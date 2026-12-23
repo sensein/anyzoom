@@ -433,6 +433,23 @@ def cmd_transfer(args) -> int:
     return 0
 
 
+def cmd_compare(args) -> int:
+    from pathlib import Path
+
+    from .compare import read_run, rule, table, text
+    known = {p: read_run(Path(p)) for p in dict.fromkeys([*args.runs, *args.reference, *args.setting, *args.noise])}
+    print(table(list(known.values())))
+    if bool(args.reference) != bool(args.setting):
+        raise SystemExit("--reference and --setting belong together")
+    if args.reference:
+        try:
+            r = rule(*([known[p] for p in x] for x in (args.reference, args.setting, args.noise or args.reference)), args.dice)
+        except ValueError as exc:
+            raise SystemExit(f"no verdict: {exc}") from exc
+        print("\n" + text(args.name, r))
+    return 0
+
+
 def cmd_overfit(args) -> int:
     from pathlib import Path
 
@@ -695,6 +712,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--crops", type=int, default=2000, help="number of training blocks to score, one crop from each")
     s.add_argument("--device", default="", help="cuda or cpu (default: cuda if there is one)")
     s.set_defaults(fn=cmd_overfit)
+    s = sub.add_parser("compare", help="score R of runs, and whether a setting replaces the reference (docs/pilot-analysis.md)")
+    s.add_argument("runs", nargs="*", help="run directories for the table")
+    s.add_argument("--reference", nargs="+", default=[], help="runs of the reference; paired with the setting by seed")
+    s.add_argument("--setting", nargs="+", default=[], help="runs of the setting that may replace it")
+    s.add_argument("--noise", nargs="+", default=[], help="the three runs of 3 M crops with the present sampling that give "
+                   "the noise; can be left out if they are the reference")
+    s.add_argument("--dice", type=float, help="change of the probe's mean Dice on the development donors, if it can be used")
+    s.add_argument("--name", default="Setting", help="name of the setting in the text")
+    s.set_defaults(fn=cmd_compare)
     add("sampling", cmd_sampling, help="how often the blocks of a pinned list are used, by dataset and voxel size")
     s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")

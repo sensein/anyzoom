@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 import queue
 import socket
 import statistics
@@ -324,6 +325,14 @@ def inputs(batch: dict, device) -> list[dict]:
     return [one(g) for g in batch.get("groups", [batch])]
 
 
+def cpu_type() -> str:
+    """Model of the processor and the instructions that PyTorch uses on it."""
+    info = Path("/proc/cpuinfo")
+    lines = info.read_text().splitlines() if info.exists() else []
+    model = next((x.partition(":")[2].strip() for x in lines if x.startswith("model name")), platform.machine())
+    return f"{model}, {torch.backends.cpu.get_cpu_capability()}"
+
+
 def main(config: str | list, overrides: list[str], print_run_dir: bool = False, print_config: bool = False) -> int:
     cfg = load_config(config, overrides)
     rd = run_dir(cfg)
@@ -438,6 +447,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                   "host": socket.gethostname(), "slurm_job": os.environ.get("SLURM_JOB_ID", ""),
                   "restart": os.environ.get("SLURM_RESTART_COUNT", "0"), "resumed_step": step,
                   "torch": torch.__version__, "device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+                  "cpu": cpu_type(),  # batches are the same on one CPU type; others interpolate a little differently
                   "pool": str(lay.pool), "allowed_data_licenses": cfg.sources.allowed_licenses,
                   "heldout_sha256": heldout.sha256, "validation_sha256": validation_sha256(), "init": started_from,
                   "stability": cfg.stability()}
@@ -451,7 +461,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
 
     common = {"seed": cfg.train.seed, "rank": rank, "world": world, "start_step": step, "accumulate": accumulate,
               "allowed_licenses": cfg.sources.allowed_licenses, "heldout": heldout}
-    fixed = None
+    fixed = apart = None
     if pinned:
         if ddp and not is_main:
             dist.barrier()  # rank 0 scans the shards, the others read its index
@@ -472,18 +482,23 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 log(f"voxel heights, training blocks: {record['voxel_heights']['training']['blocks']}")
             record["data"] = {k: {**d, "assets": len(d["assets"])} for k, d in data.items()}
             (rd / "run.json").write_text(json.dumps(record, indent=1))
-        chosen = json.loads(pinned.read_text()).get("validation", [])
+        listed = json.loads(pinned.read_text())
+        chosen, region = listed.get("validation", []), listed.get("heldout_region", [])
         if cfg.train.val_every and chosen:
             fixed = FixedCrops(lay.pool, chosen, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses,
                                heldout, rank, world)
-            if is_main and fixed.light:
-                fixed.light.check(pinned, [c["meta"] for c in fixed.crops])
-                record["even_light"]["validation"] = fixed.light.record(c["meta"] for c in fixed.crops)
-                log(f"even light, validation crops: {record['even_light']['validation']['blocks']}")
-            if is_main and fixed.heights:
-                record["voxel_heights"]["validation"] = fixed.heights.record(c["meta"] for c in fixed.crops)
-                log(f"voxel heights, validation crops: {record['voxel_heights']['validation']['blocks']}")
+            if region:  # reported apart and never used to choose a setting
+                apart = FixedCrops(lay.pool, region, cfg.data, cfg.model.modalities, cfg.model.markers,
+                                   cfg.sources.allowed_licenses, heldout, rank, world)
             if is_main:
+                for name, x in (("validation", fixed), ("heldout_region", apart)):
+                    if x and x.light:
+                        x.light.check(pinned, [c["meta"] for c in x.crops])
+                        record["even_light"][name] = x.light.record(c["meta"] for c in x.crops)
+                        log(f"even light, {name} crops: {record['even_light'][name]['blocks']}")
+                    if x and x.heights:
+                        record["voxel_heights"][name] = x.heights.record(c["meta"] for c in x.crops)
+                        log(f"voxel heights, {name} crops: {record['voxel_heights'][name]['blocks']}")
                 (rd / "run.json").write_text(json.dumps(record, indent=1))
             log(f"validation: {len(fixed.crops)} of the {len(chosen)} crops in the list, every {cfg.train.val_every} samples")
         elif cfg.train.val_every:
@@ -531,8 +546,10 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     def validate() -> None:
         if not fixed or not fixed.crops:
             return
-        rec = {"step": step, "samples": step * global_batch, **fixed.score(
-            model, lambda b: inputs(b, device), lambda: torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp))}
+        how = model, lambda b: inputs(b, device), lambda: torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp)
+        rec = {"step": step, "samples": step * global_batch, **fixed.score(*how)}
+        if apart and apart.crops:
+            rec["heldout_region"] = apart.score(*how)
         if is_main:
             with open(rd / "validation.jsonl", "a") as f:
                 f.write(json.dumps(rec) + "\n")

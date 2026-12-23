@@ -1,0 +1,41 @@
+# Choice of the sampling and of the learning rate of each size (docs/pilot-analysis.md, issue 26): runs R1 to R4 on `pilot-v2`.
+# Put a config of this directory after configs/pilot.yaml and this file; later files win:
+#
+#   | Run | Configs after pilot.yaml and base.yaml | Overrides | Decides |
+#   | R0 | (none) | train.samples=200_000 run.name=r0-check | whether the new code runs; no R is read from it |
+#   | R1 | (none) | train.seed=0, 1, 2 | the noise, and the reference (A0) |
+#   | R2 | a1.yaml | train.seed=0, 1 | sampling by distinct tissue |
+#   | R3 | a2.yaml | train.seed=0, 1 | the same, with set shares of the datasets |
+#   | R4 | the chosen sampling | train.lr=3e-4 | learning rate of S/12; 1.5e-4 is there from R1 to R3 |
+#   | R4 | the chosen sampling, s24.yaml or b12.yaml | train.lr=1.5e-4, 3e-4 | learning rate of the larger sizes |
+#
+# R4 uses seed 0. Stop after R1 if the standard deviation of R is above 1.5 % of R. All runs use one version of the code and one type
+# of GPU and CPU, and a compile cache that no other CPU type has used. `anyzoom compare` reads them. The file for `even_light` is
+# made once for the list:
+#   anyzoom light-table -c configs/pilot.yaml --pin <shard_list> --corrections allineate/demo/illumination \
+#     --source sensein/allineate@050a62a --out <even_light>
+# The first five keys of `data` are the same in every run.
+data:
+  shard_list: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.json
+  voxel_heights: measured+inferred  # only here: no other config of a run sets it
+  even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz
+  crop_offset: true
+  loader_code: compiled     # a run without numba stops
+  sampling: blocks          # A0
+model:
+  size: vit_s
+  mask_ratio: 0.75
+  cond_norm: true           # these three keep the modulation from growing without bound (configs/pilot1_vits_mae_stable.yaml)
+  mod_limit: 3.0
+  qk_norm: true
+train:
+  samples: 3_000_000
+  global_batch: 256
+  max_batch_per_gpu: 256    # also fits ViT-B on an H100
+  lr: 1.5e-4
+  warmup_samples: 150_000
+  val_every: 250_000        # 12 validations after the warm-up
+  ckpt_every_s: 600
+  compile: true
+run:
+  name: v2-s12-a0

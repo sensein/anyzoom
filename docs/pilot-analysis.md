@@ -83,7 +83,8 @@ The reconstruction loss on the fixed validation crops of the shard list, with th
 
 1. A cell is a dataset and an octave of the voxel size of the crop: the geometric mean of its three sides, from 2^n up to 2^(n+1)
    um.
-2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 40 crops for it.
+2. The loss of a cell is the mean over its crops. A cell counts if the list has at least 40 crops for it. With the fixed masks, 11
+   of the 2,119 crops, all HiP-CT, have nothing to predict at one of the ratios. They still count as crops of the list.
 3. The mean over the cells of a dataset, then over the three datasets, then over the mask ratios 0.5 and 0.75, is R.
 
 R is read at the end of a run. It is compared only between runs on the same list with the same patches and the same normalization.
@@ -91,12 +92,28 @@ Every octave counts equally, whatever its share of the training crops, so R by i
 rule is there for this reason.
 
 ### One input for all runs
-Every run on `pilot-v2` gets the light-sheet slabs with even light, whatever its sampling, size or rate:
-`data.even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz`. The file comes from `anyzoom light-table` for this list, with
-the corrections of `demo/illumination` in sensein/allineate at commit `050a62a`. Training blocks, validation crops and the held-out
-region are corrected alike. Slabs without a correction stay as stored, in all runs the same. No run goes without the file, and it is
-not changed between runs: `anyzoom compare` refuses runs with another file or none. Losses of run 1a, which had no correction,
-cannot be compared with these.
+Every run on `pilot-v2` gets the same input, whatever its group, sampling, size or rate:
+
+| Setting | What it does | Why |
+| --- | --- | --- |
+| `data.even_light: ${ANYZOOM_ROOT}/pool/pins/pilot-v2.even-light.npz` | corrects the uneven light of light-sheet slabs | light that varies along the strips is not tissue |
+| `data.voxel_heights: measured+inferred` | replaces wrong voxel sizes | the stated sizes are known to be wrong by up to 12 % |
+| `data.crop_offset: true` | keeps the detail of bright crops | half precision loses up to 8 % of the spread of a HiP-CT crop |
+| `data.loader_code: compiled` | one code cuts all crops | compiled code and torch round differently |
+
+Training blocks, validation crops and the held-out region are treated alike. `anyzoom compare` refuses runs that differ in one of
+the four, and runs on `pilot-v2` that lack one. Losses of run 1a, which had none of them, cannot be compared with these.
+
+- **Light.** The file comes from `anyzoom light-table` for this list, with the corrections of `demo/illumination` in
+  sensein/allineate at commit `050a62a`; its SHA-256 begins with `7a1ae7b7adb2`. Slabs without a correction stay as stored, in all
+  runs the same: 10 % of the light-sheet training blocks, 17 % of the validation crops, and 24 % of the crops of the held-out
+  region, most of them from slab 104 LEC. The loss of that region is therefore reported twice, over all crops and over those with
+  even light, against the same kind of validation crops. Fixed before any result: the number over all crops is the result, and the
+  other stands beside it to show how much the missing corrections matter. Neither enters the rule.
+- **Voxel sizes.** MITU01 is measured. For NN, LEC and YO of `sub-MITU01h3` the ratio is measured and the absolute size inferred.
+  The sizes of IBA1, SST and NPY of `sub-MITU01h3` are an assumption: it changes 693 training blocks, all IBA1, and leaves 8,650 as
+  stated. Satra decided on 23 December 2026, before any result, that all runs of the first round use the corrected sizes,
+  also for `sub-MITU01h3`. The cells of R go by the stated sizes, as in the shard list, in all runs the same.
 
 ### Rule
 A setting replaces the reference only if all of these hold:
@@ -208,8 +225,9 @@ All on 23 December 2026. No run on `pilot-v2` had started, and no encoder of the
   before any R was read.
 - **Overfitting and "no verdict"** are defined in numbers, as `anyzoom compare` applies them. Reason: a review found that the
   command could name a winner although a stop rule applied. Set before any R was read.
-- **Even light in all runs.** Reason: the correction came into the loader after the plan was written, and a mixture of runs with and
-  without it could not be compared. Set before the first run on `pilot-v2`.
+- **One input for all runs:** even light, corrected voxel sizes, the offset of bright crops, and one loader code. Reason: these came
+  into the loader after the plan was written, and a mixture of runs with and without them could not be compared. Set before the
+  first run on `pilot-v2`.
 - **The runs that give s** may differ from the reference in length, sampling and learning rate. Reason: they are the three runs with
   the present sampling at 3 M crops. A2 against A1, and sizes at 10 M crops with their own rate, could not be judged otherwise. Set
   before any R was read.

@@ -208,6 +208,12 @@ With `data.sampling: tissue` the blocks of a list are not used equally often, bu
 The same three breakdowns of the training loss are in `metrics.jsonl` (`loss_by_dataset`, `loss_by_level`, `loss_by_geometry`), each
 as the mean and the number of samples since the last line.
 
+`anyzoom compare RUN_DIR ...` prints score R of each run, its part for each dataset, the loss in the held-out region beside that of
+the validation crops, and the stop rules that apply. With `--reference RUNS --setting RUNS --noise RUNS` it also says whether the
+setting replaces the reference by the rule in `docs/pilot-analysis.md`. Runs are paired by their seeds. It refuses runs that have
+not finished, that have other seeds than the plan, or that differ in the data, the length or the loss, and it gives no verdict when
+a stop rule applies.
+
 `anyzoom report RUN_DIR --out docs/runs/NAME` (extra `figures`) copies the records of a run without paths, host names, and job ids,
 and draws two figures: the losses, and validation crops with the hidden patches as the newest checkpoint predicts them. It needs the
 shards of the list, but no GPU, and it can be used while the run goes on.
