@@ -1,0 +1,15 @@
+title: GPU budget of the pilot
+status: valid
+date: 2026-12-21
+by: Satra
+timing: no result
+what: The pilot may use up to 300 H100 GPU-hours and 400 L40S GPU-hours. Larger runs are not submitted before gate A is reviewed
+  and Satra approves them.
+why: These are the upper ends of the estimates in the plan.
+about:
+- gate-a
+links:
+- text: Issue 2, item 7
+  url: https://github.com/sensein/anyzoom/issues/2
+- text: Record of the answers
+  url: https://github.com/sensein/anyzoom/issues/2#issuecomment-7929502248

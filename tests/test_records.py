@@ -54,6 +54,7 @@ def test_records_are_valid():
 @pytest.mark.parametrize("text,kind", [
     ("it ran on node1234", "host name"), ("ssh login-7", "host name"), ("on mit_somewhere", "partition"),
     ("job 12345678", "job id"), ("SLURM_JOB_ID=12345678", "job id"), ("see /data/someone/x", "absolute path"),
+    ("see " + "/".join(["", "home", "someone", "x"]), "absolute path"),  # in parts: the scan before a push looks for such paths
     ("in /scratch/x", "absolute path"), ("~/runs", "home directory"), ("a.b@example.org", "email address"),
     ("ghp_" + "0" * 20, "token")])
 def test_forbidden(text, kind):

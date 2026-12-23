@@ -1,0 +1,17 @@
+title: No annotation by people for now
+status: valid
+date: 2026-12-21
+by: Satra
+timing: no result
+what: Do everything that is possible without manual annotation. The annotation of DANDI:000108 waits. The evaluation uses
+  published labels and checks that need no labels.
+why: The public record gives no reason.
+about:
+- gate-a
+links:
+- text: Satra's comment
+  url: https://github.com/sensein/anyzoom/issues/2#issuecomment-7929416836
+- text: Record of the answers
+  url: https://github.com/sensein/anyzoom/issues/2#issuecomment-7929502248
+- text: Issue 2, item 8
+  url: https://github.com/sensein/anyzoom/issues/2

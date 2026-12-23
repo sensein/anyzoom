@@ -26,7 +26,7 @@ PAGES = (
     ("credits", "Credits"),
 )
 MEANING = {
-    "planned": "not started",
+    "planned": "no start is reported in the issues yet",
     "running": "started, no outcome is recorded yet",
     "done": "finished",
     "stopped": "ended before its planned length",

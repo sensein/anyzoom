@@ -339,7 +339,9 @@ data:
     - Jayaram Chandrashekar (investigator in the metadata of the images)
     funding:
     - Allen Institute
-    - National Institute of Neurological Disorders and Stroke (1U19NS123714-01, 1RF1MH128841-01, U19NS137920)
+    - National Institute of Mental Health (1RF1MH128841-01). This is the institute in NIH RePORTER; the dataset's record names
+      the National Institute of Neurological Disorders and Stroke.
+    - National Institute of Neurological Disorders and Stroke (1U19NS123714-01, U19NS137920)
   - name: Human Organ Atlas, brain scans
     used_for: HiP-CT images of six human donors.
     url: https://doi.org/10.15151/esrf-dc-2560312825
@@ -550,6 +552,19 @@ software:
     used_for: The pretraining task
     cite: He et al. (2021). Masked Autoencoders Are Scalable Vision Learners. arXiv:2111.06377
     cite_url: https://doi.org/10.48550/arXiv.2111.06377
+  - name: Diffusion transformer (DiT)
+    url: https://arxiv.org/abs/2212.09748
+    license: paper
+    used_for: Conditioning on voxel size and level through adaptive layer norm
+    cite: Peebles and Xie (2022). Scalable Diffusion Models with Transformers. arXiv:2212.09748
+    cite_url: https://doi.org/10.48550/arXiv.2212.09748
+  - name: adaLN-single of PixArt-α
+    url: https://arxiv.org/abs/2310.00426
+    license: paper
+    used_for: One modulation network that all blocks share
+    cite: 'Chen et al. (2023). PixArt-α: Fast Training of Diffusion Transformer for Photorealistic Text-to-Image Synthesis.
+      arXiv:2310.00426'
+    cite_url: https://doi.org/10.48550/arXiv.2310.00426
   - name: Normalized queries and keys
     url: https://arxiv.org/abs/2302.05442
     license: paper
