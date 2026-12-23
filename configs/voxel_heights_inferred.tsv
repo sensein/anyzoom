@@ -1,0 +1,16 @@
+# Heights of the voxels (y, um at level 0) of MITU01h3, which has no photos. Used with `data.voxel_heights=measured+inferred` after
+# the table voxel_heights.tsv, which has the notes on accuracy and on z. MITU01h3 was scanned from 30 November 2021 to 13 March 2022,
+# the same period as the later slabs of MITU01, and its files state the same two heights.
+# * NN, LEC, YO: the ratio of YO to NN is measured in MITU01h3 itself (YO voxels are smaller by 1.080 in y and 1.083 in z, 7 images).
+#   The absolute height is inferred from MITU01.
+# * IBA1, SST, NPY: an assumption. No slab of MITU01 from this period has these stains.
+# * YO of sample 4, session 20211209h18m42s25, is a copy of the NN image, so it has the height of NN.
+# The first row that fits an image counts. `session`: only this one; empty: all of the period.
+dandiset	subject	session	first_day	last_day	stains	stated_um	use_um	basis
+000108	sub-MITU01h3	20211209h18m42s25	20211209	20211209	YO	3.456	3.456	inferred: a copy of the NN image
+000108	sub-MITU01h3		20211101	20220331	NN,LEC	3.231	3.456	inferred: ratio measured, absolute height from MITU01
+000108	sub-MITU01h3		20211101	20220331	NN,LEC	3.456	3.456	inferred: ratio measured, absolute height from MITU01
+000108	sub-MITU01h3		20211101	20220331	YO	3.231	3.231	inferred: ratio measured, absolute height from MITU01
+000108	sub-MITU01h3		20211101	20220331	YO	3.456	3.231	inferred: ratio measured, absolute height from MITU01
+000108	sub-MITU01h3		20211101	20220331	IBA1,SST,NPY	3.231	3.456	assumed: as NN
+000108	sub-MITU01h3		20211101	20220331	IBA1,SST,NPY	3.456	3.456	assumed: as NN

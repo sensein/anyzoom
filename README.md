@@ -276,8 +276,10 @@ without it cannot be compared.
 Many light-sheet files of DANDI 000108 state a wrong voxel height (y), by -7 % to +12 %, and with it a wrong depth (z). With `data.voxel_heights: measured`
 the loader uses the height in [configs/voxel_heights.tsv](configs/voxel_heights.tsv), found by comparing the slabs with their
 photos, both for the crop and for the conditioning. The value of the file stays in the block's record as `voxel_um_stated`.
+`measured+inferred` adds [configs/voxel_heights_inferred.tsv](configs/voxel_heights_inferred.tsv) for MITU01h3, which has no photos:
+the ratio between its stains is measured, the absolute height is inferred from MITU01, and for IBA1, SST and NPY it is an assumption.
 Another table can be given as a path. `run.json` and the log give the table and how many training blocks and validation crops it
-changes, with inferred heights counted apart. The default is off, so that older runs repeat.
+changes, with inferred and assumed heights counted apart. The default is off, so that older runs repeat.
 
 * The heights are nominal, sure to about 2 %; the microscope settings decide. The ratio between the stains is known better. For NN
   and LEC, 3.456 um came from an earlier fit to the same photos, so the later check against them is not independent.
