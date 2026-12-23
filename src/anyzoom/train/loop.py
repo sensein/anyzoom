@@ -92,7 +92,7 @@ def run_dir(cfg: Config) -> Path:
     if cfg.data.even_light:
         ident = hashlib.sha256((ident + file_sha256(resolve_path(cfg.data.even_light))).encode()).hexdigest()
     if cfg.data.voxel_heights:
-        ident = hashlib.sha256((ident + file_sha256(heights.table(cfg.data.voxel_heights))).encode()).hexdigest()
+        ident = hashlib.sha256((ident + heights.sha256(cfg.data.voxel_heights)).encode()).hexdigest()
     suffix = cfg.run.id or ident[:10]
     return resolve_path(cfg.run.root) / f"{cfg.run.name}-{suffix}"
 
@@ -373,7 +373,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         identity["even_light_sha256"] = file_sha256(resolve_path(cfg.data.even_light))
     identity["loader_code"] = fast.choose(cfg.data.loader_code)  # the two differ in the rounding of a crop
     if cfg.data.voxel_heights:
-        identity["voxel_heights_sha256"] = file_sha256(heights.table(cfg.data.voxel_heights))
+        identity["voxel_heights_sha256"] = heights.sha256(cfg.data.voxel_heights)
     if is_main:
         (rd / "checkpoints").mkdir(parents=True, exist_ok=True)
         (rd / "REQUEUE").unlink(missing_ok=True)

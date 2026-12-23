@@ -188,8 +188,9 @@ class DataConfig:
     # Code that cuts crops: compiled (needs numba, else the run stops), torch, or "": compiled if numba is there. Its name is part
     # of the run identity as `loader_code` (data/fast.py).
     loader_code: str = ""
-    # Height of the voxels of slabs whose files state a wrong one. "": as stated. measured: configs/voxel_heights.tsv. Or a path
-    # to another table like it, whose SHA-256 is part of the run identity (sources/heights.py).
+    # Height of the voxels of slabs whose files state a wrong one. "": as stated. measured: configs/voxel_heights.tsv.
+    # measured+inferred: with configs/voxel_heights_inferred.tsv, for a specimen without photos. Or a path to another table like
+    # them. The SHA-256 is part of the run identity (sources/heights.py).
     voxel_heights: str = ""
     # Subtract the median of a bright crop before it is rounded to half precision, and add it again on the device.
     # Without it, values near 28,000 (HiP-CT) come in steps of 16 counts (data/dataset.py, `_middle`).
