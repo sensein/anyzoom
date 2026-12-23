@@ -121,7 +121,8 @@ weights in the loss) are not compared.
   of R, a gain of 1 % cannot be detected, and "no difference found" then does not mean "no difference".
 - **Runs that are compared** have finished and are equal in the shard list, the tables for even light and voxel heights, the loader
   code, the length, the loss and the crops of every cell. Runs of one group differ only in the seed. The runs that give s may
-  differ from the reference in length, sampling and learning rate, because s is measured once.
+  differ from the reference in length, sampling and learning rate, because s is measured once, always with the present sampling. For
+  runs of 10 M crops at another rate this s is only an estimate.
 - **Two samplings that pass:** the balance over scales (A1) stays, unless the balance over scales and techniques (A2) passes the
   same rule against A1.
 - **Learning rate of a size:** the rate with the lower R at 3 M crops, seed 0. This is a choice among equals and not a
@@ -138,7 +139,8 @@ weights in the loss) are not compared.
   validation loss of the dataset ends more than 1 % above its lowest value after the warm-up, and its mean training loss before the
   last validation is lower than before that lowest value. For samplings this is reported and decides nothing.
 - **No verdict:** if a stop rule applies to any run of a comparison, the comparison gives no verdict and names the run and the
-  rule. All rows of the logs count, also those that a restart repeated.
+  rule. All rows of the logs count, also those that a restart repeated. The simpler setting then stays, and nothing is run again
+  with other settings.
 - **Cost:** a report at 45 H100-hours. A run of 30 M crops needs its own approval.
 
 ### Region held out within a donor
