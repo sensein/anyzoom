@@ -17,6 +17,8 @@ from collections import Counter
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+import numpy as np
+
 from ..cache.fsutil import atomic_write_bytes, atomic_write_json, read_json
 
 
@@ -165,6 +167,30 @@ def _scan_shard(root: Path, path: str) -> list[list]:
             if block[3].get("context"):
                 block[3]["context"]["at"] = around[block[3]["context"]["member"]]
     return found
+
+
+class Blocks:
+    """The blocks of one geometry as (path, offset, bytes, metadata), like a list. The metadata are kept as JSON text in one
+    piece: loader workers share the memory of their parent only until they touch it, and reading a Python object touches it, so
+    with one dictionary per block every worker slowly made its own copy of the whole index."""
+
+    def __init__(self, blocks: list[tuple]):
+        paths = sorted({b[0] for b in blocks})
+        number = {p: i for i, p in enumerate(paths)}
+        self.paths = np.array(paths)
+        self.places = np.array([(number[p], o, n) for p, o, n, _ in blocks], np.int64).reshape(-1, 3)
+        text = [json.dumps(b[3]).encode() for b in blocks]
+        self.ends = np.cumsum([0, *map(len, text)])
+        self.text = np.frombuffer(b"".join(text), np.uint8)
+
+    def __len__(self) -> int:
+        return len(self.places)
+
+    def __getitem__(self, i: int) -> tuple[str, int, int, dict]:
+        if not 0 <= i < len(self):
+            raise IndexError(i)
+        path, offset, size = self.places[i].tolist()
+        return str(self.paths[path]), offset, size, json.loads(self.text[self.ends[i]:self.ends[i + 1]].tobytes())
 
 
 def read_index(pool_root: str | os.PathLike, shard_list: str | os.PathLike, usable) -> dict[str, list[tuple]]:

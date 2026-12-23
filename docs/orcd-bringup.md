@@ -118,8 +118,14 @@ All numbers measured on ORCD unless marked as an estimate.
 - **Fill rate.** Early fill rates matched the table above. Later in a long fill the rate fell without any change of
   our settings (the number of fetch workers made no difference); the cause was outside the project. Failed reads
   stayed below 1 % of the assets and are skipped.
-- **Training is loader-bound.** A ViT-S run on one H100 with 24 CPUs and 20 workers reaches about 750 to 1,100
-  samples/s with a data wait of 0.4 to 0.6; GPU memory 32.6 GB.
+- **Training was loader-bound.** The ViT-S run 1a on one H100 with 24 CPUs and 20 workers reached 771 samples/s with a
+  data wait of 0.58; GPU memory 32.6 GB.
+  - **Cause** (23 December, `scripts/orcd_tools/profile_loader.py`, `step_probe.py`): not the reads. 20 workers can make about
+    2,600 samples/s, but the trainer needed 0.13 s per batch, on one thread, to put the parts of the workers together.
+  - **Since then** workers write into page-locked buffers that they share with the trainer, and a thread copies the batches to
+    the GPU ahead of time. On the same node type: 1,130 to 1,240 samples/s before, **2,070 after**, against 2,100 without any
+    loader; GPU busy 57 % before, **97 to 98 %** after. 40 batches from step 70,000, and a restart in the middle of them, are the
+    same bit by bit (`batch_hashes.py`).
 - **Host memory** (measured before the loader change of #97, which drops blocks from the file cache after they are
   read). Process memory is flat (15 to 20 GB, shared 2.3 GB, mapped 2.8 GB). The file cache grew by about 13 GB per
   minute until it reached the Slurm memory limit, so the job accounting reported the limit as its peak. No leak. A job
@@ -144,6 +150,9 @@ All numbers measured on ORCD unless marked as an estimate.
 | `run_table.py`, `run_report.sh` | Table (and plot) of validation scores of runs `sw-*`; figures of one run. |
 | `voxscan.py` | Voxel sizes, held-out specimens and suspicious metadata in a pinned list. |
 | `loader_bench_commit.py`, `loader_bench_commits.sbatch` | Loader speed, memory and sample hashes at two commits on the same node. |
+| `profile_loader.py` | Milliseconds of each step of a sample (read, decompress, crop, resample, augmentation), with many processes at once. |
+| `step_probe.py` | Training steps with the real loader and model, without a run: samples/s with and without the loader, data wait, GPU use, memory. |
+| `batch_hashes.py` | Hash of every batch of a run, to compare commits, numbers of workers, or a restart. |
 | `train_mon.sbatch` | Wraps `slurm/train.sbatch` and logs the memory of the job's cgroup once a minute. |
 | `watch_run.py` | Watches a run and says when to stop it (gradient alarm, validation rising, worse than a reference run, target reached). |
 

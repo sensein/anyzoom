@@ -26,10 +26,12 @@ import hashlib
 import json
 import math
 import os
+import queue
 import socket
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -41,7 +43,7 @@ from torch.utils.data import DataLoader
 
 from ..config import Config, expand_env, load_config, resolve_path
 from ..data.augment import render
-from ..data.dataset import PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
+from ..data.dataset import BatchBuffers, PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
 from ..init import initialize
 from ..model.build import build_model
@@ -156,17 +158,102 @@ class GradAlarm:
                 self(r["grad_norm"])
 
 
-def micro_batches(loader: DataLoader):
-    """One batch per forward pass. Workers of a `PinnedBatches` loader each send a part of it, in worker order."""
+def micro_batches(loader: DataLoader, parts_of=None):
+    """One batch per forward pass. Workers of a `PinnedBatches` loader each send a part of it, in worker order. `parts_of`: an
+    iterator over the loader that exists already."""
+    source = loader if parts_of is None else parts_of
     if not isinstance(loader.dataset, PinnedBatches):
-        yield from loader
+        yield from source
         return
     n, parts = max(1, loader.num_workers), []
-    for part in loader:
+    for part in source:
         parts.append(part)
         if len(parts) == n:
             yield PinnedBatches.join(parts)
             parts = []
+
+
+class Batches:
+    """The batches of a run, with their images on `device`, made ahead of time by the loader's workers and copied by a thread.
+
+    With a pinned list of plain blocks the workers write into `BatchBuffers`, which the GPU reads directly (page-locked memory).
+    A worker begins batch n + PREFETCH when the thread has taken its part of batch n, and the thread takes no part of batch n + 1
+    before batch n is on the GPU. So PREFETCH + 1 buffers are enough; one more is kept in reserve.
+    """
+    PREFETCH, READY = 4, 2  # batches ahead of the thread for each worker, and batches waiting on the device
+
+    def __init__(self, ds, workers: int, device: torch.device):
+        self.ds, self.device, self.registered = ds, device, False
+        if workers and getattr(ds, "plain", False) and device.type == "cuda":
+            ds.buffers = BatchBuffers(self.PREFETCH + 2, ds.batch_size, [g.crop for g in ds.data.geometries])
+        self.loader = DataLoader(ds, batch_size=None, num_workers=workers, persistent_workers=workers > 0,
+                                 prefetch_factor=self.PREFETCH if workers else None)
+        # the workers start here and not in the thread, because only the main thread notices when one of them dies
+        self.batches = micro_batches(self.loader, iter(self.loader))
+        self.thread = None
+        if device.type == "cuda" and workers:
+            self.stop, self.ready = threading.Event(), queue.Queue(self.READY)
+            self.thread = threading.Thread(target=self._run, name="batches", daemon=True)
+            self.thread.start()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> dict:
+        if self.thread is None:
+            return next(self.batches)
+        batch = self.ready.get()
+        if isinstance(batch, BaseException):
+            self.ready.put(batch)  # for a further call
+            raise batch
+        return batch
+
+    def _run(self) -> None:
+        try:
+            stream, main = torch.cuda.Stream(self.device), torch.cuda.default_stream(self.device)
+
+            def moved(x: dict) -> dict:
+                out = {k: moved(v) if isinstance(v, dict) else [moved(c) if isinstance(c, dict) else c for c in v]
+                       if k in ("groups", "channels") else v for k, v in x.items()}
+                if "image" in x:
+                    out["image"] = x["image"].to(self.device, non_blocking=True)
+                    out["image"].record_stream(main)
+                return out
+
+            for batch in self.batches:
+                if "batch" in batch:
+                    self._register()  # after the workers have started
+                    crop = self.ds.geom[batch["geometry"]].crop
+                    batch["image"] = self.ds.buffers.images(batch.pop("batch"), crop)[:, None]
+                with torch.cuda.stream(stream):
+                    batch = moved(batch)
+                stream.synchronize()  # the buffer is free from here on
+                if not self._put(batch):
+                    return
+            self._put(StopIteration())
+        except BaseException as exc:  # noqa: BLE001  # raised again in the trainer
+            self._put(exc)
+
+    def _put(self, item) -> bool:
+        while not self.stop.is_set():
+            with contextlib.suppress(queue.Full):
+                self.ready.put(item, timeout=0.5)
+                return True
+        return False
+
+    def _register(self) -> None:
+        if not self.registered:
+            v = self.ds.buffers.values
+            code = int(torch.cuda.cudart().cudaHostRegister(v.data_ptr(), v.nbytes, 0))
+            if code:
+                print(f"WARNING: batch buffers are not page-locked (cudaHostRegister: {code}); the copy to the GPU is slower")
+            self.registered = True
+
+    def close(self) -> None:
+        """Stop the thread, before the process ends or the loader is dropped."""
+        if self.thread is not None:
+            self.stop.set()
+            self.thread.join(60)
 
 
 class LossBy:
@@ -373,9 +460,6 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             return EXIT_NO_POOL
         ds = PoolBatches(lay.pool, cfg.data, cfg.model.modalities, micro, **common)
     ds.second_view, ds.markers = cfg.distill.pooled > 0, cfg.model.markers
-    loader = DataLoader(ds, batch_size=None, num_workers=cfg.train.num_workers, pin_memory=device.type == "cuda",
-                        persistent_workers=cfg.train.num_workers > 0,
-                        prefetch_factor=4 if cfg.train.num_workers > 0 else None)
     amp = cfg.train.amp == "bf16" and device.type == "cuda"
     reserve = cfg.storage.sizes()["runs_reserve_bytes"]
 
@@ -428,7 +512,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         alarm.replay(rd / "metrics.jsonl", step, cfg.train.warmup_samples)
     metrics = open(rd / "metrics.jsonl", "a") if is_main else None
     model.train()
-    it = micro_batches(loader)
+    it = Batches(ds, cfg.train.num_workers, device)
     stop_flag = torch.zeros(1, device=device)
     while step < n_steps:
         for group in opt.param_groups:
@@ -501,10 +585,12 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             if is_main:
                 (rd / "STOP").unlink(missing_ok=True)
                 (rd / "REQUEUE").write_text(str(step))  # torchrun hides the exit code; the batch script reads this
+            it.close()
             if ddp:
                 dist.barrier()
                 dist.destroy_process_group()
             return EXIT_REQUEUE
+    it.close()
     save(final=True)
     if is_main:
         (rd / "DONE.json").write_text(json.dumps({"step": step, "time": time.time()}))

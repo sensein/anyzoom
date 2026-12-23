@@ -190,18 +190,19 @@ def bench_pinned(cfg: Config, workers: list[int], seconds: float = 60.0, seed: i
     Every case starts at a random place of a run, so that its blocks are not in memory yet. `first_s` is the time to the first
     batch.
     """
-    import torch
     from torch.utils.data import DataLoader
 
-    from .data.dataset import PinnedBatches
+    from .data.dataset import BatchBuffers, PinnedBatches
     from .train.loop import micro_batches
     rng, out = np.random.default_rng(seed), []
     for nw in workers:
         ds = PinnedBatches(Layout.from_config(cfg).pool, cfg.data, cfg.model.modalities, cfg.train.global_batch, 10**6,
                            start_step=int(rng.integers(5 * 10**5)), allowed_licenses=cfg.sources.allowed_licenses)
+        if nw and ds.plain:  # as in training, where the images do not pass through the trainer
+            ds.buffers = BatchBuffers(6, ds.batch_size, [g.crop for g in cfg.data.geometries])
         t = time.perf_counter()
         it = micro_batches(DataLoader(ds, batch_size=None, num_workers=nw, prefetch_factor=4 if nw else None,
-                                      pin_memory=torch.cuda.is_available(), worker_init_fn=_one_thread if nw else None))
+                                      worker_init_fn=_one_thread if nw else None))
         next(it)
         first = time.perf_counter() - t
         for _ in range(8):  # those made while the first blocks were read
