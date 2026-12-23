@@ -217,6 +217,7 @@ dist.init_process_group("gloo", init_method=f"file://{sys.argv[2]}/store", rank=
 s = torch.randn(30, 8, generator=torch.Generator().manual_seed(0))
 part = slice(0, 22) if rank == 0 else slice(22, 30)
 torch.save(sinkhorn(s[part], 0.1), f"{sys.argv[2]}/{rank}.pt")
+dist.destroy_process_group()  # otherwise its threads can still run when Python ends, which aborts the process
 """
 
 

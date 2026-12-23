@@ -31,6 +31,8 @@ for a in "$@"; do case "$a" in *.yaml|*.yml) ARGS+=(-c "$a") ;; *) ARGS+=("$a") 
 if [ "${ANYZOOM_AUTOSTART:-1}" != 0 ]; then
     "$PY" -m anyzoom.cli ensure-fetchd "${ARGS[@]}" || echo "warning: could not start the fetch daemon" >&2
 fi
+# The threads of the loader each get memory of their own from glibc and keep it, so every worker grows for hours (#26).
+export MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
 export TMPDIR=${ANYZOOM_JOB_TMP:-/tmp}/anyzoom-${SLURM_JOB_ID:-$$}
 mkdir -p "$TMPDIR"
 RUN_DIR=$("$PY" -m anyzoom.cli train "${ARGS[@]}" --run-dir) || exit 1

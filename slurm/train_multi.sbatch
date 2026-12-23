@@ -34,6 +34,8 @@ NGPU=${SLURM_GPUS_ON_NODE:-$(nvidia-smi -L | wc -l)}
 if [ "${ANYZOOM_AUTOSTART:-1}" != 0 ]; then
     "$PY" -m anyzoom.cli ensure-fetchd "${ARGS[@]}" || echo "warning: could not start the fetch daemon" >&2
 fi
+# The threads of the loader each get memory of their own from glibc and keep it, so every worker grows for hours (#26).
+export MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
 export TMPDIR=${ANYZOOM_JOB_TMP:-/tmp}/anyzoom-${SLURM_JOB_ID:-$$} OMP_NUM_THREADS=4
 mkdir -p "$TMPDIR"
 RUN_DIR=$("$PY" -m anyzoom.cli train "${ARGS[@]}" --run-dir) || exit 1
