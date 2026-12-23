@@ -262,3 +262,19 @@ def test_filled_in_patches_are_put_back_in_place():
     hidden = torch.rand(raw.shape[:2]) < 0.5
     out = filled_in(targets(raw, True), raw, hidden, grid, [2, 8, 8], True)
     assert torch.allclose(out["filled"], x, atol=1e-4) and out["visible"].isnan().float().mean() == hidden.float().mean()
+
+
+def test_a_scale_bar_has_the_length_it_names():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from anyzoom.train.report import draw_scale_bar
+
+    fig, ax = plt.subplots()
+    ax.imshow(np.zeros((100, 200)))
+    draw_scale_bar(ax, (100, 200), 5.0)  # 1 mm wide: a bar of 200 um is 40 pixels
+    line, label = ax.lines[0].get_xdata(), ax.texts[0].get_text()
+    plt.close(fig)
+    assert label == "200 um" and line[1] - line[0] == 40

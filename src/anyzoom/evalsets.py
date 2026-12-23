@@ -28,6 +28,7 @@ from .heldout import HeldOut
 from .ontology import Class, Ontology
 from .sources.dandi import Asset, list_assets
 from .sources.ngff import Pyramid, read_pyramid
+from .structures.view import length_label, scale_bar
 
 _REPO = Path(__file__).resolve().parents[2] / "configs" / "eval"
 _WHEEL = Path(__file__).resolve().parent / "eval"  # placed there when a wheel is built
@@ -303,7 +304,24 @@ def overlay(view: View, opacity: float = 0.55) -> np.ndarray:
     colored = np.where(labels[..., None] > 0, (1 - opacity) * gray + opacity * COLORS[(labels - 1) % 10 + 1], gray)
     colored = np.where(known[..., None], colored, colored * 0.4)
     gap = np.full((len(x), max(x.shape[1] // 64, 2), 3), 255, np.float32)
-    return np.concatenate([gray, gap, colored], 1).round().astype(np.uint8)[::-1 if ax else 1]  # superior is up
+    out = np.concatenate([gray, gap, colored], 1).round().astype(np.uint8)[::-1 if ax else 1]  # superior is up
+    um = [v for i, v in enumerate(view.voxel_um) if i != ax][1]  # along the columns of the picture
+    return _with_bar(out, x.shape[1], um)
+
+
+def _with_bar(picture: np.ndarray, width: int, um: float) -> np.ndarray:
+    """The picture with a scale bar and its length at the lower left of its first `width` columns, of pixels `um` wide."""
+    from PIL import Image, ImageDraw
+
+    im = Image.fromarray(picture)
+    d = ImageDraw.Draw(im)
+    length = scale_bar(width * um)
+    b, rows = length / um, len(picture)
+    x0, y0 = max(width // 30, 2), rows - max(rows // 20, 8)
+    d.rectangle([x0 - 2, y0 - 14, x0 + max(b, 40) + 2, y0 + 5], fill=(0, 0, 0))
+    d.rectangle([x0, y0, x0 + b, y0 + 2], fill=(255, 255, 255))
+    d.text((x0, y0 - 13), length_label(length), fill=(255, 255, 255))
+    return np.asarray(im)
 
 
 def _read(group, pyr: Pyramid, level: int, lo, hi) -> np.ndarray:
