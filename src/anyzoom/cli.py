@@ -8,6 +8,7 @@
   ensure-fetchd  submit the transfer-node job if none is running or queued (jobs may submit jobs on ORCD)
   fill           fill the pool without serving requests
   pool           show pool contents
+  sampling       crops and views of distinct tissue by dataset and voxel size, for the sampling of a config
   pin            fix a set of pool shards for training runs that are to be compared (data.shard_list)
   train          pretrain (needs the `train` extra)
   report         figures and a copy of a run's records without paths, for docs/runs (needs the `figures` extra)
@@ -475,6 +476,21 @@ def cmd_pin(args) -> int:
     return 0
 
 
+def cmd_sampling(args) -> int:
+    from .data.dataset import _Crops
+    from .data.sampling import Weights, table
+    from .pool.pins import read_index
+    from .storage import Layout
+    cfg = _cfg(args)
+    if not cfg.data.shard_list:
+        raise SystemExit("the config names no pinned list (data.shard_list)")
+    crops = _Crops(cfg.data, cfg.model.modalities, 0, cfg.sources.allowed_licenses, None)
+    index = read_index(Layout.from_config(cfg).pool, resolve_path(cfg.data.shard_list), crops.usable)
+    w = Weights(index, cfg.data, crops.rules)
+    print(table(cfg.train.samples, {"blocks": None, **({"tissue": w} if cfg.data.sampling == "tissue" else {})}, w))
+    return 0
+
+
 def cmd_check_pool(args) -> int:
     from .pool.pins import check_pool
     from .storage import Layout
@@ -679,6 +695,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--crops", type=int, default=2000, help="number of training blocks to score, one crop from each")
     s.add_argument("--device", default="", help="cuda or cpu (default: cuda if there is one)")
     s.set_defaults(fn=cmd_overfit)
+    add("sampling", cmd_sampling, help="how often the blocks of a pinned list are used, by dataset and voxel size")
     s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")
     s.add_argument("--workers", type=int, default=0, help="processes (default: all allotted cores)")

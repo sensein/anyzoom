@@ -201,6 +201,10 @@ It leaves out slabs 90 to 107 of MITU01, whose loss is reported apart, a gap of 
 positions. The validation parts of the MRI and HiP-CT scans are set to 0 (no data) in every block and context that reaches into them,
 so they are scored at coarse levels too. The loss skips patches without data.
 
+With `data.sampling: tissue` the blocks of a list are not used equally often, but by the tissue that they do not share with other blocks
+(`data/sampling.py`), balanced over the octaves of voxel size of each dataset; `data.shares` also sets the shares of the datasets.
+`anyzoom sampling -c CONFIG` prints the crops and the views of distinct tissue for a config, next to those of the default.
+
 The same three breakdowns of the training loss are in `metrics.jsonl` (`loss_by_dataset`, `loss_by_level`, `loss_by_geometry`), each
 as the mean and the number of samples since the last line.
 
