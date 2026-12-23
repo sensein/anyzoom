@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import hashlib
 import json
 import math
@@ -42,6 +43,7 @@ import torch.distributed as dist
 from torch.utils.data import DataLoader
 
 from ..config import Config, expand_env, load_config, resolve_path
+from ..data import fast
 from ..data.augment import render
 from ..data.dataset import BatchBuffers, PinnedBatches, PoolBatches, ReuseCounter, wait_for_pool
 from ..heldout import HeldOut
@@ -181,6 +183,8 @@ class Batches:
     With a pinned list of plain blocks the workers write into `BatchBuffers`, which the GPU reads directly (page-locked memory).
     A worker begins batch n + PREFETCH when the thread has taken its part of batch n, and the thread takes no part of batch n + 1
     before batch n is on the GPU. So PREFETCH + 1 buffers are enough; one more is kept in reserve.
+    Other batches (packed, with contexts or several channels) come through ordinary memory, so their copy is slower, but it too is
+    made ahead of time.
     """
     PREFETCH, READY = 4, 2  # batches ahead of the thread for each worker, and batches waiting on the device
 
@@ -189,7 +193,8 @@ class Batches:
         if workers and getattr(ds, "plain", False) and device.type == "cuda":
             ds.buffers = BatchBuffers(self.PREFETCH + 2, ds.batch_size, [g.crop for g in ds.data.geometries])
         self.loader = DataLoader(ds, batch_size=None, num_workers=workers, persistent_workers=workers > 0,
-                                 prefetch_factor=self.PREFETCH if workers else None)
+                                 prefetch_factor=self.PREFETCH if workers else None,
+                                 worker_init_fn=functools.partial(fast.start_worker, fast.choose("")))
         # the workers start here and not in the thread, because only the main thread notices when one of them dies
         self.batches = micro_batches(self.loader, iter(self.loader))
         self.thread = None
@@ -353,6 +358,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         if not pinned:
             raise SystemExit("data.even_light needs data.shard_list: the file is made for the slabs of a pinned list")
         identity["even_light_sha256"] = file_sha256(resolve_path(cfg.data.even_light))
+    identity["loader_code"] = fast.choose(cfg.data.loader_code)  # the two differ in the rounding of a crop
     if is_main:
         (rd / "checkpoints").mkdir(parents=True, exist_ok=True)
         (rd / "REQUEUE").unlink(missing_ok=True)
@@ -362,9 +368,11 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         rj = rd / "run.json"
         if rj.exists():
             old = json.loads(rj.read_text())
+            old.setdefault("loader_code", "torch")  # runs from before there was compiled code
             for k, v in identity.items():
                 if old.get(k) != v:
-                    raise SystemExit(f"{rd}: {k} {old.get(k)} differs from this run's {v}; choose a new run.id")
+                    hint = " (set data.loader_code)" if k == "loader_code" else ""
+                    raise SystemExit(f"{rd}: {k} {old.get(k)} differs from this run's {v}{hint}; choose a new run.id")
         (rd / "config.yaml").write_text(json.dumps(cfg.to_dict(), indent=1))
     if ddp:
         dist.barrier()
@@ -526,85 +534,84 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
         alarm.replay(rd / "metrics.jsonl", step, cfg.train.warmup_samples)
     metrics = open(rd / "metrics.jsonl", "a") if is_main else None
     model.train()
-    it = Batches(ds, cfg.train.num_workers, device)
     stop_flag = torch.zeros(1, device=device)
-    while step < n_steps:
-        for group in opt.param_groups:
-            group["lr"] = lr_at(step * global_batch, cfg, base_lr)
-        logged = (step + 1) % cfg.train.log_every == 0 or step + 1 == n_steps
-        if cfg.distill.on:
-            model.progress, model.measure = step / n_steps, logged
-        opt.zero_grad(set_to_none=True)
-        total = 0.0
-        for a in range(accumulate):
-            t0 = time.monotonic()
-            batch = next(it)
-            wait_log += time.monotonic() - t0
-            reuse.add(batch["block"])
-            groups = inputs(batch, device)
-            # masks and modality dropout: a function of the seed and the first sample of this pass
-            torch.manual_seed((cfg.train.seed << 40) + step * global_batch + (rank * accumulate + a) * micro)
-            sync = contextlib.nullcontext() if not ddp or a == accumulate - 1 else net.no_sync()
-            with sync:
-                with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
-                    loss, info = net(groups)
-                (loss / accumulate).backward()
-            total += loss.detach() / accumulate
-            by.add(batch, info["each"])
-            n_log += len(batch["block"])
-        parts = sizes(model, groups) if logged else {}
-        gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.train.clip_grad)
-        opt.step()
-        if cfg.distill.on:
-            model.after_step()
-        step += 1
-        if logged:
-            dt = time.monotonic() - t_log
-            rec = {"step": step, "samples": step * global_batch, "loss": float(total), "lr": opt.param_groups[0]["lr"],
-                   "grad_norm": gnorm.item(), **parts, "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
-                   "geometry": batch["geometry"], "tokens": info["tokens"],
-                   **{k: float(v) for k, v in info.items() if k not in ("tokens", "visible", "each")}, **reuse.summary(),
-                   **by.summary(), "time": time.time()}
-            if device.type == "cuda":
-                rec["max_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
-            rec["grad_alarm"] = step * global_batch > cfg.train.warmup_samples and alarm(rec["grad_norm"])
-            if rec["grad_alarm"] and alarm.high == alarm.ROWS:
-                log(f"ALARM: grad_norm {rec['grad_norm']:.3g} at step {step} has been above {alarm.TIMES} times its median, "
-                    f"{statistics.median(alarm.usual):.3g}, for {alarm.ROWS} logged steps; the run goes on")
-            if metrics:
-                metrics.write(json.dumps(rec) + "\n")
-                metrics.flush()
-                if not pinned:
-                    record_usage(lay.pool, rd.name, step * global_batch)
-            log(" ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in rec.items()
-                         if k != "time" and not isinstance(v, dict)))
-            t_log, n_log, wait_log = time.monotonic(), 0, 0.0
-        if every and (step == n_steps or passes(step, global_batch, every)):
-            validate()
-            t_log, n_log, wait_log = time.monotonic(), 0, 0.0  # the rate is that of training
-        # the stop / checkpoint decision is made on rank 0 and shared, so every rank takes the same step
-        if is_main:
-            want_stop = (rd / "STOP").exists()
-            want_ckpt = (time.monotonic() - last_ckpt > cfg.train.ckpt_every_s
-                         or passes(step, global_batch, cfg.train.keep_every))
-            stop_flag.fill_(2.0 if want_stop else (1.0 if want_ckpt else 0.0))
-        if ddp:
-            dist.broadcast(stop_flag, 0)
-        flag = int(stop_flag.item())
-        if flag >= 1:
-            save()
-            last_ckpt = time.monotonic()
-        if flag == 2:
-            log(f"STOP: checkpointed at step {step}; exiting {EXIT_REQUEUE} for requeue")
+    with contextlib.closing(Batches(ds, cfg.train.num_workers, device)) as it:  # its thread ends however the training ends
+        while step < n_steps:
+            for group in opt.param_groups:
+                group["lr"] = lr_at(step * global_batch, cfg, base_lr)
+            logged = (step + 1) % cfg.train.log_every == 0 or step + 1 == n_steps
+            if cfg.distill.on:
+                model.progress, model.measure = step / n_steps, logged
+            opt.zero_grad(set_to_none=True)
+            total = 0.0
+            for a in range(accumulate):
+                t0 = time.monotonic()
+                batch = next(it)
+                wait_log += time.monotonic() - t0
+                reuse.add(batch["block"])
+                groups = inputs(batch, device)
+                # masks and modality dropout: a function of the seed and the first sample of this pass
+                torch.manual_seed((cfg.train.seed << 40) + step * global_batch + (rank * accumulate + a) * micro)
+                sync = contextlib.nullcontext() if not ddp or a == accumulate - 1 else net.no_sync()
+                with sync:
+                    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
+                        loss, info = net(groups)
+                    (loss / accumulate).backward()
+                total += loss.detach() / accumulate
+                by.add(batch, info["each"])
+                n_log += len(batch["block"])
+            parts = sizes(model, groups) if logged else {}
+            gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.train.clip_grad)
+            opt.step()
+            if cfg.distill.on:
+                model.after_step()
+            step += 1
+            if logged:
+                dt = time.monotonic() - t_log
+                rec = {"step": step, "samples": step * global_batch, "loss": float(total), "lr": opt.param_groups[0]["lr"],
+                       "grad_norm": gnorm.item(), **parts, "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
+                       "geometry": batch["geometry"], "tokens": info["tokens"],
+                       **{k: float(v) for k, v in info.items() if k not in ("tokens", "visible", "each")}, **reuse.summary(),
+                       **by.summary(), "time": time.time()}
+                if device.type == "cuda":
+                    rec["max_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
+                rec["grad_alarm"] = step * global_batch > cfg.train.warmup_samples and alarm(rec["grad_norm"])
+                if rec["grad_alarm"] and alarm.high == alarm.ROWS:
+                    log(f"ALARM: grad_norm {rec['grad_norm']:.3g} at step {step} has been above {alarm.TIMES} times its median, "
+                        f"{statistics.median(alarm.usual):.3g}, for {alarm.ROWS} logged steps; the run goes on")
+                if metrics:
+                    metrics.write(json.dumps(rec) + "\n")
+                    metrics.flush()
+                    if not pinned:
+                        record_usage(lay.pool, rd.name, step * global_batch)
+                log(" ".join(f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in rec.items()
+                             if k != "time" and not isinstance(v, dict)))
+                t_log, n_log, wait_log = time.monotonic(), 0, 0.0
+            if every and (step == n_steps or passes(step, global_batch, every)):
+                validate()
+                t_log, n_log, wait_log = time.monotonic(), 0, 0.0  # the rate is that of training
+            # the stop / checkpoint decision is made on rank 0 and shared, so every rank takes the same step
             if is_main:
-                (rd / "STOP").unlink(missing_ok=True)
-                (rd / "REQUEUE").write_text(str(step))  # torchrun hides the exit code; the batch script reads this
-            it.close()
+                want_stop = (rd / "STOP").exists()
+                want_ckpt = (time.monotonic() - last_ckpt > cfg.train.ckpt_every_s
+                             or passes(step, global_batch, cfg.train.keep_every))
+                stop_flag.fill_(2.0 if want_stop else (1.0 if want_ckpt else 0.0))
             if ddp:
-                dist.barrier()
-                dist.destroy_process_group()
-            return EXIT_REQUEUE
-    it.close()
+                dist.broadcast(stop_flag, 0)
+            flag = int(stop_flag.item())
+            if flag >= 1:
+                save()
+                last_ckpt = time.monotonic()
+            if flag == 2:
+                log(f"STOP: checkpointed at step {step}; exiting {EXIT_REQUEUE} for requeue")
+                if is_main:
+                    (rd / "STOP").unlink(missing_ok=True)
+                    (rd / "REQUEUE").write_text(str(step))  # torchrun hides the exit code; the batch script reads this
+                it.close()
+                if ddp:
+                    dist.barrier()
+                    dist.destroy_process_group()
+                return EXIT_REQUEUE
     save(final=True)
     if is_main:
         (rd / "DONE.json").write_text(json.dumps({"step": step, "time": time.time()}))

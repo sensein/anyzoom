@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from ..data import fast
 from ..pool.pins import file_sha256
 from .slab import FEATHER_UM, Slab
 
@@ -62,8 +63,8 @@ class _Strip:
         self.top, self.thick = (np.reshape(f[k], f["shape"]).cumsum(0).cumsum(1) * float(f["unit_um"])
                                 for k in ("top", "thickness"))
 
-    def on(self, a: np.ndarray, b: np.ndarray, voxel: np.ndarray):
-        """The gain for the voxels `a` to `b` of the strip, as a function of a range of z."""
+    def on(self, a: np.ndarray, b: np.ndarray, voxel: np.ndarray) -> tuple:
+        """What the gain of the voxels `a` to `b` of the strip is made of: see `_gain`."""
         z, y, x = ((np.arange(p, q) + 0.5) * v for p, q, v in zip(a, b, voxel))
         rows, k = self.rows, int(round(voxel[1] / (self.width / len(self.rows))))
         if k > 1 and len(rows) % k == 0:  # rows of a coarser level are means of fine ones
@@ -71,21 +72,24 @@ class _Strip:
         where = (y + self.shift[1]) / self.step, (x + self.shift[2]) / self.step
         per_um = 1 / np.maximum(_surface(self.thick, *where), 1.0)
         start, n = (self.shift[0] - _surface(self.top, *where)) * per_um, len(self.depth)
-        tilt = _curve(self.tilt, y, self.width)[:, None]
+        tilt = _curve(self.tilt, y, self.width)
         # depth(deep) between two entries of the table, as a line in t = deep * n - 0.5
         slope = np.r_[np.diff(self.depth), 0.0]
         base = self.depth - slope * np.arange(n)
-        along_y, tilt, per_um, start, z, slope, base = (
-            torch.from_numpy(np.ascontiguousarray(v, np.float32)) for v in
-            (self.offset + _curve(rows, y, self.width)[:, None] - tilt, 2 * tilt, per_um, start, z[:, None, None], slope, base))
+        low, high = (np.float32(v) for v in self.clamp)
+        z, along, tilt, per_um, start, slope, base = (
+            np.array(v, np.float32) for v in
+            (z, self.offset + _curve(rows, y, self.width) - tilt, 2 * tilt, per_um, start, slope, base))
+        return z, along, tilt, per_um, start, low, high, slope, base
 
-        def gain(p: int, q: int) -> torch.Tensor:
-            deep = (z[p:q] * per_um).add_(start).clamp_(*self.clamp)
-            t = (deep * n - 0.5).clamp_(0, n - 1)
-            i = t.int().view(-1)
-            line = slope.index_select(0, i).view_as(t).mul_(t).add_(base.index_select(0, i).view_as(t))
-            return deep.mul_(tilt).add_(along_y).add_(line)
-        return gain
+
+def _gain(z, along, tilt, per_um, start, low, high, slope, base) -> torch.Tensor:
+    """The log gain (z, y, x): along the strip, with the depth, and with both."""
+    n, deep = len(slope), (z[:, None, None] * per_um).add_(start).clamp_(float(low), float(high))
+    t = (deep * n - 0.5).clamp_(0, n - 1)
+    i = t.int().reshape(-1)
+    line = slope.index_select(0, i).view_as(t).mul_(t).add_(base.index_select(0, i).view_as(t))
+    return deep.mul_(tilt[:, None]).add_(along[:, None]).add_(line)
 
 
 class _Joined:
@@ -152,39 +156,40 @@ class Light:
         hi, voxel, off = lo + block.shape, slab.voxel[level], slab.offsets[level]
         near = slab.near(level, lo, hi)
         feather = max(2, round(FEATHER_UM / voxel[1]))
-        strips = []
+        strips, alone = [], len(near) == 1 and near[0] not in slab.corrections
         for i in near:
             a, n = np.maximum(lo - off[i], 0), slab.shapes[level][i]
             b = np.minimum(hi - off[i], n)
-            gain, more = slab.light[i].on(a, b, voxel), {}
-            if len(near) > 1 or i in slab.corrections:  # the weights of `Slab.read`
-                y = np.arange(a[1], b[1])
+            y = np.arange(a[1], b[1])
+            w, taken = np.ones(len(y), np.float32), np.zeros((len(y), b[2] - a[2]), np.float32)
+            if not alone:  # the weights of `Slab.read`, and what it took out of the overlap
                 t = np.clip(np.minimum(y + 1, n[1] - y) / feather, 1e-3, 1.0)
-                taken = np.broadcast_to(slab._correction(i, level, a, b), (1, len(y), b[2] - a[2]))
-                more = {"w": torch.from_numpy((t * t * (3 - 2 * t) + 1e-3).astype(np.float32))[None, :, None],
-                        "taken": torch.from_numpy(taken.astype(np.float32))}
-            s = [slice(int(p + o - q), int(e + o - q)) for p, e, o, q in zip(a, b, off[i], lo)]
-            strips.append((s, gain, more))
-        whole = len(near) == 1 and not strips[0][2] and all(e.stop - e.start == n for e, n in zip(strips[0][0], block.shape))
-        background, out = slab.light[near[0]].background, np.empty_like(block)
-        integer = np.issubdtype(block.dtype, np.integer)
-        top = np.iinfo(block.dtype).max if integer else np.inf
-        step = max(1, _CHUNK // max(block[0].size, 1))
+                w = (t * t * (3 - 2 * t) + 1e-3).astype(np.float32)
+                taken = np.array(np.broadcast_to(slab._correction(i, level, a, b), (1, *taken.shape))[0], np.float32)
+            place = tuple(slice(int(p + o - q), int(e + o - q)) for p, e, o, q in zip(a, b, off[i], lo))
+            strips.append((place, (*slab.light[i].on(a, b, voxel), w, taken)))
+        background = slab.light[near[0]].background
+        if fast.available(block.dtype):
+            return fast.even(block, strips, background)
+        return self._apply(block, strips, background)
+
+    @staticmethod
+    def _apply(block: np.ndarray, strips: list[tuple], background: float) -> np.ndarray:
+        out, integer = np.empty_like(block), np.issubdtype(block.dtype, np.integer)
+        top, step = np.iinfo(block.dtype).max if integer else np.inf, max(1, _CHUNK // max(block[0].size, 1))
+        strips = [(s, [torch.from_numpy(v) if isinstance(v, np.ndarray) else v for v in values]) for s, values in strips]
         for p in range(0, len(block), step):
             q = min(p + step, len(block))
             v = torch.from_numpy(block[p:q].astype(np.float32))
-            if whole:
-                g = strips[0][1](p, q)
-            else:
-                g, weight = torch.zeros_like(v), torch.zeros_like(v)
-                for (sz, sy, sx), gain, more in strips:
-                    c, d = max(p, sz.start), min(q, sz.stop)
-                    if c >= d:
-                        continue
-                    at, w = (slice(c - p, d - p), sy, sx), more.get("w", torch.ones(1))
-                    g[at] += (gain(c - sz.start, d - sz.start) - more.get("taken", 0)) * w
-                    weight[at] += w
-                g /= weight.clamp_min(1e-6)
+            g, weight = torch.zeros_like(v), torch.zeros_like(v)
+            for (sz, sy, sx), (z, *rest, w, taken) in strips:
+                c, d = max(p, sz.start), min(q, sz.stop)
+                if c >= d:
+                    continue
+                at, w = (slice(c - p, d - p), sy, sx), w[:, None]
+                g[at] += (_gain(z[c - sz.start:d - sz.start], *rest) - taken) * w
+                weight[at] += w
+            g /= weight.clamp_min(1e-6)
             new = (v - background).mul_(g.neg_().exp_()).add_(background).clamp_(1, top)
             if integer:
                 new.round_()

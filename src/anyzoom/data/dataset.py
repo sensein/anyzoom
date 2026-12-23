@@ -39,6 +39,7 @@ from ..pool.pins import Blocks, read_at, read_index
 from ..pool.shards import decode_block, list_shards, read_shard
 from ..sources.light import Light
 from ..validation import set_aside
+from . import fast
 from .augment import N_PARAMS, draw
 from .shapes import ORIENTATIONS, crop_shapes, draw_region, draw_shape, max_zoom, patch_for, spread
 
@@ -101,12 +102,17 @@ def _resample(t: torch.Tensor, crop) -> torch.Tensor:
 def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis: str | None, zoom,
                rng: np.random.Generator | None = None, place=None) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
     """Crop and resample one z, y, x block, at `place` (origin and size of the source region) or at random. Returns the crop,
-    its voxel size in um and the position of its first corner in um from the first corner of the block, all thin axis first."""
+    its voxel size in um and the position of its first corner in um from the first corner of the block, all thin axis first. The
+    compiled code gives half precision, in which batches are kept anyway."""
     order = ORIENTATIONS[thin_axis or "z"]
     x = np.transpose(block, order)
     vox = np.asarray(voxel, dtype=np.float64)[list(order)]
     origin, region = place or draw_region(x.shape, crop, zoom, rng)
     sub = x[tuple(slice(o, o + r) for o, r in zip(origin, region))]
+    if fast.available(sub.dtype):
+        t = torch.empty(list(crop), dtype=torch.half)
+        fast.resample(sub, crop, t.numpy())
+        return t, vox * np.array(region) / np.array(crop), vox * np.array(origin)
     t = torch.from_numpy(np.ascontiguousarray(sub).astype(np.float32))
     if list(t.shape) != list(crop):
         full = np.count_nonzero(sub) == sub.size
@@ -183,6 +189,7 @@ class _Crops:
         self.weights = np.array([g.weight for g in data.geometries], float)
         self.packed = data.batching == "packed"
         self.light = Light(resolve_path(data.even_light)) if data.even_light else None
+        fast.compile_all()
 
     def decoded(self, data: bytes, meta: dict, part: dict | None = None) -> np.ndarray:
         """The voxels of a block, or of its context `part`, with even light if the run uses that."""

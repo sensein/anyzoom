@@ -55,7 +55,7 @@ def test_crop_block_spacing():
         crop_block(block, np.array([2.0, 3.0, 4.0]), [1, 32, 32], "z", [1.5, 1.5], rng)
 
 
-def test_train_stop_resume_done(tmp_path):
+def test_train_stop_resume_done(tmp_path, monkeypatch):
     _pool(tmp_path)
     cfg = tmp_path / "c.yaml"
     cfg.write_text(SMOKE.format(root=tmp_path, samples=24))
@@ -64,6 +64,10 @@ def test_train_stop_resume_done(tmp_path):
     (rd / "STOP").touch()
     assert loop.main(str(cfg), []) == loop.EXIT_REQUEUE  # checkpoints at step 1, exits for requeue
     assert (rd / "REQUEUE").exists()
+    with monkeypatch.context() as m:  # crops of the compiled code are rounded in another way than those of torch
+        m.setattr(loop.fast, "numba", None if loop.fast.numba else object())
+        with pytest.raises(SystemExit, match="loader_code"):
+            loop.main(str(cfg), [])
     assert loop.main(str(cfg), []) == 0
     assert json.loads((rd / "DONE.json").read_text())["step"] == 6
     starts = [json.loads(line) for line in (rd / "starts.jsonl").read_text().splitlines()]

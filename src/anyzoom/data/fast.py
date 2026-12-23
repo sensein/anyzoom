@@ -1,0 +1,179 @@
+"""Compiled crop, resample and light correction (numba), for loader workers.
+
+`resample` reads the 16-bit block and writes the crop in half precision to where it is wanted, in one pass over the rows it needs.
+It computes what `dataset.crop_block` does with `F.interpolate` (linear on every axis, `align_corners=False`, voxels without data
+left out); the two agree to the rounding of half precision. `even` does what `sources.light` does for a block, to one count
+(tests/test_fast.py). Without numba, or with ANYZOOM_NUMBA=0, the loader uses the torch code.
+"""
+
+from __future__ import annotations
+
+import os
+
+import numpy as np
+
+try:
+    if os.environ.get("ANYZOOM_NUMBA", "1") == "0":
+        raise ImportError
+    import numba
+except ImportError:
+    numba = None
+
+
+def choose(code: str) -> str:
+    """Set the code for this process and its workers (`data.loader_code`), and return which one it is."""
+    global numba
+    if code not in ("", "compiled", "torch"):
+        raise SystemExit(f"data.loader_code {code!r} is not one of: compiled, torch")
+    if code == "compiled" and numba is None:
+        raise SystemExit("data.loader_code=compiled needs numba (pip install 'anyzoom[train]') and not ANYZOOM_NUMBA=0")
+    if code == "torch":
+        numba = None
+    return "compiled" if numba else "torch"
+
+
+def start_worker(code: str, worker: int) -> None:
+    """`worker_init_fn` of a loader. A worker that is not a fork of this process imports the module anew, so it has to be told."""
+    choose(code)
+
+
+def available(dtype) -> bool:
+    return numba is not None and np.dtype(dtype) == np.uint16
+
+
+def _axis(n: int, out: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The two source voxels of every voxel along one axis, and the weight of the second."""
+    at = np.maximum((np.arange(out, dtype=np.float32) + 0.5) * np.float32(n / out) - 0.5, 0)
+    a = at.astype(np.int64)
+    return a, np.minimum(a + 1, n - 1), (at - a).astype(np.float32)
+
+
+if numba is not None:
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _to_half(row, out):
+        """Half precision, rounded to even, of values that are 0 or from 1 on. The bits are taken from each value and not from
+        another view of the array, because the compiler may take two arrays of different types for separate memory."""
+        for i in range(row.shape[0]):
+            b = np.float32(min(row[i], np.float32(65504.0))).view(np.int32)
+            h = (b >> 13) - np.int32(112 << 10)
+            rest = b & np.int32(0x1FFF)
+            h += np.int32((rest > 0x1000) | ((rest == 0x1000) & (h & 1 == 1)))
+            out[i] = np.uint16(h * np.int32(b != 0))
+
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _run(flat, sz, sy, nx, z0, z1, wz, y0, y1, wy, x0, x1, wx, plain, row, has, line, out):
+        one = np.float32(1)  # a plain 1 would make the arithmetic double precision
+        for k in range(out.shape[0]):
+            for j in range(out.shape[1]):
+                ka, kb, ja, jb = z0[k] * sz, z1[k] * sz, y0[j] * sy, y1[j] * sy
+                a, b = flat[ka + ja:ka + ja + nx], flat[ka + jb:ka + jb + nx]
+                c, d = flat[kb + ja:kb + ja + nx], flat[kb + jb:kb + jb + nx]
+                if plain:
+                    for i in range(nx):
+                        line[i] = np.float32(a[i])
+                    _to_half(line, out[k, j])
+                    continue
+                u, v = wy[j], wz[k]
+                p, q, r, s = (one - u) * (one - v), u * (one - v), (one - u) * v, u * v
+                least = np.uint16(65535)
+                for i in range(nx):
+                    least = min(least, a[i], b[i], c[i], d[i])
+                for i in range(nx):
+                    row[i] = p * np.float32(a[i]) + q * np.float32(b[i]) + r * np.float32(c[i]) + s * np.float32(d[i])
+                for i in range(line.shape[0]):
+                    line[i] = row[x0[i]] * (one - wx[i]) + row[x1[i]] * wx[i]
+                if least == 0:  # do not mix voxels without data (0) into their neighbors
+                    for i in range(nx):
+                        has[i] = (p * np.float32(a[i] != 0) + q * np.float32(b[i] != 0) + r * np.float32(c[i] != 0)
+                                  + s * np.float32(d[i] != 0))
+                    for i in range(line.shape[0]):
+                        share = has[x0[i]] * (one - wx[i]) + has[x1[i]] * wx[i]
+                        line[i] = line[i] / share if share > np.float32(0.5) else np.float32(0)
+                _to_half(line, out[k, j])
+
+    @numba.njit(cache=False, nogil=True, boundscheck=False)
+    def _gather(x, out):
+        """A copy in order of memory, for a view whose last axis is not contiguous: blocks of 32 along the last two axes."""
+        nz, ny, nx = x.shape
+        for j in range(ny):
+            for k0 in range(0, nz, 32):
+                for i0 in range(0, nx, 32):
+                    for i in range(i0, min(i0 + 32, nx)):
+                        for k in range(k0, min(k0 + 32, nz)):
+                            out[k, j, i] = x[k, j, i]
+
+
+if numba is not None:
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _add_light(g, weight, z, along, tilt, per_um, start, low, high, slope, base, w, taken):
+        """Add w * (gain - taken) of one strip to a z plane, and w to its weights (`sources.light`)."""
+        n, last = np.float32(slope.shape[0]), np.float32(slope.shape[0] - 1)
+        for j in range(g.shape[0]):
+            for i in range(g.shape[1]):
+                deep = min(max(z * per_um[j, i] + start[j, i], low), high)
+                t = min(max(deep * n - np.float32(0.5), np.float32(0)), last)
+                k = np.int32(t)
+                g[j, i] += w[j] * (deep * tilt[j] + along[j] + slope[k] * t + base[k] - taken[j, i])
+                weight[j, i] += w[j]
+
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _even(v, g, weight, background, out, m):
+        """The plane `v` divided by the light: v * exp(-g / weight), with the background left out of it."""
+        for j in range(g.shape[0]):
+            for i in range(g.shape[1]):  # exp: a power of two, and a polynomial for the rest, to about 1e-7
+                t = min(max(g[j, i] / max(weight[j, i], np.float32(1e-6)) * np.float32(-1.4426950408889634), np.float32(-120)),
+                        np.float32(120))
+                n = np.floor(t + np.float32(0.5))
+                r = (t - n) * np.float32(0.6931471805599453)
+                q = np.float32(1 / 120) + r * np.float32(1 / 720)
+                q = np.float32(1 / 24) + r * q
+                q = np.float32(1 / 6) + r * q
+                q = np.float32(1) + r * (np.float32(1) + r * (np.float32(0.5) + r * q))
+                m[i] = q * np.int32((np.int32(n) + np.int32(127)) << np.int32(23)).view(np.float32)
+            for i in range(g.shape[1]):
+                new = np.rint(min(max((np.float32(v[j, i]) - background) * m[i] + background, np.float32(1)), np.float32(65535)))
+                out[j, i] = np.uint16(np.int32(new) * np.int32(v[j, i] != 0))
+
+
+def even(block: np.ndarray, strips: list[tuple], background: float) -> np.ndarray:
+    """A block (16 bits) with even light. `strips`: the place of each, and the arguments of `_add_light` from `z` on."""
+    out, block = np.empty(block.shape, block.dtype), np.ascontiguousarray(block)
+    (g, weight), m = np.empty((2, *block.shape[1:]), np.float32), np.empty(block.shape[2], np.float32)
+    for k in range(len(block)):
+        g[:], weight[:] = 0, 0
+        for (sz, sy, sx), (z, *rest) in strips:
+            if sz.start <= k < sz.stop:
+                _add_light(g[sy, sx], weight[sy, sx], z[k - sz.start], *rest)
+        _even(block[k], g, weight, np.float32(background), out[k], m)
+    return out
+
+
+def resample(x: np.ndarray, crop, out: np.ndarray) -> None:
+    """The region `x` (16 bits, thin axis first) at the size `crop`, written to `out` (half precision)."""
+    if x.strides[2] != x.itemsize:  # a yz view: the last axis is the block's second
+        y = np.empty(x.shape, x.dtype)
+        _gather(x, y)
+        x = y
+    line = np.empty(crop[2], np.float32)
+    row = np.empty(x.shape[2], np.float32)
+    ax = [v for n, c in zip(x.shape, crop) for v in _axis(n, c)]
+    sz, sy = x.strides[0] // 2, x.strides[1] // 2
+    # one contiguous row after the other, which the compiler turns into vector instructions
+    flat = np.lib.stride_tricks.as_strided(x, ((x.shape[0] - 1) * sz + (x.shape[1] - 1) * sy + x.shape[2],), (2,))
+    _run(flat, sz, sy, x.shape[2], *ax, tuple(x.shape) == tuple(crop), row, np.empty_like(row), line, out.view(np.uint16))
+
+
+def compile_all() -> None:
+    """Compile once in the parent process, so that forked workers start with the machine code. Arrays that are read-only (a
+    decoded block) or cover a part of the rows are types of their own."""
+    if numba is None:
+        return
+    x = np.ones((4, 4, 4), np.uint16)
+    fixed = np.frombuffer(x.tobytes(), np.uint16).reshape(x.shape)
+    row, plane, half, one = np.zeros(4, np.float32), np.zeros((4, 4), np.float32), np.zeros((4, 2), np.float32), np.float32(1)
+    a = slice(0, 4)
+    for v in (x, fixed):
+        for order in ((0, 1, 2), (2, 0, 1)):
+            resample(np.transpose(v, order), [2, 3, 2], np.zeros((2, 3, 2), np.float16))
+        even(v, [((a, a, a), (row, row, row, plane, plane, one, one, row, row, row, plane)),
+                 ((a, a, slice(0, 2)), (row, row, row, half, half, one, one, row, row, row, half))], 8.0)

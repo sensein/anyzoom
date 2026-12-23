@@ -248,6 +248,12 @@ anyzoom light-table -c configs/pilot.yaml --pin pool/pins/a.json --corrections a
   --source sensein/allineate@<commit> --out even-light.npz
 ```
 
+With `numba` installed (extra `train`), the loader cuts, resamples, and corrects crops with compiled code
+([fast.py](src/anyzoom/data/fast.py)). Without it, it uses torch, and so it always does for blocks that are not uint16. The two
+differ in the rounding of a crop, so runs that are compared with each other should use the same one. `data.loader_code=compiled`
+stops a run that finds no numba, and `data.loader_code=torch` leaves the compiled code out. `run.json` records which one was used,
+and a run that restarts with the other one stops.
+
 ## Intensity augmentation
 
 `src/anyzoom/data/augment.py` changes each crop (on the GPU, with numbers that the loader draws) as an instrument and a

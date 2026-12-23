@@ -1,6 +1,8 @@
 """Pinned shard lists, restarts on another number of GPUs and reproducible sampling (issue 8)."""
 
+import contextlib
 import json
+import multiprocessing
 import os
 import socket
 import subprocess
@@ -11,10 +13,10 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, get_worker_info
 
 from anyzoom.config import DataConfig, GeometryConfig, load_config
-from anyzoom.data import dataset
+from anyzoom.data import dataset, fast
 from anyzoom.data.augment import render
 from anyzoom.data.dataset import PinnedBatches, step_geometries
 from anyzoom.pool.pins import Blocks, write_pin
@@ -105,6 +107,7 @@ def test_reading_ahead_changes_no_sample(pool, monkeypatch, ahead):
 def test_slow_storage_costs_little(pool, monkeypatch):
     read = dataset.read_at
     monkeypatch.setattr(dataset, "read_at", lambda *a: (time.sleep(0.02), read(*a))[1])
+    fast.compile_all()  # once per process, and not what is timed here
 
     def seconds(ahead):
         monkeypatch.setattr(PinnedBatches, "AHEAD", ahead)
@@ -263,3 +266,30 @@ def test_batches_arrive_on_the_gpu(pool):
     for a, b in zip(want, got):
         assert b["image"].device.type == "cuda" and torch.equal(a["image"], b["image"].cpu())
         assert torch.equal(a["augment"], b["augment"]) and torch.equal(a["block"], b["block"])
+
+
+def _train_on(root, device: str, dies: bool) -> None:
+    """Takes all batches in a process of its own, because torch may report a dead worker at any moment afterwards."""
+    if dies:
+        part = PinnedBatches._part
+
+        def _part(self, name, step, *rest):
+            if step == 9 and get_worker_info().id == 1:
+                os._exit(1)  # as if killed for its memory
+            return part(self, name, step, *rest)
+        PinnedBatches._part = _part
+    multiprocessing.set_start_method("fork", force=True)  # so that the workers have the change above
+    with contextlib.closing(loop.Batches(_dataset(root, start_step=0, steps=40), 2, torch.device(device))) as it:
+        n = len(list(it))
+    os._exit(0 if n == 40 else 3)
+
+
+@pytest.mark.parametrize("dies", [False, True])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="needs a GPU"))])
+def test_a_dead_worker_ends_the_training(pool, device, dies):
+    p = multiprocessing.get_context("spawn").Process(target=_train_on, args=(pool, device, dies))
+    p.start()
+    p.join(120)
+    assert p.exitcode == (1 if dies else 0)  # 1: an error that nothing caught; None: it hangs
+

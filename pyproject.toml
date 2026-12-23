@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Training needs torch: `uv sync --extra train`. The PyPI Linux wheel bundles CUDA and runs on ORCD's L40S, H100 and H200.
-train = ["torch>=2.6"]
+train = ["torch>=2.6", "numba>=0.61"]
 # `anyzoom convert`: nibabel (MIT).
 nifti = ["nibabel>=5"]
 # `anyzoom export`: onnx (Apache-2.0), onnxscript (MIT) and onnxruntime (MIT).
