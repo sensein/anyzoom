@@ -8,8 +8,9 @@ import pytest
 pytest.importorskip("scipy")
 pytest.importorskip("PIL")
 
-from anyzoom.label import annotator, place, run, tools
+from anyzoom.label import annotator, place, review_set, run, tools
 from anyzoom.label.tools import Crop
+from anyzoom.structures.outline import fill_polygon
 
 rng = np.random.default_rng(0)
 
@@ -78,6 +79,38 @@ def test_vessels_need_length_and_specks_are_left_out():
     v[5:7, 10:12, 10:12] = 1500
     r = tools.vessels(Crop(v, (5.0, 5.0, 5.0), "lightsheet", "LEC"), min_length_um=80)
     assert (r.labels[11:13, 30:32, 10:50] > 0).mean() > 0.9 and not r.labels[5:7, 10:12, 10:12].any()
+
+
+def test_a_hollow_vessel_comes_out_whole_and_a_thin_one_is_not_wide():
+    v = np.full((30, 80, 80), 200.0) + rng.normal(0, 4, (30, 80, 80))
+    y, x = np.indices((80, 80))
+    r = np.hypot(y - 30, x - 30)
+    v[:, (r > 9) & (r < 12)] = 1500  # a wall of 120 um across, seen from its end, around a dark inside
+    v[14:16, 70:72, 5:75] = 1500  # 10 um
+    got = tools.vessels(Crop(v, (5.0, 5.0, 5.0), "lightsheet", "LEC"), min_length_um=80)
+    assert got.names[2] == "wide_vessel" and (got.labels[15][r < 11] == 2).mean() > 0.95
+    assert (got.labels[14:16, 70:72, 10:70] == 1).mean() > 0.9
+    walls = tools.vessels(Crop(v, (5.0, 5.0, 5.0), "lightsheet", "LEC"), min_length_um=80, wide_um=0)
+    assert not walls.labels[15][r < 6].any()
+
+
+def test_a_dim_strip_is_named_in_the_notes():
+    v = cells_image((8, 200, 120), 500, 4.0)
+    v[:, 100:150] = 100 + 0.2 * (v[:, 100:150] - 100) + 60
+    c = Crop(v, (2.5, 2.5, 2.5), "lightsheet", "YO")
+    ((a, b),) = tools.dim_rows(c)
+    assert abs(a - 100) < 15 and abs(b - 150) < 15
+    assert "missed there" in tools.cells(c, diameter_um=10.0).notes[0]
+    assert tools.dim_rows(Crop(cells_image((8, 200, 120), 500, 4.0), (2.5, 2.5, 2.5), "lightsheet", "YO")) == []
+
+
+def test_a_local_threshold_finds_cells_beside_a_noisy_part():
+    v = cells_image((12, 120, 120), 60, 4.0)
+    v[:, :, 60:] += rng.normal(0, 150, (12, 120, 60))
+    c = Crop(v, (2.5, 2.5, 2.5), "lightsheet", "YO")
+    all_, own = (tools.cells(c, diameter_um=10.0, k=6.0, local_um=q).labels for q in (0.0, 40.0))
+    false = [len(np.unique(q[:, :, 65:])) for q in (all_, own)]
+    assert false[1] < false[0]
 
 
 def test_drawn_shapes_become_labels_on_their_planes():
@@ -475,3 +508,49 @@ def test_places_in_the_image_and_on_the_screen_are_inverse():
     assert np.allclose(a.to_image(a.to_screen(p)), p)
     assert np.allclose(a.to_screen([[200 * 3.6, 300 * 2.5]]), [[640, 400]])
     assert np.allclose(a.to_screen([[205 * 3.6, 300 * 2.5]]), [[640, 401]])
+
+
+def test_outlines_of_a_mask_give_the_mask_back_with_its_holes():
+    m = np.zeros((40, 50), bool)
+    m[5:30, 5:40], m[12:20, 12:20], m[15:17, 15:17], m[30:34, 40:44] = (
+        True,
+        False,
+        True,
+        True,
+    )  # a hole, an island, a corner that touches
+    rings = review_set.rings_of(m, (2.0, 3.0), (100.0, 200.0), tolerance=0, least=1)
+    back = np.zeros(m.shape, bool)
+    for r in rings:
+        back ^= fill_polygon((np.array(r) - (100, 200)) / (2, 3) - 0.5, m.shape)
+    assert (back == m).all()
+    assert min(p[0] for r in rings for p in r) == 100 + 5 * 2 and max(p[1] for r in rings for p in r) == 200 + 44 * 3
+    y, x = np.indices((200, 200))
+    disk = np.hypot(y - 100, x - 100) < 80
+    (ring,) = review_set.rings_of(disk, (1.0, 1.0), tolerance=0.6)
+    assert len(ring) < 80 and (fill_polygon(np.array(ring) - 0.5, disk.shape) == disk).mean() > 0.99
+
+
+def test_a_review_set_keeps_the_makers_notes_apart(tmp_path):
+    r = review_set.ReviewSet(
+        "x", "Pilot", "not checked", "2026-12-23T00:00:00Z", makers={"m1": {"kind": "software", "name": "program"}}
+    )
+    name = "sub-MITU01/ses-20211109h17m54s46/micr/sub-MITU01_ses-20211109h17m54s46_sample-{}_stain-YO_run-1_SPIM.ome.zarr"
+    r.slab("a", "Slab 105", name.format(105), {"YO": [OPEN]}, (2.5, 3.6, 2.5))
+    with pytest.raises(PermissionError):
+        r.slab("b", "Slab 156", name.format(156), {"YO": [HELD]}, (2.5, 3.6, 2.5))
+    r.place("4", "a", 2834.7, (10, 20), (30, 40), stain="YO")
+    one = {
+        "made": "2026-12-23T00:00:00Z",
+        "made_with": "hand",
+        "shapes": [review_set.shape(2834.7, [[[0, 0], [0, 9], [9, 9]]], (2800, 2900))],
+    }
+    term = review_set.label_of("hippocampus fimbria", "UBERON:0002310", "2026-11-13")
+    r.structure("4-1", "4", term, "m1", "drawn", [one, one], "#ff0000", confidence=0.6, doubts="torn")
+    for wrong in ({"id": "4-1", "place": "4"}, {"id": "4-2", "place": "9"}, {"id": "4-2", "place": "4", "maker": "m2"}):
+        with pytest.raises(ValueError):
+            r.structure(**{"label": term, "maker": "m1", "origin": "drawn", "versions": [one], "color": "#ff0000", **wrong})
+    d = json.loads(r.write(tmp_path / "set.json").read_text())
+    s = d["structures"][0]
+    assert [v["version"] for v in s["versions"]] == [1, 2] and s["label"]["iri"].endswith("UBERON_0002310")
+    assert "confidence" not in json.dumps(d["structures"]) and d["hidden"]["4-1"] == {"confidence": 0.6, "doubts": "torn"}
+    assert d["places"][0]["title"] == "Place 4" and d["images"]["a"]["sample"] == "105"

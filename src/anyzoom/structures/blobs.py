@@ -5,11 +5,13 @@ from __future__ import annotations
 import numpy as np
 
 
-def detect_blobs(image: np.ndarray, sigma_vox, k: float = 6.0, valid: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+def detect_blobs(image: np.ndarray, sigma_vox, k: float = 6.0, valid: np.ndarray | None = None,
+                 local_vox: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     """Centres (n, 3) and strengths of bright blobs of about `sigma_vox` (standard deviation per axis, in voxels).
 
     The response is the Laplacian of a Gaussian, scaled per axis, over its robust noise in slabs along the first axis, so that
-    a brighter or noisier depth does not set the threshold for the others.
+    a brighter or noisier depth does not set the threshold for the others. With `local_vox` the noise is also followed within the
+    plane, as the spread in a Gaussian neighborhood of that size, so that a dim strip gets a threshold of its own.
     """
     from scipy.ndimage import gaussian_filter, maximum_filter
 
@@ -27,6 +29,12 @@ def detect_blobs(image: np.ndarray, sigma_vox, k: float = 6.0, valid: np.ndarray
         if ref.size:
             med = np.median(ref)
             out[z:z + step] = (x - med) / (1.4826 * np.median(np.abs(ref - med)) + 1e-9)
+    if local_vox:
+        w = np.ones_like(out) if valid is None else valid.astype(np.float32)
+        near = [0.0, local_vox, local_vox]
+        spread = gaussian_filter(np.minimum(np.abs(out), 3.0) * w, near) / np.maximum(gaussian_filter(w, near), 1e-3)
+        ref = float(np.median(spread if valid is None else spread[valid]))
+        out = out / np.clip(spread / ref, 0.25, 4.0)
     size = [2 * int(round(1.5 * s)) + 1 if n > 1 else 1 for s, n in zip(sigma_vox, image.shape)]
     peak = (out == maximum_filter(out, size=size)) & (out > k)
     if valid is not None:

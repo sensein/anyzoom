@@ -52,16 +52,30 @@ Write your own rating before anyone answers, and keep it back.
 - A correction of uneven light can create false structures. Check the raw image.
 - Never open what `configs/heldout.yaml` lists. The command refuses it.
 
+## What the first pilot taught
+
+These came from looking again at 8 crops in the full image. Each one changed a label.
+
+- **Check every border in a second stain and in a wider view before you hand it over.** NeuN showed at once that "layers V and VI" in YOYO ran 1 mm into white matter, where YOYO alone looks the same.
+- **Take a crop wide enough to hold the whole structure:** for layers the full depth of the cortex and the white matter below, for a gyrus the whole gyrus. A piece of gray matter that seemed to be something of its own was the inner layer of the cortex around it.
+- **Look for the lining, not for the gap.** A ventricle is lined by ependyma, a thin line of cells in YOYO. An empty space without it may be a fissure or a tear.
+- **Follow a doubtful body through the neighboring planes, a few mm each way.** Two nuclei that touch in one plane are apart in another. A bright patch can be a sheet cut flat.
+- **In a fold, draw every border.** Around the bottom of a sulcus layers do not keep a fixed share of the depth, and the model of equal volume did not repair that here.
+- **A dim strip hides cells.** `cells` names such rows. What is missing there is unknown, not absent.
+
 ## Showing it to a person
 
 A person judges with the full image at all levels around the structure, not with a picture of a crop. Give a link that opens a viewer at the place, with every stain, the
 neighboring planes and the outlines as layers that can be turned off. Neuroglancer and allineate take outlines in the link itself, after the `#`, so that nothing has to be hosted or
-published. For cells and capillaries, draw those near the middle plane in a part of the crop, and say so in the name of the layer. Look at your own labels there first: in 4 of 54
-structures of the first pilot the wider view or another stain changed my mind.
+published. For cells and capillaries, draw those near the middle plane in a part of the crop, and say so in the name of the layer. Look at your own labels there first.
+
+For a person who knows the anatomy, write a review set for allineate with `anyzoom.label.review_set`: places, outlines with their versions, names with ontology ids, and what you think of
+your own label in a part that stays hidden until the person has answered. Few structures at a place, the stain that shows them best first, neutral titles.
+
 
 ## Tools and what happened in the first 8 crops
 
-One specimen for each kind of image. The Dice values are agreement between my outline and a tool, in one plane. They are no accuracy, and no person has answered yet.
+One specimen for each kind of image. The Dice values are agreement between my outline and a tool, in one plane. They are no accuracy. One person looked through the crops: the outlines looked reasonable to that person, and the names were not reviewed by an anatomist.
 
 | Group | Tool | Agreement, or my own reading | Does not work |
 | ----- | ---- | ---------------------------- | ------------- |
@@ -70,6 +84,6 @@ One specimen for each kind of image. The Dice values are agreement between my ou
 | Regions | SynthSeg on the MRI, carried by the slab matrix | says what to look for | as a label. Hippocampus in slab 105: Dice 0.66, and the centers of the two outlines are 3.7 mm apart in this plane, which is no error of the border |
 | Hippocampus | outline by hand in allineate | granule layer, hilus, CA3 and CA2, fimbria | CA1 against subiculum; a threshold for the granule layer (Dice 0.43) |
 | Deep nuclei | outline by eye; SynthSeg | thalamus (Dice 0.83), putamen (0.59); claustrum in HiP-CT by eye only | SynthSeg on caudate (0.12) and pallidum (0) in this plane |
-| Cells | `cells`, `cellpose_sam` | NeuN at 2.6 um: 95 % of the one have a cell of the other within 8 um, 84 % the other way | outlines at 5 um; dim bands of a strip; dim cells; cells darker than their surroundings |
-| Vessels | `vessels` | all voxels found at 20 um lie on a vessel found at 5 um (by chance: 45 %) | hollow vessels come out as two walls; pieces along the depth |
+| Cells | `cells`, `cellpose_sam` | NeuN at 2.6 um: 95 % of the one have a cell of the other within 8 um, 84 % the other way | outlines at 5 um; dim bands of a strip (a local threshold finds 19 % of the usual number in place of 9 %); dim cells; cells darker than their surroundings |
+| Vessels | `vessels` | all voxels found at 20 um lie on a vessel found at 5 um (by chance: 45 %) | thin vessels in pieces along the depth: joining them by direction did not help. Wide and hollow vessels now come out whole in three crops, by eye |
 | Artifacts | by hand | strip edges, tears | `strips` marked half of the rows in one crop |
