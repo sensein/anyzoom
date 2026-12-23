@@ -16,7 +16,7 @@ from pathlib import Path
 from .cache import http
 from .config import Config, config_from_dict
 from .evalsets import load_sets
-from .heldout import HeldOut
+from .heldout import DEVELOPMENT, HeldOut
 from .pool.pins import file_sha256
 from .sources.dandi import S3_BASE
 from .train.card import stability
@@ -154,7 +154,10 @@ def card(rd: Path, results: list[dict], cite=citation) -> str:
               f"None of these entered training, tuning, or the choice of a model (`configs/heldout.yaml`, SHA-256 "
               f"`{run['heldout_sha256'][:12]}`"
               + (")." if held.sha256 == run["heldout_sha256"] else "; the list below is a later one)."), "",
-              *_table(["Dandiset", "Specimen", "Extent"], sorted({(e.dandiset, e.donor or e.id, e.unit) for e in held.entries})),
+              *_table(["Dandiset", "Specimen", "Extent"], sorted({(e.dandiset, e.donor or e.id, e.unit) for e in held.entries
+                                                                       if e.id != DEVELOPMENT})),
+              *(f"Development donors, not in the training data, on whose labels settings could be compared: {e.donor} "
+                f"(DANDI:{e.dandiset}). They are no test of new donors.\n" for e in held.entries if e.id == DEVELOPMENT),
               "## Results", ""]
     for name in sorted({r["set"] for r in results}):
         text = report([r for r in results if r["set"] == name])

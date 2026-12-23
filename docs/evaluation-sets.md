@@ -10,6 +10,7 @@ unknown origin is reported as **agreement**, because the labels can be wrong in 
 | --- | --- | --- | --- | --- | --- | --- |
 | `subcortical_nuclei` | diffusion MRI, 0.4 mm, b=4000 mean divided by b=0 | ten subcortical nuclei | Ha1, Hb1 | CC-BY-4.0 | people (accuracy) | see below |
 | `cortical_layers` | FLASH MRI, 0.12 to 0.15 mm, a block around Brodmann areas 44 and 45 | white matter, infragranular and supragranular layers | 12: HCPA1, I38, I41, I46, I48, I52, I53, I58 to I62 | CC-BY-4.0 | people, with a program in between (accuracy) | counted for I46: 3.5, 3.5, and 2.9 cm3 |
+| `development_layers` | as `cortical_layers` | as `cortical_layers` | 4: I55, I63, I64, EXC022 | CC-BY-4.0 | people, with a program in between (accuracy) | for the choice of settings only, never a result about new donors |
 | `oct_vessels` | serial-sectioning OCT, 20 um | vessels | I46, one block of 6 mm | CC-BY-4.0 | people (accuracy) | 256,745 voxels (2.05 mm3) |
 | `uct_axons` | micro-CT, 0.36 um | axon segments | Hb1, one trim of 0.7 mm | CC-BY-4.0 | program (agreement) | 1,138 segments, 45 mm in total |
 | `hipct_fibers` | HiP-CT, 0.86 um | white-matter fibers | Hb1, internal capsule | CC-BY-4.0 | not stated (agreement) | not counted; 20 % of the voxels in one place |
@@ -40,6 +41,9 @@ White matter, infragranular layers, and supragranular layers in I46. Outside the
   outside the block are not counted. Large vessels in the sulci are inside the supragranular label. Six of the 18 labeled
   specimens are left out: KC001 is donor MITU01 of DANDI:000108, which is in the pretraining pool, and on I55, I57, I63, I64 and
   EXC022 the label agent calibrates its method (issue 56).
+- **`development_layers`** holds the four of these whose labels are areas. Settings of the pretraining and of the test with three inputs
+  are chosen on them (`docs/pilot-analysis.md`). Code that tunes a method opens them through `HeldOut.for_development`, which refuses
+  all other donors; for pretraining they are held out like the rest.
 
 - **`subcortical_nuclei`** covers deep structures that no other set has. With two donors a model can be adapted
   on one and tested on the other, in both directions. An interval over donors is not possible. The published paper lists ten
