@@ -115,9 +115,9 @@ def test_training_blocks_are_scored_against_the_validation(tmp_path, capsys):
     rd = loop.run_dir(load_config(str(tmp_path / "c.yaml")))
     seen, losses = [], transfer._losses
 
-    def noted(cfg, model, device, root, crops, *a):
+    def noted(cfg, model, device, root, crops, *a, **k):
         seen.append(crops)
-        return losses(cfg, model, device, root, crops, *a)
+        return losses(cfg, model, device, root, crops, *a, **k)
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(transfer, "_losses", noted)
         for _ in range(2):

@@ -466,6 +466,22 @@ def cmd_overfit(args) -> int:
     return 0
 
 
+def cmd_distorted(args) -> int:
+    from pathlib import Path
+
+    import torch
+    import yaml
+
+    from .transfer import score_distorted, table
+    distort, results = yaml.safe_load(Path(args.distort).read_text())["data"]["distort"], []
+    for run in map(Path, args.runs):
+        results.append(score_distorted(run, distort, args.device or ("cuda" if torch.cuda.is_available() else "cpu")))
+        with open(run / "distorted.jsonl", "a") as f:
+            f.write(json.dumps(results[-1]) + "\n")
+    print(table(results, name="distorted"))
+    return 0
+
+
 def cmd_pin(args) -> int:
     from pathlib import Path
 
@@ -741,6 +757,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dice", type=float, help="change of the probe's mean Dice on the development donors, if it can be used")
     s.add_argument("--name", default="Setting", help="name of the setting in the text")
     s.set_defaults(fn=cmd_compare)
+    s = sub.add_parser("distorted", help="loss of the newest checkpoint on distorted copies of the validation crops, against the "
+                       "crops themselves")
+    s.add_argument("runs", nargs="+", help="run directories; each gets a line in distorted.jsonl")
+    s.add_argument("--distort", default="configs/distort.yaml", help="the strengths, the same for all runs that are compared")
+    s.add_argument("--device", default="", help="cuda or cpu (default: cuda if there is one)")
+    s.set_defaults(fn=cmd_distorted)
     add("sampling", cmd_sampling, help="how often the blocks of a pinned list are used, by dataset and voxel size")
     s = add("check-pool", cmd_check_pool, help="count the blocks that `pin --check` would leave out")
     s.add_argument("--shards", type=int, default=0, help="number of newest shards to read (default: all)")

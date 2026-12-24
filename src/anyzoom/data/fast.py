@@ -2,8 +2,9 @@
 
 `resample` reads the 16-bit block and writes the crop in half precision to where it is wanted, in one pass over the rows it needs.
 It computes what `dataset.crop_block` does with `F.interpolate` (linear on every axis, `align_corners=False`, voxels without data
-left out); the two agree to the rounding of half precision. `even` does what `sources.light` does for a block, to one count
-(tests/test_fast.py). Without numba, or with ANYZOOM_NUMBA=0, the loader uses the torch code.
+left out); the two agree to the rounding of half precision. `warp` does the same for a distorted crop (data/distort.py). `even`
+does what `sources.light` does for a block, to one count (tests/test_fast.py). Without numba, or with ANYZOOM_NUMBA=0, the loader
+uses the torch code.
 """
 
 from __future__ import annotations
@@ -175,6 +176,121 @@ def resample(x: np.ndarray, crop, out: np.ndarray, base: float = 0.0) -> None:
          out.view(np.uint16))
 
 
+if numba is not None:
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _along(p, q, first, every, out):
+        """A line between two points of the lattice, for up to `every` voxels from `first` on."""
+        d = (q - p) / np.float32(every)
+        for i in range(first, min(first + every, out.shape[0])):
+            out[i] = p + d * np.float32(np.int32(i - first))
+
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _read(flat, step, size, at, place, raw, out, share):
+        """The means of the eight voxels around the points `at` (3, n), without those that hold no data (0), and their shares."""
+        one, n = np.float32(1), at.shape[1]
+        place[:] = 0
+        for ax in range(3):  # `at` becomes the weight of the second voxel along each axis
+            top, last, by = np.float32(size[ax] - 1), np.int32(max(size[ax] - 2, 0)), np.int32(step[ax])
+            v = at[ax]
+            for i in range(n):
+                t = min(max(v[i], np.float32(0)), top)
+                k = min(np.int32(t), last)
+                v[i] = t - np.float32(k)
+                place[i] += k * by
+        dz, dy, dx = (step[0] if size[0] > 1 else 0), (step[1] if size[1] > 1 else 0), (step[2] if size[2] > 1 else 0)
+        for i in range(n):
+            p = np.int64(place[i])
+            raw[0, i], raw[1, i], raw[2, i], raw[3, i] = flat[p], flat[p + dx], flat[p + dy], flat[p + dy + dx]
+            p += dz
+            raw[4, i], raw[5, i], raw[6, i], raw[7, i] = flat[p], flat[p + dx], flat[p + dy], flat[p + dy + dx]
+        a, b, c, d, e, f, g, h = raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]
+        ws, vs, us = at[0], at[1], at[2]
+        least = np.uint16(65535)
+        for i in range(n):
+            least = min(least, a[i], b[i], c[i], d[i], e[i], f[i], g[i], h[i])
+        for i in range(n):
+            w, v, u = ws[i], vs[i], us[i]
+            near = ((np.float32(a[i]) * (one - u) + np.float32(b[i]) * u) * (one - v)
+                    + (np.float32(c[i]) * (one - u) + np.float32(d[i]) * u) * v)
+            far = ((np.float32(e[i]) * (one - u) + np.float32(f[i]) * u) * (one - v)
+                   + (np.float32(g[i]) * (one - u) + np.float32(h[i]) * u) * v)
+            out[i] = near * (one - w) + far * w
+        if least:
+            share[:] = one
+            return
+        for i in range(n):
+            w, v, u = ws[i], vs[i], us[i]
+            near = ((np.float32(a[i] != 0) * (one - u) + np.float32(b[i] != 0) * u) * (one - v)
+                    + (np.float32(c[i] != 0) * (one - u) + np.float32(d[i] != 0) * u) * v)
+            far = ((np.float32(e[i] != 0) * (one - u) + np.float32(f[i] != 0) * u) * (one - v)
+                   + (np.float32(g[i] != 0) * (one - u) + np.float32(h[i] != 0) * u) * v)
+            share[i] = near * (one - w) + far * w
+
+    @numba.njit(cache=False, nogil=True, fastmath={"contract"}, boundscheck=False)
+    def _bend(flat, step, size, lattice, every, kind, base, out):
+        one, zero, half = np.float32(1), np.float32(0), np.float32(0.5)
+        channels, mz, my, mx = lattice.shape
+        n = out.shape[2]
+        row, place, raw = np.empty((channels, n), np.float32), np.empty(n, np.int32), np.empty((8, n), np.uint16)
+        line, share = np.empty(n, np.float32), np.empty(n, np.float32)
+        other, has = np.empty(n, np.float32), np.empty(n, np.float32)
+        for k in range(out.shape[0]):
+            k0, tz = k // every, np.float32(k % every) / np.float32(every)
+            k1 = min(k0 + 1, mz - 1)
+            for j in range(out.shape[1]):
+                j0, ty = j // every, np.float32(j % every) / np.float32(every)
+                j1 = min(j0 + 1, my - 1)
+                for c in range(channels):
+                    q = zero
+                    for m in range(mx):
+                        a = lattice[c, k0, j0, m] + (lattice[c, k1, j0, m] - lattice[c, k0, j0, m]) * tz
+                        b = lattice[c, k0, j1, m] + (lattice[c, k1, j1, m] - lattice[c, k0, j1, m]) * tz
+                        p, q = q, a + (b - a) * ty
+                        if m:
+                            _along(p, q, (m - 1) * every, every, row[c])
+                    if (mx - 1) * every < n:
+                        _along(q, q, (mx - 1) * every, every, row[c])
+                first = last = True  # whether the row shows each of the two branches
+                if channels > 3:
+                    first, last = False, False
+                    s, torn = row[6], row[7]
+                    for i in range(n):  # the two numbers of `distort.Field.shares` become the weights of branch A and B
+                        if kind == 1:
+                            r, keep = min(max(s[i] + half, zero), one), np.float32(torn[i] >= 0)
+                            wb = r * r * (np.float32(3) - np.float32(2) * r)
+                            s[i], torn[i] = (one - wb) * keep, wb * keep
+                        else:
+                            wa = np.float32(s[i] < 0)
+                            s[i], torn[i] = wa, (one - wa) * np.float32(torn[i] >= 0)
+                        first |= s[i] > 0
+                        last |= torn[i] > 0
+                line[:] = 0
+                share[:] = 0
+                if first:
+                    _read(flat, step, size, row[:3], place, raw, line, share)
+                if channels > 3:
+                    for i in range(n):
+                        line[i] *= s[i]
+                        share[i] *= s[i]
+                    if last:
+                        _read(flat, step, size, row[3:6], place, raw, other, has)
+                        for i in range(n):
+                            line[i] += other[i] * torn[i]
+                            share[i] += has[i] * torn[i]
+                for i in range(n):
+                    line[i] = line[i] / share[i] if share[i] > half else zero
+                if base:
+                    _lower(line, base)
+                _to_half(line, out[k, j])
+
+
+def warp(x: np.ndarray, lattice: np.ndarray, every: int, kind: int, out: np.ndarray, base: float = 0.0) -> None:
+    """The crop that `distort.Field.lattice` shows of the block `x` (16 bits, thin axis first), as `resample` writes it."""
+    step = np.array(x.strides) // 2
+    flat = np.lib.stride_tricks.as_strided(x, (int((np.array(x.shape) - 1) @ step) + 1,), (2,))
+    _bend(flat, step, np.array(x.shape), lattice, every, kind, np.float32(base), out.view(np.uint16))
+
+
 def compile_all() -> None:
     """Compile once in the parent process, so that forked workers start with the machine code. Arrays that are read-only (a
     decoded block) or cover a part of the rows are types of their own."""
@@ -187,5 +303,6 @@ def compile_all() -> None:
     for v in (x, fixed):
         for order in ((0, 1, 2), (2, 0, 1)):
             resample(np.transpose(v, order), [2, 3, 2], np.zeros((2, 3, 2), np.float16))
+            warp(np.transpose(v, order), np.zeros((8, 1, 1, 1), np.float32), 8, 0, np.zeros((1, 2, 2), np.float16))
         even(v, [((a, a, a), (row, row, row, plane, plane, one, one, row, row, row, plane)),
                  ((a, a, slice(0, 2)), (row, row, row, half, half, one, one, row, row, row, half))], 8.0)

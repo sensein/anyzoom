@@ -21,7 +21,7 @@ import json
 import math
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +30,7 @@ import yaml
 from torch import nn
 
 from .config import Config, expand_env
+from .data import distort
 from .data.augment import draw, render
 from .data.dataset import ORIENTATIONS
 from .evalsets import View, Volume
@@ -82,6 +83,9 @@ class Plan:
     validation_views: int = 16
     test_views: int = 0  # 0: all that hold labels
     seed_of_views: int = 0
+    # `data.distort` for the views that are trained on, the same for all arms: image and labels get the same distortion. Given as
+    # a file, such as configs/distort.yaml, on the command line. Empty: none. No mirroring if a class has a side.
+    distort: dict = field(default_factory=dict)
 
 
 # ----- donors, units and draws
@@ -246,17 +250,46 @@ class Views:
             start.append(min(max(o, 0), n - c) if n >= c else (n - c) // 2)
         return volume, start, thin
 
+    def bent(self, v: int, start, thin: int, only: list[Unit] | None, cfg: dict,
+             seed: int) -> tuple[View, np.ndarray, tuple | None]:
+        """`cut`, distorted by `cfg` (`data.distort`), and the place of a strip joint for `augment.draw`. Image and labels are
+        read with a margin of half a crop around them and get the same field, labels by nearest neighbor. Voxels in a gap are not
+        known. The voxel size is the mean over the crop."""
+        plan, order = self.plan, ORIENTATIONS["zyx"[thin]]
+        pad = [(c + 1) // 2 if c > 1 else 8 for c in plan.crop]  # thin axis first
+        wide = replace(plan, crop=tuple(c + 2 * p for c, p in zip(plan.crop, pad)))
+        views = copy.copy(self)
+        views.plan = wide
+        w, known = views.cut(v, [s - pad[order.index(i)] for i, s in enumerate(start)], thin, only)
+        s = self.volumes[v].set
+        voxel = np.array(w.voxel_um)
+        f = distort.draw(cfg, w.image.shape, voxel, plan.crop, 1.0, (np.array(pad) + np.array(plan.crop) / 2) * voxel, s.modality,
+                         order, np.random.default_rng([seed, 5]), mirror=not distort.sided(self.ontology.names))
+        if f is None:
+            return *self.cut(v, start, thin, only), None
+
+        def bend(x: np.ndarray, **kw) -> np.ndarray:
+            return distort.warp(torch.from_numpy(np.ascontiguousarray(x)), f, **kw).numpy()
+        image = bend(w.image.astype(np.float32))
+        known = bend(known, nearest=True, blank=False)
+        origin = np.array(w.origin_um) + f.centre - (np.array(plan.crop) / 2) * f.spacing + (f.spacing - voxel) / 2
+        out = View(image, bend(w.labels, nearest=True), known, tuple(f.voxel_um().tolist()), tuple(origin.tolist()), w.specimen,
+                   w.level, None if w.instances is None else bend(w.instances, nearest=True))
+        return out, known, f.seam()
+
     def batch(self, places: list[tuple[int, list[int], int]], only: list[Unit] | None, seeds: list[int], augment: dict,
-              device) -> tuple[dict, torch.Tensor, torch.Tensor | None, list[View]]:
-        """The input of a model, the labels for `label_loss`, the object densities for sets of objects, and the views."""
+              device, distorted: dict | None = None) -> tuple[dict, torch.Tensor, torch.Tensor | None, list[View]]:
+        """The input of a model, the labels for `label_loss`, the object densities for sets of objects, and the views. With
+        `distorted` (`data.distort`) image and labels are distorted alike."""
         views, params, images, labels, dens = [], [], [], [], []
         for (v, start, thin), seed in zip(places, seeds):
             mine = [u for u in only if u.volume == v] if only is not None else None
-            w, known = self.cut(v, start, thin, mine)
+            w, known, seam = (self.bent(v, start, thin, mine, distorted, seed) if distorted else
+                              (*self.cut(v, start, thin, mine), None))
             x = torch.from_numpy(np.ascontiguousarray(w.image).astype(np.float32))
             images.append(x)
             params.append(draw(x, self.volumes[v].set.modality, augment, np.random.default_rng(seed), w.level, self._stats(v),
-                               self.cfg.data.normalization))
+                               self.cfg.data.normalization, seam=seam))
             y = np.where(w.labels > 0, w.labels - 1, BACKGROUND)
             labels.append(np.where(known, y, UNKNOWN))
             views.append(w)
@@ -418,7 +451,8 @@ def fit(make: Callable[[], Segmenter], views: Views, chosen: list[int], held: li
             rng = np.random.default_rng(_seed("crops", seed, step))  # the same crops for every arm and learning rate
             places = [views.random(chosen, rng) for _ in range(plan.batch)]
             seeds = [int(rng.integers(2**63)) for _ in places]
-            g, labels, dens, _ = views.batch(places, only, seeds, {**views.cfg.data.augment, **KEEP}, device)
+            g, labels, dens, _ = views.batch(places, only, seeds, {**views.cfg.data.augment, **KEEP}, device,
+                                             plan.distort)
             with torch.autocast(device.type, torch.bfloat16, enabled=device.type == "cuda"):
                 out = model(g)
             loss, _ = label_loss(out, labels, [views.ontology.names] * len(places), views.ontology, density=dens)
@@ -528,6 +562,9 @@ def plan_from(items: list[str]) -> Plan:
         value = yaml.safe_load(value)
         if key not in Plan.__dataclass_fields__ or value is None:
             raise ValueError(f"{item}: a plan has the fields {list(Plan.__dataclass_fields__)}")
+        if key == "distort" and isinstance(value, str):
+            value = yaml.safe_load(Path(value).read_text())["data"]["distort"]
+            distort.check(value)
         given[key] = tuple(float(x) if key == "learning_rates" else x for x in value) if isinstance(value, list) else value
     plan = Plan(**given)
     if plan.unit not in ("section", "acquisition") or plan.head not in ("query", "linear"):

@@ -7,6 +7,8 @@ The result is reported and never used to choose a setting.
 
 `anyzoom overfit` makes the same comparison between blocks that the run trains on and the validation crops, both shown without
 augmentation. A loss that is lower on the training blocks, by more and more, means that the run learns these blocks by heart.
+
+`anyzoom distorted` compares the validation crops with a distorted copy of them (data/distort.py), which is the same for all runs.
 """
 
 from __future__ import annotations
@@ -108,10 +110,12 @@ def _load(rd: Path, device: str) -> tuple[Config, torch.nn.Module, int]:
     return cfg, model.to(device), step
 
 
-def _losses(cfg: Config, model, device: str, root: Path, crops: list[dict], heldout: HeldOut | None = None):
+def _losses(cfg: Config, model, device: str, root: Path, crops: list[dict], heldout: HeldOut | None = None,
+            distorted: dict | None = None):
     """For each mask ratio the (cell, loss) of every crop, and the crops that fit the run."""
     from .train.loop import inputs
-    fixed = FixedCrops(root, crops, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses, heldout)
+    fixed = FixedCrops(root, crops, cfg.data, cfg.model.modalities, cfg.model.markers, cfg.sources.allowed_licenses, heldout,
+                       distorted=distorted)
     if not fixed.crops:
         raise ValueError(f"{root}: no crop fits this run")
     loss, ok = fixed.losses(model, lambda b: inputs(b, device), lambda: torch.autocast(
@@ -120,10 +124,10 @@ def _losses(cfg: Config, model, device: str, root: Path, crops: list[dict], held
             for r in range(len(RATIOS))], fixed.crops
 
 
-def _validation(cfg: Config, model, device: str):
+def _validation(cfg: Config, model, device: str, distorted: dict | None = None):
     from .config import resolve_path
     return _losses(cfg, model, device, Layout.from_config(cfg).pool,
-                   json.loads(resolve_path(cfg.data.shard_list).read_text()).get("validation", []))[0]
+                   json.loads(resolve_path(cfg.data.shard_list).read_text()).get("validation", []), distorted=distorted)[0]
 
 
 def score(rd: Path, device: str = "cpu", crops: Path | None = None) -> dict:
@@ -157,6 +161,22 @@ def score_training(rd: Path, device: str = "cpu", count: int = 2000) -> dict:
     found, _ = _losses(cfg, model, device, pool, chosen)
     return {"run": rd.name, "step": step, "samples": step * cfg.train.global_batch, "shard_list_sha256": file_sha256(listed),
             "ratios": {str(r): compare(a, b, name="training") for r, a, b in zip(RATIOS, found, _validation(cfg, model, device))}}
+
+
+def score_distorted(rd: Path, distort: dict, device: str = "cpu") -> dict:
+    """The validation crops distorted by `distort`, the content of `data.distort`, against the same crops without distortion, for
+    the newest checkpoint of `rd`. The distortion of a crop depends on its number in the list alone."""
+    from .config import resolve_path
+    from .data.distort import check
+    from .pool.pins import file_sha256
+    if not distort:
+        raise ValueError("needs a config with data.distort, such as configs/distort.yaml")
+    check(distort)
+    cfg, model, step = _load(rd, device)
+    a, b = _validation(cfg, model, device, distort), _validation(cfg, model, device)
+    return {"run": rd.name, "step": step, "samples": step * cfg.train.global_batch, "distort": distort,
+            "shard_list_sha256": file_sha256(resolve_path(cfg.data.shard_list)),
+            "ratios": {str(r): compare(x, y, name="distorted") for r, x, y in zip(RATIOS, a, b)}}
 
 
 def table(results: list[dict], ratio: float = 0.75, name: str = "heldout") -> str:

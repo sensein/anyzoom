@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+import yaml
 
 from . import finetune as ft
 from .config import load_config
@@ -67,10 +68,12 @@ def token_counts(labels: torch.Tensor, known: torch.Tensor, patch: int, classes:
 
 
 @torch.no_grad()
-def extract(volume: Volume, plan: ft.Plan, cfg, encoders: dict, device) -> tuple[dict, torch.Tensor]:
+def extract(volume: Volume, plan: ft.Plan, cfg, encoders: dict, device,
+            distorted: dict | None = None) -> tuple[dict, torch.Tensor]:
     """For one donor the features of every input at the tokens that hold a labeled voxel, and their class counts.
 
-    `encoders` maps a name to an encoder. Networks give (tokens, depths, DIM), the baselines (tokens, numbers)."""
+    `encoders` maps a name to an encoder. Networks give (tokens, depths, DIM), the baselines (tokens, numbers).
+    With `distorted` (`data.distort`) every view is distorted, by its place alone, and its labels with it."""
     units, _ = ft.units_of([volume], plan)
     views = ft.Views([volume], units, plan, cfg)
     places = views.tiles(list(range(len(units))))
@@ -78,7 +81,8 @@ def extract(volume: Volume, plan: ft.Plan, cfg, encoders: dict, device) -> tuple
     counts = []
     classes, p = len(views.ontology), plan.patch[0]
     for place in places:
-        g, _, _, (w,) = views.batch([place], None, [0], ft.PLAIN, device)
+        seed = ft._seed("distorted", *place) if distorted else 0
+        g, _, _, (w,) = views.batch([place], None, [seed], ft.PLAIN, device, distorted)
         image = g["image"][0, 0]
         c = token_counts(torch.from_numpy(w.labels.copy()).to(device), torch.from_numpy(w.known.copy()).to(device), p, classes)
         keep = c.sum(1) > 0
@@ -364,12 +368,14 @@ def main(argv=None) -> None:
     p.add_argument("--set", required=True, dest="dev_set", help="evaluation set of the development donors")
     p.add_argument("--donors", nargs="+", required=True)
     p.add_argument("--components", type=int, default=0, help="64: the repeat on principal components")
+    p.add_argument("--distort", default="", help="configs/distort.yaml: the same test on distorted views")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--config", default="configs/pilot.yaml", help="for the fetch cache and the converted files")
     a = p.parse_args(argv)
 
     a.out.mkdir(parents=True, exist_ok=True)
-    tag = f"-pc{a.components}" if a.components else ""
+    tag = (f"-pc{a.components}" if a.components else "") + ("-distorted" if a.distort else "")
+    distorted = yaml.safe_load(Path(a.distort).read_text())["data"]["distort"] if a.distort else None
     development_paths(load_sets()[a.dev_set], a.donors)  # before anything is opened
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -386,7 +392,7 @@ def main(argv=None) -> None:
         for donor in a.donors:
             volume = sets[a.dev_set].open(donor, fetcher, Layout.from_config(here).converted, training=True)
             margin = max(plan.crop) * max(volume.pyramid.levels[plan.level].voxel_um)
-            data[donor] = extract(volume.cached([plan.level], margin), plan, cfg, encoders, device)
+            data[donor] = extract(volume.cached([plan.level], margin), plan, cfg, encoders, device, distorted)
             classes = classes or [c.name for c in volume.set.ontology.classes]
             print(donor, len(data[donor][1]), "labeled tokens", flush=True)
     finally:
@@ -396,7 +402,8 @@ def main(argv=None) -> None:
     settings = choose(inputs, a.donors, classes)
     early, strict = early_check(inputs, settings, a.donors, classes), development(inputs, a.donors, classes)
     (a.out / f"three-inputs{tag}.json").write_text(json.dumps(
-        {"encoder": a.encoder, "plan": {"crop": plan.crop, "patch": plan.patch}, "donors": a.donors, "settings": settings,
+        {"encoder": a.encoder, "plan": {"crop": plan.crop, "patch": plan.patch}, "donors": a.donors, "distort": distorted or {},
+         "settings": settings,
          "verdict": None if a.components else verdict(strict), "early_check": early, "strict": strict}, indent=1))
     text = report(strict, early, classes, a.components)
     (a.out / f"three-inputs{tag}.md").write_text(text)
