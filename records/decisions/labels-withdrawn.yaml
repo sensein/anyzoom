@@ -1,0 +1,17 @@
+title: Withdraw the first cortex labels in light-sheet slabs
+status: replaced
+replaced_by: labels-with-limits
+date: 2026-12-22 15:35
+by: ORCD coordinator, after a check by Satra
+timing: after
+what: None of the first labels of slabs 24, 127 and 164 may be used for training or scoring.
+why: Only 4 of 27 random places were right.
+based_on:
+- border-round-1
+about:
+- border-check
+links:
+- text: Decision
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7956993982
+- text: Labels withdrawn (#94)
+  url: https://github.com/sensein/anyzoom/pull/94

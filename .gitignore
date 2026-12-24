@@ -6,5 +6,6 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+/_site/
 /runs/
 /logs/

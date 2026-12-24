@@ -1,0 +1,45 @@
+title: The GPU no longer waits for data
+status: valid
+date: 2026-12-23 22:01
+experiment: loader-speed
+kind: speed
+front: true
+short: ViT-S now trains at about 2,060 crops per second on one H100, where it reached about 1,200 before. The GPU is busy
+  97 to 99 % of the time.
+table:
+  columns:
+  - Model and loader
+  - Crops per second
+  - Without a loader
+  - GPU busy
+  rows:
+  - - ViT-S, before
+    - 1,134 to 1,244
+    - 2,087 to 2,100
+    - 55 to 57 %
+  - - ViT-S, batches straight to the GPU (#106)
+    - 2,063 to 2,073
+    - 2,095
+    - 97 to 98 %
+  - - ViT-S, compiled, with even light (#118)
+    - 2,055 to 2,081
+    - 2,089 to 2,097
+    - 97 to 99 %
+  - - ViT-B, compiled, with even light (#118)
+    - 1,337 to 1,362
+    - 1,358
+    - 97 to 99 %
+shows:
+- The limit was not reading. One thread of the trainer needed 0.13 s for each batch to put the parts together.
+- 'With #106 the batches are the same as before, bit by bit. With the compiled loader (#118) they are nearly the same, so
+  runs that are compared use one of the two.'
+limits:
+- Measured on an H100 only. The L40S is not measured yet.
+- Short tests of training steps, not whole runs.
+links:
+- text: Batches straight to the GPU (#106)
+  url: https://github.com/sensein/anyzoom/pull/106
+- text: Compiled loader (#118)
+  url: https://github.com/sensein/anyzoom/pull/118
+- text: Issue 95, closed
+  url: https://github.com/sensein/anyzoom/issues/95

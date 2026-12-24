@@ -1,0 +1,13 @@
+title: No data or weights with non-commercial terms
+status: valid
+date: 2026-12-21
+by: Satra
+timing: no result
+what: No non-commercial data for now. By extension, no start or distillation from weights with non-commercial, no-derivatives
+  or share-alike terms.
+why: The weights should be free for broad reuse.
+about:
+- run-1a
+links:
+- text: Limits in issue 1
+  url: https://github.com/sensein/anyzoom/issues/1

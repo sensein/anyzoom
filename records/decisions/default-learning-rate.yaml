@@ -1,0 +1,16 @@
+title: Run 1a uses the default learning rate of 1.5e-4
+status: valid
+date: 2026-12-22 13:45
+by: ORCD runner, by the rule set before
+timing: after
+what: Learning rate 1.5e-4, warm-up of 500,000 crops, batch of 256.
+why: The best other rate is 0.75 % better at 3 M crops, and the rule asks for more than 1 %.
+alternatives: 3.0e-4 (within the margin) and 1.2e-3 (best at 1 M crops, stalled at 3 M).
+based_on:
+- lr-sweep
+about:
+- run-1a-first
+- run-1a
+links:
+- text: Choice
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7953271380

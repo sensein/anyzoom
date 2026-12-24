@@ -1,0 +1,23 @@
+title: 'R0: does the new code run?'
+status: planned
+date: 2026-12-23
+question: Do the new data list, the corrected input and the new loader work together in a real run?
+summary: 200,000 crops with ViT-S and the present sampling. A check of the code and not of a setting.
+rule:
+  text: No score is read from this run, and it decides nothing about settings.
+  fixed: 23 December 2026, before any score R was read
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/runs/base.yaml
+configs:
+- configs/pilot.yaml
+- configs/runs/base.yaml
+- train.samples=200_000 run.name=r0-check
+data: 'The list pilot-v2. Its SHA-256 follows with the runs. Even light: SHA-256 begins with 7a1ae7b7adb2.'
+links:
+- text: Table of the runs and their config
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/runs/base.yaml
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#choice-of-settings-of-the-pretraining
+- text: Configs and the command that applies the rule (#120)
+  url: https://github.com/sensein/anyzoom/pull/120
+- text: The data list
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/pins/pilot-v2.yaml

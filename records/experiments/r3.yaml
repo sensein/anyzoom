@@ -1,0 +1,26 @@
+title: 'R3: the same, with set shares of the datasets (A2)'
+status: planned
+date: 2026-12-23
+question: Does it help to give HiP-CT more and MRI less of the crops, on top of A1?
+summary: Two runs of 3 M crops, seeds 0 and 1. Light-sheet 71 %, HiP-CT 25 %, MRI 4 %.
+rule:
+  text: The rule of R2. If both A1 and A2 pass, A1 stays, unless A2 passes the same rule against A1.
+  fixed: 23 December 2026, before any score R was read
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#rule
+configs:
+- configs/pilot.yaml
+- configs/runs/base.yaml
+- configs/runs/a2.yaml
+- train.seed=0, 1
+data: 'The list pilot-v2. Its SHA-256 follows with the runs. Even light: SHA-256 begins with 7a1ae7b7adb2.'
+links:
+- text: Table of the runs and their config
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/runs/base.yaml
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#choice-of-settings-of-the-pretraining
+- text: Configs and the command that applies the rule (#120)
+  url: https://github.com/sensein/anyzoom/pull/120
+- text: The data list
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/pins/pilot-v2.yaml
+- text: The samplings A0, A1 and A2 (#114)
+  url: https://github.com/sensein/anyzoom/pull/114

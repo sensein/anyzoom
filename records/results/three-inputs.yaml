@@ -1,0 +1,86 @@
+title: Trained features are a little better than brightness (early check)
+status: valid
+date: 2026-12-23 23:24
+experiment: three-inputs
+kind: labels
+front: true
+short: 'Early check on four development donors: mean Dice 0.796 with trained features, 0.759 with brightness and contrast,
+  0.682 with random weights. Floor 0.185, ceiling 0.878.'
+table:
+  columns:
+  - Input
+  - Mean Dice (range over donors)
+  - Balanced accuracy
+  - MCC
+  rows:
+  - - 'Floor: most frequent class'
+    - 0.185 (0.180 to 0.188)
+    - '0.333'
+    - none
+  - - Brightness of the patch
+    - 0.688 (0.627 to 0.726)
+    - '0.694'
+    - '0.554'
+  - - Brightness and contrast of the whole crop
+    - 0.759 (0.708 to 0.793)
+    - '0.754'
+    - '0.645'
+  - - Random weights, 3 seeds
+    - 0.682 (0.579 to 0.801)
+    - '0.692'
+    - '0.556'
+  - - Trained weights (run 1a)
+    - 0.796 (0.746 to 0.832)
+    - '0.796'
+    - '0.703'
+  - - 'Ceiling: one true label per token'
+    - 0.878 (0.846 to 0.896)
+    - '0.878'
+    - '0.818'
+tables:
+- columns:
+  - Donor
+  - Random minus brightness
+  - Trained minus random
+  - Trained minus brightness
+  rows:
+  - - I55
+    - '-0.004'
+    - '+0.042'
+    - '+0.038'
+  - - I63
+    - '-0.213'
+    - '+0.251'
+    - '+0.038'
+  - - I64
+    - '+0.008'
+    - '+0.031'
+    - '+0.038'
+  - - EXC022
+    - '-0.094'
+    - '+0.130'
+    - '+0.035'
+floor: 0.185 mean Dice, by always naming the most frequent class
+ceiling: 0.878 mean Dice, with one true label for each token
+prevalence: white matter 0.383, infragranular layers 0.349, supragranular layers 0.268
+figure: docs/figures/three-inputs-dice.png
+figure_text: Dice of each donor and class. The trained encoder lies above brightness and contrast and above random weights
+  for the mean of the three classes in all four donors, and below the ceiling. The axis does not start at 0.
+shows:
+- Trained features are better than brightness and contrast, and better than random weights, each in 4 of 4 donors.
+- The gain over brightness is small, and the architecture alone does not give it.
+limits:
+- Four donors, and the settings of the test are tuned on the same four. This is an early check and no evidence about new donors.
+- MRI only. It says nothing about light-sheet or HiP-CT.
+- No claim of significance.
+- In 2 of the 4 donors the head on the brightness of the patch did not converge in 300 steps, and in one donor the head of
+  one random network. For two donors the weight decay chosen for the trained features lies at the end of its grid.
+follows: The comparison on labels (point 4 of the rule) counts when pretraining settings are chosen in R1 to
+  R4.
+links:
+- text: Result in the analysis plan
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#test-with-three-inputs
+- text: Report in issue 27
+  url: https://github.com/sensein/anyzoom/issues/27#issuecomment-8012872049
+- text: Result (#125)
+  url: https://github.com/sensein/anyzoom/pull/125

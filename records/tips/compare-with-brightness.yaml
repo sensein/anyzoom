@@ -1,0 +1,13 @@
+title: Compare with brightness and with random weights first
+status: measured
+group: Evaluation
+do: Before you credit training, give the same linear head simple brightness and contrast, and the same network with random
+  weights.
+why: On four development donors, brightness and contrast alone reach a mean Dice of 0.759. The trained encoder reaches 0.796
+  and random weights 0.682. Without the first row the trained score would look much better than it is.
+applies: Whenever features are judged by a score on labels. Show the floor, the ceiling and the prevalence as well.
+records:
+- three-inputs
+links:
+- text: Test with three inputs
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#test-with-three-inputs

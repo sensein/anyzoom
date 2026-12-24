@@ -1,0 +1,15 @@
+title: At most 2 TB of scratch, or 5 TB while 20 TB stay free
+status: valid
+date: 2026-12-22 02:20
+by: Satra
+timing: no result
+what: The project uses at most 2 TB of scratch storage. It may use up to 5 TB while at least about 20 TB stay free on that
+  file system.
+why: The public record gives no reason.
+notes:
+- The limit was 2 TB before. On 22 December 2026 the file system had 15 TB free, so 2 TB still applied.
+links:
+- text: Change of the limit
+  url: https://github.com/sensein/anyzoom/issues/1#issuecomment-7934233494
+- text: Limits in issue 1
+  url: https://github.com/sensein/anyzoom/issues/1

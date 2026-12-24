@@ -1,0 +1,12 @@
+title: Correct uneven light before training
+status: experience
+group: Data
+do: Give the loader the table of corrections (data.even_light), and turn it on for all runs or for none.
+why: In light-sheet slabs the light varies along each strip and with depth, and that is not tissue. The table corrects 89
+  % of the light-sheet training blocks of pilot-v1. Whether it helps training is not measured.
+applies: Light-sheet slabs that are joined from strips. Losses with and without it cannot be compared.
+records:
+- one-input
+links:
+- text: Even light (#115)
+  url: https://github.com/sensein/anyzoom/pull/115

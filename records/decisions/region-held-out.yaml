@@ -1,0 +1,20 @@
+title: Hold out a region within donor MITU01
+status: valid
+date: 2026-12-23 17:36
+by: The analysis plan; the public record does not name one person
+timing: before
+what: Slabs 90 to 107 of MITU01 are in no training block of the list pilot-v2. Slabs 85 to 89 and 108 to 112 are a gap that
+  nothing uses.
+why: Whether the encoder carries over to another part of a brain can be measured only if this is fixed before the runs.
+about:
+- r1
+- r2
+- r3
+- r4
+notes:
+- It says nothing about new donors, and it does not enter the rule.
+links:
+- text: Region held out within a donor
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#region-held-out-within-a-donor
+- text: The list pilot-v2 (#113)
+  url: https://github.com/sensein/anyzoom/pull/113

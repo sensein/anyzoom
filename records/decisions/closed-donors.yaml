@@ -1,0 +1,17 @@
+title: The twelve test donors stay closed until gate A
+status: valid
+date: 2026-12-23 17:36
+by: Satra
+timing: before
+what: 'All twelve donors of the set cortical_layers stay closed until gate A. Settings are checked on four other donors: I55,
+  I63, I64 and EXC022.'
+why: Settings should also be checked on labels, and the evaluation donors may not be used for that.
+alternatives: The public record names none.
+about:
+- gate-a
+- three-inputs
+links:
+- text: Changes in the plan
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#changes
+- text: Development donors (#107)
+  url: https://github.com/sensein/anyzoom/pull/107

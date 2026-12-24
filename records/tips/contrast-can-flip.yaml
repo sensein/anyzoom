@@ -1,0 +1,14 @@
+title: The same stain can have the opposite contrast
+status: measured
+group: Data
+do: Do not assume that white matter is always brighter or always darker in one stain. Look at how grainy the image is as well.
+why: In donor MITU01, white matter is brighter than cortex in slab 24 and darker in slab 164. At 40 um, graininess points
+  the same way in all seven images checked (0.82 to 0.96), while brightness flips (0.11 to 0.87).
+applies: Light-sheet images of cell stains (NN and YO).
+links:
+- text: Issue 92
+  url: https://github.com/sensein/anyzoom/issues/92
+- text: Survey of the contrast (#94)
+  url: https://github.com/sensein/anyzoom/pull/94
+- text: Details
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/structure-visibility.md#the-sign-of-the-contrast

@@ -1,0 +1,18 @@
+title: Transformers first; ResEnc-L and the hierarchical model wait
+status: valid
+date: 2026-12-22 01:28
+by: Satra
+timing: before
+what: Runs 3a (ResEnc-L) and 3b (hierarchical transformer) are postponed until the transformer results are in, and take place
+  before any scale-up is proposed.
+why: The first question is whether pretraining on these data helps. Each transformer answers it against its own version from
+  random weights. ResEnc-L may cost about 50 H100 GPU-hours, where the plan assumed 20.
+alternatives: Run all models of the plan in the first round.
+about:
+- runs-1b-to-2c
+notes:
+- Without run 3a the project can say whether pretraining helps a transformer, and not whether a transformer is the better
+  choice.
+links:
+- text: Decision
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7933050358

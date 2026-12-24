@@ -1,0 +1,19 @@
+title: Hold donor SChmi53 out completely
+status: valid
+date: 2026-12-21
+by: Satra
+timing: no result
+what: In DANDI:000108, donor SChmi53 is held out completely. Of MITU01 and mEhm, only the slabs with annotations and the slabs
+  next to them are held out. Results are reported for each donor.
+why: The dandiset has three donors, not five. To annotate three and hold all of them out would leave no donor for pretraining.
+alternatives: Hold out every donor with annotations, as the plan asked.
+about:
+- run-1a
+- gate-a
+links:
+- text: Issue 2, item 2
+  url: https://github.com/sensein/anyzoom/issues/2
+- text: Record of the answers
+  url: https://github.com/sensein/anyzoom/issues/2#issuecomment-7929502248
+- text: List of held-out tissue
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/heldout.yaml

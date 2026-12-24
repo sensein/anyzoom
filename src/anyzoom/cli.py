@@ -11,6 +11,7 @@
   sampling       crops and views of distinct tissue by dataset and voxel size, for the sampling of a config
   pin            fix a set of pool shards for training runs that are to be compared (data.shard_list)
   train          pretrain (needs the `train` extra)
+  record         write the runs of an experiment into records/ (hashes, data, hardware; no hosts, job ids or paths)
   report         figures and a copy of a run's records without paths, for docs/runs (needs the `figures` extra)
   label          what is known about a crop, and labels from the tools that can run by themselves (docs/labeling-agent.md)
   bench          measure the filler, the loader or the model: anyzoom bench fill|loader|model -c CONFIG
@@ -551,6 +552,25 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_record(args) -> int:
+    from .records import check, read_run, reconstruction, write_runs
+    root, runs = Path(args.root), [Path(r) for r in args.runs]
+    if args.numbers:
+        for r in runs:
+            print(json.dumps(reconstruction(r)))
+        return 0
+    if args.id:
+        path = write_runs(runs, args.id, root)
+        print(f"{path}: {len(runs)} runs")
+    elif runs:
+        for r in runs:
+            print(json.dumps(read_run(r), indent=1))
+        return 0
+    bad = check(root)
+    print("\n".join(bad) or "all records are valid")
+    return 1 if bad else 0
+
+
 def cmd_bench_fill(args) -> int:
     from .bench import bench_fill
     bench_fill(_cfg(args), args.dataset, blocks=args.blocks, assets=args.assets)
@@ -734,6 +754,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--ratio", type=float, default=0.75, help="mask ratio of the reconstructions")
     s.add_argument("--examples", type=int, default=2, help="crops shown for each dataset and geometry")
     s.set_defaults(fn=cmd_report)
+    s = sub.add_parser("record", help="write the runs of an experiment into records/, or check all records (without a run)")
+    s.add_argument("runs", nargs="*", help="run directories")
+    s.add_argument("--id", help="the experiment: records/experiments/<id>.yaml, made if it is not there")
+    s.add_argument("--numbers", action="store_true", help="print the last validation of each run, for a result; writes nothing")
+    s.add_argument("--root", default=".", help="clone of the repository")
+    s.set_defaults(fn=cmd_record)
     s = sub.add_parser("licenses", help="the licenses of all data, labels and weights that went into runs; exit code 1 if one is "
                        "not free of non-commercial, no-derivatives and share-alike terms, or not stated")
     s.add_argument("dirs", nargs="+", help="run directories, or directories of anyzoom finetune")

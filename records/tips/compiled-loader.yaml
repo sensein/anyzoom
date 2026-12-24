@@ -1,0 +1,14 @@
+title: Use the compiled loader, and the same one in all runs
+status: measured
+group: Loading and speed
+do: 'Set data.loader_code: compiled in every run that is compared.'
+why: 'With even light, the loader alone makes about 1,600 crops per second compiled and about 790 without. The results are
+  nearly the same, not bit for bit: 12 of 2,000 validation crops get an augmentation strength that differs by more than 1
+  %.'
+applies: Runs with even light, and every comparison of runs.
+records:
+- loader-speed
+- one-input
+links:
+- text: Compiled loader (#118)
+  url: https://github.com/sensein/anyzoom/pull/118

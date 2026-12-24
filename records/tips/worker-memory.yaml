@@ -1,0 +1,14 @@
+title: Limit the memory pools of loader workers
+status: experience
+group: Cluster jobs
+do: Set MALLOC_ARENA_MAX=2 for training jobs with many reader threads.
+why: In run 1a the memory of the processes grew by about 3 GB per hour and started again at each restart. In a test of one
+  minute, private memory grew by 0.95 GB without the setting and by 0.2 GB with it. A long run with it is not reported yet.
+applies: Loaders with many threads in each worker.
+records:
+- run-1a
+links:
+- text: The setting (#117)
+  url: https://github.com/sensein/anyzoom/pull/117
+- text: Explanation
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-8005046165

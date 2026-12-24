@@ -1,0 +1,12 @@
+title: Subtract an offset before half precision
+status: measured
+group: Data
+do: 'Set data.crop_offset: true for images with large values and little contrast.'
+why: Near 28,000 counts, half precision has steps of 16, and the contrast of a HiP-CT crop can be only about 100. Without
+  the offset the input of the model changes by up to 8.2 % of its spread.
+applies: HiP-CT, and MRI a little. Light-sheet hardly changes.
+records:
+- one-input
+links:
+- text: The offset (#123)
+  url: https://github.com/sensein/anyzoom/pull/123

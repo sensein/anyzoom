@@ -1,0 +1,13 @@
+title: Released weights get CC-BY-4.0
+status: valid
+date: 2026-12-21
+by: Satra
+timing: no result
+what: Weights are released under CC-BY-4.0 with credit to each source dandiset. The plan names `sensein/allineate` on Hugging
+  Face as the place. Nothing is uploaded without approval.
+why: The weights of allineate there have the same license.
+links:
+- text: Issue 2, item 6
+  url: https://github.com/sensein/anyzoom/issues/2
+- text: Record of the answers
+  url: https://github.com/sensein/anyzoom/issues/2#issuecomment-7929502248

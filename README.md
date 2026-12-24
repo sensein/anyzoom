@@ -55,6 +55,8 @@ configs/               pilot.yaml (sources, budget), heldout.yaml, validation.ya
                        pilot2_vitb_mae.yaml, smoke.yaml
 slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check, train, train_multi, finetune, segment
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
+records/               one file per experiment, result, decision and tip, and the credits; the website is made from them
+scripts/site/build.py  the website of records/ as plain HTML
 docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
 docs/labeling-agent.md        how an agent labels any crop: what to think of first, the tools, and where they fail
 docs/structure-visibility.md  which structures are visible at which voxel size and window, and which labels can be trained on
@@ -528,6 +530,20 @@ Benchmarks print one JSON object per case, with host, job id, CPU count and comm
 
 `bench fill` separates the one-time cost of an asset (metadata and tissue mask) from the steady rate. A new pool starts
 slowly, because its first reads almost all go to assets without a mask.
+
+## Records and website
+
+<https://sensein.group/anyzoom/> shows what was run, what came out and what was decided. It is made from the files in `records/`,
+which are the source. Records are added and not rewritten: a correction is a dated line in `notes`, or a new record that replaces
+the old one (`status: replaced` and `replaced_by`). Failed and stopped runs are recorded too.
+
+1. Before the run: add `records/experiments/<id>.yaml` with the question, the rule that will decide, and a link to where the rule
+   is written. Copy the form of a file that is there.
+2. After the run: `uv run anyzoom record RUN_DIR ... --id <id>` adds commit, config hash, data list with its SHA-256, seed,
+   hardware type and encoder. It takes only fields that are named in the code, so host names, job ids and paths stay out.
+   `--numbers` prints the last validation of each run.
+3. Add `records/results/<id>.yaml` with the numbers and their limits, and `records/decisions/<id>.yaml` for what followed.
+4. `uv run anyzoom record` checks all records; CI does the same. `uv run python scripts/site/build.py --out _site` builds the site.
 
 ## Local use
 

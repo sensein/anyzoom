@@ -1,0 +1,27 @@
+title: A person checks the cortex border in light-sheet slabs
+status: done
+date: 2026-12-22 07:50
+question: Is the border between cortex and white matter that an agent drew in three light-sheet slabs right?
+summary: Satra judged random places along the border in three rounds. The places were drawn at random, and the model that
+  made the labels rated the same places before.
+rule:
+  text: Labels were frozen and the random places drawn before anyone looked. No limit for "usable" was set in numbers.
+  fixed: 22 December 2026, before each round
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7958544158
+data: Slabs 24, 127 and 164 of MITU01, DANDI:000108 (light-sheet), three planes in each slab.
+notes:
+- One person, one brain. The lines that the person drew guided the correction, so they cannot test it. Each round used new
+  places.
+links:
+- text: Round 1, first part
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7942057645
+- text: Round 1, complete
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7956993982
+- text: Round 2
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7958544158
+- text: Round 3
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7971140114
+- text: Details
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/structure-visibility.md#check-by-a-person
+- text: Ledger of all attempts at labels
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/structure-ledger.md

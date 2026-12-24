@@ -1,0 +1,92 @@
+title: No learning rate beats the default at 3 M crops
+status: valid
+date: 2026-12-22 13:45
+experiment: lr-sweep
+kind: reconstruction
+short: At 3 M crops the best other learning rate is 0.75 % better than the default. That is below the 1 % of the rule.
+table:
+  columns:
+  - Learning rate
+  - Crops
+  - Score
+  - Light-sheet
+  - MRI
+  - HiP-CT
+  - Note
+  rows:
+  - - 1.5e-4 (default)
+    - 1 M
+    - '0.8722'
+    - '0.6850'
+    - '0.9582'
+    - '0.9734'
+    - ''
+  - - '3.0e-4'
+    - 1 M
+    - '0.8647'
+    - '0.6768'
+    - '0.9498'
+    - '0.9674'
+    - ''
+  - - '6.0e-4'
+    - 1 M
+    - '0.8859'
+    - '0.7051'
+    - '0.9684'
+    - '0.9841'
+    - gradient norm up to 2.07
+  - - '1.2e-3'
+    - 1 M
+    - '0.8408'
+    - '0.6514'
+    - '0.9189'
+    - '0.9521'
+    - ''
+  - - 1.2e-3, seed 1
+    - 1 M
+    - '0.8626'
+    - '0.6792'
+    - '0.9418'
+    - '0.9669'
+    - ''
+  - - '2.4e-3'
+    - 1 M
+    - '0.9754'
+    - '0.9322'
+    - '0.9966'
+    - '0.9975'
+    - diverged
+  - - 1.5e-4 (default)
+    - 3 M
+    - '0.7648'
+    - '0.5807'
+    - '0.8370'
+    - '0.8767'
+    - ''
+  - - '3.0e-4'
+    - 3 M
+    - '0.7591'
+    - '0.5766'
+    - '0.8297'
+    - '0.8711'
+    - ''
+  - - '1.2e-3'
+    - 3 M
+    - '0.8545'
+    - '0.6696'
+    - '0.9300'
+    - '0.9640'
+    - stalled from 0.75 M
+shows:
+- 1.2e-3 led at 1 M crops by 3.6 %, and was far behind at 3 M. A fast start did not last.
+limits:
+- One seed for each rate at 3 M crops. Two seeds at 1 M crops and 1.2e-3 differ by 2.6 %, more than the differences that the
+  rule asks about.
+- A lower loss does not show that the features are useful for labels.
+follows: Run 1a uses the default.
+notes:
+- 'Score: the loss on hidden patches of 2,000 fixed validation crops, as the mean over mask ratios 0.5 and 0.75, then over
+  the three datasets with equal weight. 1.0 is what filling a patch with its mean gives. Lower is better.'
+links:
+- text: Report
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7953271380

@@ -1,0 +1,15 @@
+title: Do not trust compiled PyTorch 2.16 on a CPU without the workaround
+status: measured
+group: Cluster jobs
+do: Compile models with the function compiled in model/vit.py. It turns off the vectorized CPU code.
+why: PyTorch 2.16 makes CPU code that reads and writes outside its arrays. The loss was NaN on processors that have AVX2 but
+  not AVX-512. With AVX-512 the tests passed, but the code can still damage memory. On an H100, compiled and not compiled
+  agree.
+applies: Tests and small checks on a CPU. Other PyTorch versions were not tested.
+links:
+- text: The workaround (#116)
+  url: https://github.com/sensein/anyzoom/pull/116
+- text: Cause
+  url: https://github.com/sensein/anyzoom/issues/112#issuecomment-8004860870
+- text: Check on the GPU
+  url: https://github.com/sensein/anyzoom/issues/112#issuecomment-8004457826

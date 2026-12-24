@@ -1,0 +1,24 @@
+title: One input for all runs on pilot-v2
+status: valid
+date: 2026-12-23 23:14
+by: Satra (corrected voxel sizes); the analysis plan (the other three)
+timing: before
+what: Every run gets even light, corrected voxel sizes, the offset for bright crops, and the compiled loader.
+why: Runs with and without these corrections cannot be compared.
+alternatives: Measured voxel sizes only, and the stated sizes for the second hemisphere.
+about:
+- r0
+- r1
+- r2
+- r3
+- r4
+notes:
+- The sizes of three stains of the second hemisphere are an assumption. It changes 693 training blocks and leaves 8,650 as
+  stated.
+links:
+- text: One input for all runs
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#one-input-for-all-runs
+- text: Configs (#120)
+  url: https://github.com/sensein/anyzoom/pull/120
+- text: Voxel sizes of the second hemisphere (#111)
+  url: https://github.com/sensein/anyzoom/pull/111

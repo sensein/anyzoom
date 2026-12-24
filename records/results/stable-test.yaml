@@ -1,0 +1,45 @@
+title: Stable with the options, but 0.008 short of the line
+status: valid
+date: 2026-12-22 19:34
+experiment: stable-test
+kind: reconstruction
+short: 'With the options, the learning rate that failed before ran to 3 M crops without a build-up. The loss missed the line:
+  0.773 against 0.765.'
+table:
+  columns:
+  - Run at 1.2e-3
+  - Crops
+  - Score with the options
+  - Score without them
+  rows:
+  - - Seed 0
+    - 1 M
+    - '0.8424'
+    - '0.8408'
+  - - Seed 0
+    - 3 M
+    - '0.7732'
+    - '0.8545'
+  - - Seed 1
+    - 1 M
+    - '0.8467'
+    - '0.8626'
+  - - Default rate 1.5e-4, seed 0
+    - 3 M
+    - not run
+    - '0.7648'
+shows:
+- The largest gradient norm after the warm-up was 0.31 (seed 0) and 0.53 (seed 1). The gradient alarm was never set.
+limits:
+- By the rule the test did not pass.
+- All three options were on together.
+- 3 M crops do not show whether a run of 30 M stays stable.
+notes:
+- 'Score: the loss on hidden patches of 2,000 fixed validation crops, as the mean over mask ratios 0.5 and 0.75, then over
+  the three datasets with equal weight. 1.0 is what filling a patch with its mean gives. Lower is better.'
+- The run of seed 0 with the options is one run of 3 M crops; its value at 1 M comes from the middle of that run.
+links:
+- text: Report at 3 M crops
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7964866156
+- text: Seed 1
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7970851629

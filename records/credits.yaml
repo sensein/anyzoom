@@ -1,0 +1,625 @@
+checked: 23 December 2026. Licenses and citations were read at the source on this day.
+data:
+- group: Pretraining
+  sets:
+  - name: DANDI:000108, Light sheet imaging of the human brain
+    used_for: Light-sheet images of donor MITU01 (both hemispheres). Donor SChmi53 is held out.
+    url: https://dandiarchive.org/dandiset/000108
+    license: CC-BY-4.0
+    cite: Park, Juhyuk; Wang, Ji; Guan, Webster; Gjesteby, Lars; Pollack, Dylan; Kamentsky, Lee; Evans, Nicholas B.; Stirman,
+      Jeff; Gu, Xinyi; Zhao, Victor; Marx, Slayton; Kim, Minyoung E.; Choi, Seo Woo; Snyder, Michael; Chavez, David; Su-Arcaro,
+      Clover; Tian, Yuxuan; Park, Chang Sin; Zhang, Qiangge; Yun, Dae Hee; Moukheiber, Mira; Feng, Guoping; Yang, X. William;
+      Keene, Christopher Dirk; Hof, Patrick R.; Ghosh, Satrajit S.; Frosch, Matthew P.; Brattain, Laura J.; Chung, Kwanghun
+      (2026) Light sheet imaging of the human brain (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000108/draft
+    contributors:
+    - Park, Juhyuk
+    - Wang, Ji
+    - Guan, Webster
+    - Gjesteby, Lars
+    - Pollack, Dylan
+    - Kamentsky, Lee
+    - Evans, Nicholas B.
+    - Stirman, Jeff
+    - Gu, Xinyi
+    - Zhao, Victor
+    - Marx, Slayton
+    - Kim, Minyoung E.
+    - Choi, Seo Woo
+    - Snyder, Michael
+    - Chavez, David
+    - Su-Arcaro, Clover
+    - Tian, Yuxuan
+    - Park, Chang Sin
+    - Zhang, Qiangge
+    - Yun, Dae Hee
+    - Moukheiber, Mira
+    - Feng, Guoping
+    - Yang, X. William
+    - Keene, Christopher Dirk
+    - Hof, Patrick R.
+    - Ghosh, Satrajit S.
+    - Frosch, Matthew P.
+    - Brattain, Laura J.
+    - Chung, Kwanghun
+    funding:
+    - NIH
+    - National Science Foundation (1122374)
+    - Burroughs Wellcome Fund
+    - McKnight Foundation
+    - JPB Foundation
+    - Nancy and Buster Alvord Endowment
+    - Brain & Behavior Research Foundation
+    - Searle Scholars Program
+    - Institute for Basic Science (IBS-R026-D1, R026-D1)
+    - National Institute on Aging (P50AG005134, P30AG066509)
+    - National Institute of Mental Health (U01MH117072, RF1MH121270, RF1MH128888, R24MH117295)
+    - National Institute of Environmental Health Sciences (DP2ES027992)
+    paper:
+      text: Park et al. (2024). Integrated platform for multiscale molecular imaging and phenotyping of the human brain. Science
+        384(6701).
+      url: https://doi.org/10.1126/science.adh9979
+  - name: DANDI:000243, MRI of human ex vivo brainstem
+    used_for: T2-weighted MRI of one brainstem.
+    url: https://dandiarchive.org/dandiset/000243
+    license: CC-BY-4.0
+    cite: Calabrese, Evan; Hickey, Patrick; Hulette, Christine; Zhang, Jingxian; Parente, Beth A.; Lad, Shivanand Pramod;
+      Johnson, G Allan; Ghosh, Satrajit (2026) MRI of human ex vivo brainstem (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000243/draft
+    contributors:
+    - Calabrese, Evan
+    - Hickey, Patrick
+    - Hulette, Christine
+    - Zhang, Jingxian
+    - Parente, Beth A.
+    - Lad, Shivanand Pramod
+    - Johnson, G Allan
+    - Ghosh, Satrajit
+    funding:
+    - National Institutes of Health (S10OD010683)
+    - National Institute of Biomedical Imaging and Bioengineering (P41EB015897, R01EB020740, P41EB019936)
+    - National Institute on Deafness and Other Communication Disorders (F31DC015695)
+    paper:
+      text: Calabrese et al. (2015). Postmortem diffusion MRI of the human brainstem and thalamus for deep brain stimulator
+        electrode localization. Human Brain Mapping 36(8).
+      url: https://doi.org/10.1002/hbm.22836
+  - name: DANDI:001278, NIH BRAIN CONNECTS - LINC UM1 - Human Data
+    used_for: HiP-CT images of specimen Hb2 for pretraining. Labels of specimens Ha1 and Hb1 for evaluation.
+    url: https://dandiarchive.org/dandiset/001278
+    license: CC-BY-4.0
+    cite: Gong, Ting; Maffei, Chiara; Sung, Dongsuk; Chourrout, Matthieu; Balbastre, Yaël; Bell, Elissa; Wu, Jingjing; Shao,
+      Jasmine; Rosenblum, Emma W; Zeng, Xiangrui; Ramos-Llorden, Gabriel; Müller, Alina; Mahmutovic, Mirsad; Keil, Boris;
+      Gunalan, Kabilar; Ghosh, Satrajit; Neudorfer, Clemens; Dey, Mihir; Augustinack, Jean C; Huang, Susie Y; Richardson,
+      Robert M; Schalek, Richard; Keenlyside, Andrew; Karlupia, Neha; Gonzales, Ricardo A.; Huszár, István N.; Wanjau, Eric;
+      Brunet, Joseph; Urban, Theresa; Dejea, Hector; Glickman, Bess; Gaibor, Edward J.; Scherick, James; Bintsi, Kyriaki-Margarita;
+      Mauri, Chiara; Analoro, Cole; Bellier, Alexandre; Fischl, Bruce R.; Tafforeau, Paul; Lee, Peter D.; Lichtman, Jeff W.;
+      Walsh, Claire L.; Haber, Suzanne N; Yendiki, Anastasia (2026) NIH BRAIN CONNECTS - LINC UM1 - Human Data (Version draft)
+      [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001278/draft
+    contributors:
+    - Gong, Ting
+    - Maffei, Chiara
+    - Sung, Dongsuk
+    - Chourrout, Matthieu
+    - Balbastre, Yaël
+    - Bell, Elissa
+    - Wu, Jingjing
+    - Shao, Jasmine
+    - Rosenblum, Emma W
+    - Zeng, Xiangrui
+    - Ramos-Llorden, Gabriel
+    - Müller, Alina
+    - Mahmutovic, Mirsad
+    - Keil, Boris
+    - Gunalan, Kabilar
+    - Ghosh, Satrajit
+    - Neudorfer, Clemens
+    - Dey, Mihir
+    - Stansby, David
+    - Augustinack, Jean C
+    - Huang, Susie Y
+    - Richardson, Robert M
+    - Schalek, Richard
+    - Keenlyside, Andrew
+    - Karlupia, Neha
+    - Gonzales, Ricardo A.
+    - Huszár, István N.
+    - Wanjau, Eric
+    - Brunet, Joseph
+    - Urban, Theresa
+    - Dejea, Hector
+    - Glickman, Bess
+    - Gaibor, Edward J.
+    - Scherick, James
+    - Bintsi, Kyriaki-Margarita
+    - Mauri, Chiara
+    - Analoro, Cole
+    - Bellier, Alexandre
+    - Fischl, Bruce R.
+    - Tafforeau, Paul
+    - Lee, Peter D.
+    - Lichtman, Jeff W.
+    - Walsh, Claire L.
+    - Haber, Suzanne N
+    - Yendiki, Anastasia
+    funding:
+    - National Institutes of Health (NIH) (1 UM1 NS 132358)
+    paper:
+      text: Maffei et al. (2026). A human subcortical connectome at 400 um resolution (the labels of subcortical nuclei).
+      url: https://doi.org/10.64898/2026.03.31.715699
+- group: Evaluation
+  sets:
+  - name: DANDI:000026, Human brain cell census for BA 44/45
+    used_for: MRI with labels of cortical layers. Four donors for the choice of settings. Twelve donors stay closed until
+      gate A.
+    url: https://dandiarchive.org/dandiset/000026
+    license: CC-BY-4.0
+    cite: Mazzamuto, Giacomo; Costantini, Irene; Di Meo, Danila; Castelli, Filippo Maria; Pesce, Luca; Scardigli, Marina;
+      Pavone, Francesco Saverio; Roffilli, Matteo; Silvestri, Ludovico; Brady, Niamh; Ramazzotti, Josephine; Hof, Patrick
+      R.; Boas, David A.; Fischl, Bruce; Morgan, Leah; Yang, Jiarui; Chang, Shuaibin; Laffey, Jessie; Magnain, Caroline; Varadarajan,
+      Divya; Wang, Hui; Frost, Robert; Kouwe, Andre van der; Player, Allison Stevens; Atzeni, Alessia; Gonzalez, Juan Eugenio
+      Iglesias; Balbastre, Yael; Vera, Matthew; Cordero, Devani; Nestor, Kimberly; Ammon, William; Nolan, Jackson; Mora, Jocelyn;
+      Pallares, Erendira Garcia; Augustinack, Jean; Diamond, Bram; Fogarty, Morgan; Boyd, Emma; Varghese, Merina; Dalca, Adrian
+      V.; Edlow, Brian; Frosche, Matthew; Wicinski, Bridget; Chen, I-Chun Anderson; Gavryusev, Vladislav (2025) Human brain
+      cell census for BA 44/45 (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000026/draft
+    contributors:
+    - Mazzamuto, Giacomo
+    - Costantini, Irene
+    - Di Meo, Danila
+    - Castelli, Filippo Maria
+    - Pesce, Luca
+    - Scardigli, Marina
+    - Pavone, Francesco Saverio
+    - Roffilli, Matteo
+    - Silvestri, Ludovico
+    - Brady, Niamh
+    - Ramazzotti, Josephine
+    - Hof, Patrick R.
+    - Boas, David A.
+    - Fischl, Bruce
+    - Morgan, Leah
+    - Yang, Jiarui
+    - Chang, Shuaibin
+    - Laffey, Jessie
+    - Magnain, Caroline
+    - Varadarajan, Divya
+    - Wang, Hui
+    - Frost, Robert
+    - Kouwe, Andre van der
+    - Player, Allison Stevens
+    - Atzeni, Alessia
+    - Gonzalez, Juan Eugenio Iglesias
+    - Balbastre, Yael
+    - Vera, Matthew
+    - Cordero, Devani
+    - Nestor, Kimberly
+    - Ammon, William
+    - Nolan, Jackson
+    - Mora, Jocelyn
+    - Pallares, Erendira Garcia
+    - Augustinack, Jean
+    - Diamond, Bram
+    - Fogarty, Morgan
+    - Boyd, Emma
+    - Varghese, Merina
+    - Dalca, Adrian V.
+    - Edlow, Brian
+    - Frosche, Matthew
+    - Wicinski, Bridget
+    - Chen, I-Chun Anderson
+    - Gavryusev, Vladislav
+    funding:
+    - National Institute of Mental Health (1U01MH117023-01)
+    paper:
+      text: Zeng et al. (2024). Segmentation of supragranular and infragranular layers in ultra-high-resolution 7T ex vivo
+        MRI of the human cerebral cortex. Cerebral Cortex 34(9).
+      url: https://doi.org/10.1093/cercor/bhae362
+  - name: DANDI:000722, sOCT of the Human Somatosensory Cortex and Vessel Segmentation
+    used_for: OCT with vessels labeled by people. Prepared, not scored yet.
+    url: https://dandiarchive.org/dandiset/000722
+    license: CC-BY-4.0
+    cite: Chollet, Etienne; Yaël Balbastre; Mauri, Chiara; Magnain, Caroline; Fischl, Bruce; Wang, Hui (2024) sOCT of the
+      Human Somatosensory Cortex and Vessel Segmentation (Version draft) [Data set]. DANDI archive. https://dandiarchive.org/dandiset/000722/draft
+    contributors:
+    - Chollet, Etienne
+    - Yaël Balbastre
+    - Mauri, Chiara
+    - Magnain, Caroline
+    - Fischl, Bruce
+    - Wang, Hui
+  - name: CellSeg3D, nuclei of a whole cleared mouse brain (mesoSPIM)
+    used_for: Test of cell detectors on nuclei labeled by people.
+    url: https://doi.org/10.5281/zenodo.11095111
+    license: CC-BY-4.0
+    cite: Mathis Laboratory of Adaptive Intelligence (2024). 3D ground truth annotations of cleared whole mouse brain nuclei
+      imaged with a mesoSPIM system. Zenodo. https://doi.org/10.5281/zenodo.11095111
+    contributors:
+    - Mathis Laboratory of Adaptive Intelligence
+- group: Tests of labels made by tools and agents
+  sets:
+  - name: OpenNeuro ds002179, 7 Tesla MRI of the ex vivo human brain at 100 micron resolution
+    used_for: Labels of cortex, white matter and deep nuclei in a whole brain.
+    url: https://openneuro.org/datasets/ds002179
+    license: CC0
+    cite: 'Edlow BL, Mareyam A, Horn A, et al. Data from: 7 Tesla MRI of the ex vivo human brain at 100 micron resolution.
+      OpenNeuro, doi:10.18112/openneuro.ds002179.v1.1.0 (2019).'
+    contributors:
+    - Edlow BL
+    - Mareyam A
+    - Horn A
+    - Polimeni JR
+    - Witzel T
+    - Tisdall MD
+    - Augustinack J
+    - Stockmann JP
+    - Diamond BR
+    - Stevens A
+    - Tirrell LS
+    - Folkerth RD
+    - Wald LL
+    - Fischl B
+    - van der Kouwe A
+    funding:
+    - A long list of NIH institutes and foundations, on the page of the dataset
+    paper:
+      text: Edlow et al. (2019). Scientific Data 6(1).
+      url: https://doi.org/10.1038/s41597-019-0254-8
+  - name: Medical Segmentation Decathlon, Task04 Hippocampus
+    used_for: Five clinical scans to calibrate how an agent outlines structures. Nothing is trained on them.
+    url: http://medicaldecathlon.com/
+    license: CC-BY-SA-4.0
+    cite: Simpson et al. (2019). A large annotated medical image dataset for the development and evaluation of segmentation
+      algorithms. arXiv:1902.09063
+    contributors: []
+    paper:
+      text: Antonelli et al. (2022). The Medical Segmentation Decathlon. Nature Communications 13(1).
+      url: https://doi.org/10.1038/s41467-022-30695-9
+- group: Prepared for a later stage, nothing trained on them
+  sets:
+  - name: DANDI:000874, Multimodal Postmortem Infant Brainstem Imaging
+    used_for: OCT of an infant brainstem.
+    url: https://dandiarchive.org/dandiset/000874
+    license: CC-BY-4.0
+    cite: Magnain, Caroline; Zollei, Lilla; Haynes, Robin; Kinney, Hannah; Tirrell, Lee; Fogarty, Morgan; Ammon, William;
+      Clickner, Christopher; Herisse, Rogeny; Garcia Pallares, Erendira; Augustinack, Jean; Nolan, Jackson; Freeman, Holly;
+      Ngo, Nathan; Kelley, William; Blackman, Sam; Kim, Seoyoon; Gebrekidan, Ream (2026) Multimodal Postmortem Infant Brainstem
+      Imaging (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/000874/draft
+    contributors:
+    - Magnain, Caroline
+    - Zollei, Lilla
+    - Haynes, Robin
+    - Kinney, Hannah
+    - Tirrell, Lee
+    - Fogarty, Morgan
+    - Ammon, William
+    - Clickner, Christopher
+    - Herisse, Rogeny
+    - Garcia Pallares, Erendira
+    - Augustinack, Jean
+    - Nolan, Jackson
+    - Freeman, Holly
+    - Ngo, Nathan
+    - Kelley, William
+    - Blackman, Sam
+    - Kim, Seoyoon
+    - Gebrekidan, Ream
+    funding:
+    - National Institutes of Health (NIH) (1 R21 NS 106695-01A1, 1 R21 HD 095338-01, R21HD10261)
+    - Chan-Zuckerberg Initiative (DAF) (2019-198101)
+    - Chan-Zuckerberg Intiative (DAF) (2021-244261)
+  - name: DANDI:001412, NIH BRAIN CONNECTS - LINC UM1 - Macaque + Mouse Data - Scratch
+    used_for: Light-sheet images of macaque and mouse.
+    url: https://dandiarchive.org/dandiset/001412
+    license: CC-BY-4.0
+    cite: NIH BRAIN CONNECTS - LINC UM1 - Macaque + Mouse Data - Scratch (2026). (Version draft) [Data set]. DANDI Archive.
+      https://dandiarchive.org/dandiset/001412/draft
+    contributors:
+    - Gunalan, Kabilar
+    funding:
+    - National Institutes of Health (NIH) (1 UM1 NS 132358-02)
+  - name: DANDI:001769, NIH BRAIN CONNECTS - LINC UM1 - Human Data - Scratch
+    used_for: Light-sheet images of two human donors.
+    url: https://dandiarchive.org/dandiset/001769
+    license: CC-BY-4.0
+    cite: NIH BRAIN CONNECTS - LINC UM1 - Human Data - Scratch (2026). (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001769/draft
+    contributors:
+    - Gunalan, Kabilar
+  - name: DANDI:002051, Highly Multiplexed Fluorescence Imaging Using Amplification by Cyclic Extension (ACE)
+    used_for: Light-sheet images of mouse with many protein stains.
+    url: https://dandiarchive.org/dandiset/002051
+    license: CC-BY-4.0
+    cite: Su, Hanquan (2026) Highly Multiplexed Fluorescence Imaging Using Amplification by Cyclic Extension (ACE) (Version
+      draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/002051/draft
+    contributors:
+    - Su, Hanquan
+  - name: ExA-SPIM whole mouse brains, Allen Institute for Neural Dynamics
+    used_for: Light-sheet images of eight expanded mouse brains.
+    url: https://registry.opendata.aws/allen-nd-open-data/
+    license: CC-BY-4.0
+    cite: Glaser et al. (2025). Expansion-assisted selective plane illumination microscopy for nanoscale imaging of centimeter-scale
+      tissues. eLife 12. https://doi.org/10.7554/eLife.91979
+    contributors:
+    - Jayaram Chandrashekar (investigator in the metadata of the images)
+    funding:
+    - Allen Institute
+    - National Institute of Mental Health (1RF1MH128841-01). This is the institute in NIH RePORTER; the dataset's record names
+      the National Institute of Neurological Disorders and Stroke.
+    - National Institute of Neurological Disorders and Stroke (1U19NS123714-01, U19NS137920)
+  - name: Human Organ Atlas, brain scans
+    used_for: HiP-CT images of six human donors.
+    url: https://doi.org/10.15151/esrf-dc-2560312825
+    license: CC-BY-4.0
+    cite: Walsh et al. (2025). The Human Organ Atlas. bioRxiv. https://doi.org/10.1101/2025.07.31.667856. Each scan has a
+      DOI of its own at the ESRF, with its own list of authors; the link leads to one of them.
+    contributors:
+    - The Human Organ Atlas Collaboration
+software:
+- group: Python packages
+  items:
+  - name: PyTorch
+    url: https://github.com/pytorch/pytorch
+    license: BSD-3-Clause style (own text)
+    used_for: Models and training
+    cite: 'Ansel et al. (2024). PyTorch 2: Faster Machine Learning Through Dynamic Python Bytecode Transformation and Graph
+      Compilation. ASPLOS 2024.'
+    cite_url: https://doi.org/10.1145/3620665.3640366
+    version: 2.16.0
+  - name: NumPy
+    url: https://github.com/numpy/numpy
+    license: BSD-3-Clause
+    used_for: Arrays
+    cite: Harris et al. (2020). Array programming with NumPy. Nature 585.
+    cite_url: https://doi.org/10.1038/s41586-020-2649-2
+    version: 2.5.5
+  - name: Numba
+    url: https://github.com/numba/numba
+    license: BSD-2-Clause
+    used_for: Compiled loader
+    cite: 'Lam, Pitrou and Seibert (2015). Numba: a LLVM-based Python JIT compiler. LLVM-HPC 2015.'
+    cite_url: https://doi.org/10.1145/2833157.2833162
+    version: 0.68.1
+  - name: SciPy
+    url: https://github.com/scipy/scipy
+    license: BSD-3-Clause
+    used_for: Measurements of structures
+    cite: 'Virtanen et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. Nature Methods 17.'
+    cite_url: https://doi.org/10.1038/s41592-019-0686-2
+    version: 1.18.1
+  - name: Zarr
+    url: https://github.com/zarr-developers/zarr-python
+    license: MIT
+    used_for: Reading and writing OME-Zarr
+    cite: Zarr developers. zarr-python. Zenodo.
+    cite_url: https://doi.org/10.5281/zenodo.3773450
+    version: 3.4.2
+  - name: Numcodecs
+    url: https://github.com/zarr-developers/numcodecs
+    license: MIT
+    used_for: Compression
+    cite: The project asks for no particular citation.
+    version: 0.17.1
+  - name: NiBabel
+    url: https://github.com/nipy/nibabel
+    license: MIT
+    used_for: Reading NIfTI
+    cite: NiBabel developers. nibabel. Zenodo.
+    cite_url: https://doi.org/10.5281/zenodo.591597
+    version: 5.5.0
+  - name: Matplotlib
+    url: https://github.com/matplotlib/matplotlib
+    license: Matplotlib license (PSF-based)
+    used_for: Figures
+    cite: 'Hunter (2007). Matplotlib: A 2D Graphics Environment. Computing in Science & Engineering 9(3).'
+    cite_url: https://doi.org/10.1109/MCSE.2007.55
+    version: 3.11.2
+  - name: Pillow
+    url: https://github.com/python-pillow/Pillow
+    license: MIT-CMU
+    used_for: Images
+    cite: The project asks for no particular citation.
+    version: 13.0.0
+  - name: Requests
+    url: https://github.com/psf/requests
+    license: Apache-2.0
+    used_for: Downloads
+    cite: The project asks for no particular citation.
+    version: 2.34.2
+  - name: PyYAML
+    url: https://github.com/yaml/pyyaml
+    license: MIT
+    used_for: Configs and records
+    cite: The project asks for no particular citation.
+    version: 6.0.5
+  - name: ONNX
+    url: https://github.com/onnx/onnx
+    license: Apache-2.0
+    used_for: Export of encoders
+    cite: The project asks for no particular citation.
+    version: 1.24.0
+  - name: ONNX Script
+    url: https://github.com/microsoft/onnxscript
+    license: MIT
+    used_for: Export of encoders
+    cite: The project asks for no particular citation.
+    version: 0.7.2
+  - name: ONNX Runtime
+    url: https://github.com/microsoft/onnxruntime
+    license: MIT
+    used_for: Check of exported encoders
+    cite: ONNX Runtime developers. ONNX Runtime.
+    cite_url: https://onnxruntime.ai
+    version: 1.32.0
+  - name: MONAI
+    url: https://github.com/Project-MONAI/MONAI
+    license: Apache-2.0
+    used_for: SwinUNETR as a reference model
+    cite: 'Cardoso et al. (2022). MONAI: An open-source framework for deep learning in healthcare. arXiv:2211.02701'
+    cite_url: https://doi.org/10.48550/arXiv.2211.02701
+    version: 1.6.2
+  - name: Transformers
+    url: https://github.com/huggingface/transformers
+    license: Apache-2.0
+    used_for: DINOv2 as a reference model
+    cite: 'Wolf et al. Transformers: State-of-the-Art Natural Language Processing.'
+    cite_url: https://doi.org/10.48550/arXiv.1910.03771
+    version: 5.27.1
+  - name: Safetensors
+    url: https://github.com/huggingface/safetensors
+    license: Apache-2.0
+    used_for: Reading weights
+    cite: The project asks for no particular citation.
+    version: 0.8.0
+  - name: einops
+    url: https://github.com/arogozhnikov/einops
+    license: MIT
+    used_for: Needed by MONAI
+    cite: 'Rogozhnikov (2022). Einops: Clear and Reliable Tensor Manipulations with Einstein-like Notation. ICLR 2022.'
+    cite_url: https://openreview.net/forum?id=oapKSVM2bc
+    version: 0.8.2
+  - name: pytest
+    url: https://github.com/pytest-dev/pytest
+    license: MIT
+    used_for: Tests
+    cite: Krekel et al. pytest.
+    cite_url: https://github.com/pytest-dev/pytest
+    version: 9.2.0
+  - name: pytest-xdist
+    url: https://github.com/pytest-dev/pytest-xdist
+    license: MIT
+    used_for: Tests at the same time
+    cite: The project asks for no particular citation.
+    version: 3.9.0
+  - name: Ruff
+    url: https://github.com/astral-sh/ruff
+    license: MIT
+    used_for: Code checks
+    cite: The project asks for no particular citation.
+    version: 0.17.8
+  - name: uv
+    url: https://github.com/astral-sh/uv
+    license: Apache-2.0 or MIT
+    used_for: Installation
+    cite: The project asks for no particular citation.
+- group: Published models
+  items:
+  - name: DINOv2 ViT-L
+    url: https://huggingface.co/facebook/dinov2-large
+    license: Apache-2.0
+    used_for: Frozen reference for the evaluation, not trained further
+    cite: 'Oquab et al. (2023). DINOv2: Learning Robust Visual Features without Supervision. arXiv:2304.07193'
+    cite_url: https://doi.org/10.48550/arXiv.2304.07193
+  - name: Primus-M with OpenMind weights
+    url: https://huggingface.co/MIC-DKFZ/PrimusM-OpenMind-MAE
+    license: CC-BY-4.0
+    used_for: Start weights of run 2c, which has not run
+    cite: Wald et al. (2024). An OpenMind for 3D medical vision self-supervised learning. arXiv:2412.17041. Wald et al. (2025).
+      Primus. arXiv:2503.01835
+    cite_url: https://doi.org/10.48550/arXiv.2412.17041
+- group: Tools tried for labels
+  items:
+  - name: allineate
+    url: https://github.com/sensein/allineate
+    license: Apache-2.0 (weights CC-BY-4.0)
+    used_for: Corrections of uneven light, slab alignment, and the cell detector synth-det3d
+    cite: 'Ghosh and Gunalan. allineate: a browser workbench to annotate and segment light-sheet images of the human brain.'
+    cite_url: https://github.com/sensein/allineate
+  - name: SynthSeg
+    url: https://github.com/BBillot/SynthSeg
+    license: Apache-2.0
+    used_for: Deep nuclei and ventricles in one whole-brain MRI
+    cite: 'Billot et al. (2023). SynthSeg: Segmentation of brain MRI scans of any contrast and resolution without retraining.
+      Medical Image Analysis 86.'
+    cite_url: https://doi.org/10.1016/j.media.2023.102789
+  - name: Segmento
+    url: https://github.com/halleewong/Segmento
+    license: Apache-2.0; part of its training data is non-commercial
+    used_for: Tried for candidate labels
+    cite: 'Wong et al. (2026). Segmento: Flexible In-Context Segmentation of 3D Biomedical Imaging Datasets. arXiv:2612.18696'
+    cite_url: https://doi.org/10.48550/arXiv.2612.18696
+  - name: Cellpose-SAM
+    url: https://github.com/MouseLand/cellpose
+    license: BSD-3-Clause; part of its training data is non-commercial
+    used_for: Tried for cells
+    cite: 'Pachitariu, Rariden and Stringer (2025). Cellpose-SAM: superhuman generalization for cellular segmentation. bioRxiv.'
+    cite_url: https://doi.org/10.1101/2025.04.28.651001
+  - name: VesSynth
+    url: https://github.com/chiara-mauri/VesSynth
+    license: Code MIT; no license stated for the weights
+    used_for: Tried for vessels, not used for training
+    cite: The project states no citation.
+- group: Methods written from the papers, without their code or weights
+  items:
+  - name: Masked autoencoders
+    url: https://arxiv.org/abs/2111.06377
+    license: paper
+    used_for: The pretraining task
+    cite: He et al. (2021). Masked Autoencoders Are Scalable Vision Learners. arXiv:2111.06377
+    cite_url: https://doi.org/10.48550/arXiv.2111.06377
+  - name: Diffusion transformer (DiT)
+    url: https://arxiv.org/abs/2212.09748
+    license: paper
+    used_for: Conditioning on voxel size and level through adaptive layer norm
+    cite: Peebles and Xie (2022). Scalable Diffusion Models with Transformers. arXiv:2212.09748
+    cite_url: https://doi.org/10.48550/arXiv.2212.09748
+  - name: adaLN-single of PixArt-α
+    url: https://arxiv.org/abs/2310.00426
+    license: paper
+    used_for: One modulation network that all blocks share
+    cite: 'Chen et al. (2023). PixArt-α: Fast Training of Diffusion Transformer for Photorealistic Text-to-Image Synthesis.
+      arXiv:2310.00426'
+    cite_url: https://doi.org/10.48550/arXiv.2310.00426
+  - name: Normalized queries and keys
+    url: https://arxiv.org/abs/2302.05442
+    license: paper
+    used_for: Stable training
+    cite: Dehghani et al. (2023). Scaling Vision Transformers to 22 Billion Parameters. arXiv:2302.05442
+    cite_url: https://doi.org/10.48550/arXiv.2302.05442
+  - name: Residual encoder U-Net of nnU-Net
+    url: https://github.com/MIC-DKFZ/nnUNet
+    license: Apache-2.0
+    used_for: The convolutional model for comparison, which has not run
+    cite: 'Isensee et al. (2021). nnU-Net: a self-configuring method for deep learning-based biomedical image segmentation.
+      Nature Methods 18.'
+    cite_url: https://doi.org/10.1038/s41592-020-01008-z
+  - name: SegFormer
+    url: https://arxiv.org/abs/2105.15203
+    license: paper
+    used_for: The hierarchical transformer, which has not run
+    cite: 'Xie et al. (2021). SegFormer: Simple and Efficient Design for Semantic Segmentation with Transformers. arXiv:2105.15203'
+    cite_url: https://doi.org/10.48550/arXiv.2105.15203
+  - name: Agent that labels MRI from views
+    url: https://github.com/fdu-farm/Generalist-MRI
+    license: MIT
+    used_for: The way of working of the labeling agent
+    cite: Xu et al. (2026). Solving 3D Brain MRI Tasks Out of the Box with a Frozen Multimodal Language Model. arXiv:2612.30321
+    cite_url: https://doi.org/10.48550/arXiv.2612.30321
+people:
+  note: From the history of the repository, its pull requests and issues, in alphabetical order. The people who made the data
+    are listed with each dataset.
+  list:
+  - name: Ghosh, Satrajit
+    github: satra
+    did: Set the goals and limits, made the decisions that the records name, checked the cortex border in light-sheet slabs
+      by hand, and is the author or co-author of the commits.
+funding:
+  text: anyzoom is supported by three projects. Titles and institutes are as in NIH RePORTER. Funding that a dataset names is
+    listed with the dataset.
+  list:
+  - name: DANDI
+    title: 'DANDI: Distributed Archives for Neurophysiology Data Integration'
+    award: R24MH117295
+    institute: National Institute of Mental Health
+    url: https://reporter.nih.gov/project-details/11325089
+  - name: LINC
+    title: 'BRAIN CONNECTS: The center for Large-scale Imaging of Neural Circuits (LINC)'
+    award: UM1NS132358
+    institute: National Institute of Neurological Disorders and Stroke
+    url: https://reporter.nih.gov/project-details/11387800
+  - name: BICAN UM1
+    title: Center for Multi-Scale Multi-Omic Human and non-human primate Brain Atlas
+    award: UM1MH134812
+    institute: National Institute of Mental Health
+    url: https://reporter.nih.gov/project-details/11336329
+ai: Parts of the code, the runs and the texts were made with Claude Code under people's direction.
+cite:
+  text: Please cite anyzoom as in `CITATION.cff`, with the commit that you used, and the datasets above. The file will be improved
+    over time.
+  url: https://github.com/sensein/anyzoom
+  license: Apache-2.0

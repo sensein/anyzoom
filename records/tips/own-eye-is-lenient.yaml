@@ -1,0 +1,16 @@
+title: Let a person check random places of labels made by a model
+status: measured
+group: Evaluation
+do: Freeze the labels, draw places at random, and let a person judge them. Do not accept a verdict that rests only on the
+  eye of the model that made the labels.
+why: The model agreed with the person at 11 of 26 places and was more lenient at the other 15. After a correction, none of
+  27 new places was wrong.
+applies: Labels made by an agent or a tool, also when an overlay looks right.
+records:
+- border-round-1
+- border-round-2-3
+links:
+- text: Round 1
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7956993982
+- text: Round 3
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7971140114

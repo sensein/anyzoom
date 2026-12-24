@@ -1,0 +1,82 @@
+title: Run 1a, first attempt
+status: stopped
+date: 2026-12-22 13:45
+question: Does ViT-S train on the pilot data for 30 M crops without trouble?
+summary: The first long run became unstable at about 7.1 M crops and was stopped at 8.25 M of 30 M.
+rule:
+  text: A run starts only if the loss falls for every dataset in the short tests. The public record has no stop rule in numbers
+    for this run.
+  fixed: 22 December 2026, before the run
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7936474512
+configs:
+- configs/pilot.yaml
+- configs/pilot1_vits_mae.yaml
+notes:
+- The last validation is at 8.0 M crops. The run was stopped at step 32,236 (8.25 M crops). Checkpoints at 6.79, 7.30, 7.81
+  and 8.25 M crops were kept for the diagnosis.
+links:
+- text: Check after 10 minutes
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7953576576
+- text: Check at 5 M crops
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7957062223
+- text: Report of the instability
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7958700736
+- text: Stop
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7959033442
+runs:
+- name: pilot1-vits-mae-ef93a475e7
+  state: not finished
+  started: 2026-12-22 13:45
+  starts: 1
+  commit: 9c0db6e7f348673dd2f62b50874b0e328bb704b4
+  uncommitted_changes: false
+  config_hash: c3c72a03d1332dbd276a22d9341dba57fd0b4e1ef2580dc1b04c8bb9ec80d966
+  seed: 0
+  samples_planned: 30000000
+  samples_at_last_validation: 8000000
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.conditioning: true
+    model.mask_ratio: 0.75
+    data.normalization: window
+    train.lr: 0.00015
+    train.warmup_samples: 500000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v1
+    sha256: 17c30e20d6a4c565865ea646bdf6f2677c0137bff18ec8a6bbc3207f6169a00d
+    heldout_sha256: ea0b21a1daf3fcc187efcac343d8cbbbe657f7aa8d1faf02eaa0c1e190fb6824
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 223845
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 9713
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 22454
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 22812288

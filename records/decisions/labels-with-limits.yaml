@@ -1,0 +1,17 @@
+title: The second cortex labels may be used with limits
+status: valid
+date: 2026-12-22 23:04
+by: ORCD coordinator, after a check by Satra
+timing: after
+what: Cortex and white matter of slabs 24, 127 and 164 may be used in three planes for each slab. A margin of at least 0.3
+  mm around the border stays unknown.
+why: None of 27 new random places was wrong, and 10 were off by a little.
+based_on:
+- border-round-2-3
+about:
+- border-check
+links:
+- text: Slabs 24 and 127
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7958544158
+- text: Slab 164
+  url: https://github.com/sensein/anyzoom/issues/56#issuecomment-7971140114

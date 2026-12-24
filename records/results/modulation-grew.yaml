@@ -1,0 +1,53 @@
+title: The shared modulation grew 20 to 70 times
+status: valid
+date: 2026-12-22 17:23
+experiment: instability-diagnosis
+kind: diagnosis
+short: Before and after the failure, the outputs of the modulation layer differ by 20 to 70 times, while the attention weights
+  hardly change.
+table:
+  columns:
+  - Largest value on 256 crops
+  - 6.79 M crops
+  - 7.30 M
+  - 7.81 M
+  - 8.25 M
+  rows:
+  - - Scale of the attention input
+    - '0.9'
+    - '32'
+    - '50'
+    - '35'
+  - - Scale of the MLP input
+    - '1.6'
+    - '33'
+    - '97'
+    - '107'
+  - - Gate of the MLP
+    - '2.6'
+    - '8.2'
+    - '15'
+    - '14.8'
+  - - Attention logit, blocks 1 to 11
+    - 17 to 29
+    - 1.1e3 to 2.2e3
+    - 4.8e3 to 1.4e4
+    - 5.6e3 to 1.6e4
+  - - Norm of the weights of the modulation layer
+    - '12.6'
+    - '16.2'
+    - '17.9'
+    - '18.7'
+shows:
+- In the short tests the same layer stays small where runs were stable and is large where they stalled or spiked.
+- Without conditioning, a learning rate of 1.2e-3 ran to 1 M crops without a spike. Its score was 0.8716, against 0.8408 and
+  0.8626 with conditioning.
+- bfloat16 and float32 agree, so the precision does not look like the cause.
+limits:
+- The order of events is not known. The checkpoints are 2,000 steps apart, and the growth may have started in another layer.
+- The run without conditioning is one run of 1 M crops. It says nothing about 3 M.
+links:
+- text: Checkpoints of run 1a
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7959623765
+- text: Tests and the run without conditioning
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7960636018

@@ -1,0 +1,39 @@
+title: Test with three inputs
+status: done
+date: 2026-12-23 22:15
+question: Do the features of the trained encoder help to label cortical layers more than simple brightness and contrast, and
+  more than the same network with random weights?
+summary: 'The same labels and the same linear head on three kinds of features: brightness and contrast without a model, the
+  encoder with random weights, and the encoder of run 1a. It runs on four development donors.'
+rule:
+  text: '"Better" means a higher mean Dice over the three classes in at least 3 of the 4 donors, and a mean of the differences
+    above zero. The table in which the settings are chosen on another donor decides. The second table, tuned on the donors
+    that are scored, decides nothing.'
+  fixed: 23 December 2026, 18:43 UTC (#109), before any encoder of the pilot was scored on labels
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#test-with-three-inputs
+configs:
+- configs/eval/development_layers.yaml
+- python -m anyzoom.three_inputs --set development_layers --donors I55 I63 I64 EXC022
+started_from:
+- run-1a
+code: c2f838e54a6d3b3d11566d076f6a77557b38d9af
+data: Development donors I55, I63, I64 and EXC022 of DANDI:000026 (MRI, labels by people). The list pilot-v1, on which the
+  encoder was trained, has none of them. The public report gives no SHA-256 for the label files.
+hardware: The public report does not state it.
+encoder: Run 1a, SHA-256 33aefa4803238e2ad74dac975c0d8a9619052f896791f40a91077dc8a3487c49
+notes:
+- 'Seeds: three networks with random weights.'
+- The first scoring run stopped before any score was printed, because the label file of EXC022 holds the value 99, which nothing
+  explains (782 voxels). These voxels are now ignored (#121).
+- The date is that of the last change to the code before the test. The public report gives the day, not the hour.
+links:
+- text: Code of the test (#109)
+  url: https://github.com/sensein/anyzoom/pull/109
+- text: Label value 99 (#121)
+  url: https://github.com/sensein/anyzoom/pull/121
+- text: Result (#125)
+  url: https://github.com/sensein/anyzoom/pull/125
+- text: Plan and result
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#test-with-three-inputs
+- text: Report in issue 27
+  url: https://github.com/sensein/anyzoom/issues/27#issuecomment-8012872049

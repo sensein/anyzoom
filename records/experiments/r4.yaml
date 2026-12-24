@@ -1,0 +1,26 @@
+title: 'R4: learning rate of each model size'
+status: planned
+date: 2026-12-23
+question: Which learning rate suits ViT-S with 12 blocks, ViT-S with 24 blocks, and ViT-B?
+summary: Runs of 3 M crops with seed 0, with the sampling that R1 to R3 choose.
+rule:
+  text: Each size takes the rate with the lower R at 3 M crops, seed 0. This is a choice among equals, so the rule for a replacement
+    does not apply. Sizes are compared later at 10 M crops, each at its own rate.
+  fixed: 23 December 2026, before any score R was read
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#rule
+configs:
+- configs/pilot.yaml
+- configs/runs/base.yaml
+- the chosen sampling
+- configs/runs/s24.yaml or configs/runs/b12.yaml
+- train.lr=1.5e-4, 3e-4
+data: 'The list pilot-v2. Its SHA-256 follows with the runs. Even light: SHA-256 begins with 7a1ae7b7adb2.'
+links:
+- text: Table of the runs and their config
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/runs/base.yaml
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#choice-of-settings-of-the-pretraining
+- text: Configs and the command that applies the rule (#120)
+  url: https://github.com/sensein/anyzoom/pull/120
+- text: The data list
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/configs/pins/pilot-v2.yaml

@@ -1,0 +1,22 @@
+title: Comparison runs 1b to 1f and 2a to 2c
+status: planned
+date: 2026-12-22
+question: What do conditioning, 3-D crops only, the mask ratio, the normalization, a context crop, a larger model and OpenMind
+  weights each change?
+summary: One change at a time from run 1a. None of these runs is approved.
+rule:
+  text: 'For each run the rule proposed on 22 December 2026 holds: more than 1 % lower validation loss, and a linear probe
+    that is not worse. How it fits with the rule of R0 to R4 is not written down yet.'
+  fixed: 22 December 2026, before the first run
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-7936370006
+configs:
+- configs/pilot.yaml
+- configs/pilot1_vits_mae.yaml
+- one override for each run
+notes:
+- Runs 3a (ResEnc-L) and 3b (hierarchical transformer) are postponed, see the decisions.
+links:
+- text: Table of the runs in issue 26
+  url: https://github.com/sensein/anyzoom/issues/26
+- text: Secondary comparisons
+  url: https://github.com/sensein/anyzoom/blob/de0c9d0e05ea4dc000537f0ca9eace1fb683e298/docs/pilot-analysis.md#secondary-comparisons
