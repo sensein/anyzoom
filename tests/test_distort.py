@@ -240,6 +240,13 @@ def test_a_mirrored_crop_at_zoom_1_is_not_interpolated():
     assert not distort.sided(["cleft", "thalamus", "bright"])
 
 
+def test_the_shift_at_a_joint_is_as_measured():
+    draws = (field(only("joint"), [40, 40, 40], i, shape=[400] * 3, voxel=np.full(3, 20.0)) for i in range(400))
+    shifts = np.abs([f.shift for f in draws])
+    assert np.allclose(np.median(shifts, 0), [30, 10, 40], rtol=0.35)
+    assert (np.percentile(shifts, 95, 0) < [90, 460, 170]).all() and (np.percentile(shifts, 95, 0) > [50, 150, 90]).all()
+
+
 def test_the_step_in_brightness_is_at_the_joint():
     rng = np.random.default_rng(0)
     x = rng.uniform(900, 1100, (16, 48, 48)).astype(np.float32)

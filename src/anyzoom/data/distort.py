@@ -375,8 +375,8 @@ def draw(cfg: dict, shape, voxel, crop, zoom: float, centre, modality: str, orde
         f = replace(f, kind=GAP, tear=replace(edge, at=-abs(edge.at)))  # at least about half of the crop stays
     if hit["joint"]:
         room = np.maximum((shape - 0.5) * voxel - (np.abs(turn) * (f.spacing * (np.array(crop) - 1))).sum(-1), 0)
-        way = rng.normal(size=3)
-        shift = way / np.linalg.norm(way) * cfg["joint_um"] * math.exp(rng.normal() * cfg["joint_spread"])
+        size = np.array(cfg["joint_um"]) * np.exp(np.clip(rng.normal(size=3), -2, 2) * cfg["joint_spread"])  # z, y, x
+        shift = (size * rng.choice([-1, 1], 3)) @ np.stack([along[i] for i in "zyx"])
         reach = float(np.abs(turn.T @ along["y"]) @ (f.spacing * crop)) / 2
         f = replace(f, kind=JOINT, edge=Edge(along["y"], rng.uniform(-1, 1) * reach), width=_logu(rng, *cfg["joint_fade_um"]),
                     shift=np.clip(shift, -0.8 * room, 0.8 * room), step=cfg["joint_step"])

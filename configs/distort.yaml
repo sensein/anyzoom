@@ -27,11 +27,12 @@ data:
     bend_um: 3000.0
     bend_per_um: 80000.0
     bend_wave_um: [10000.0, 100000.0]
-    # light-sheet: the shift has a median of joint_um and exceeds it exp(joint_spread) times in 16 %. Measured: 71 um and 95 %
-    # below 94 um until October 2021, 192 and 521 um later. Two strips overlap by 742 um, over which they are blended.
+    # light-sheet: the shift along z, y and x of the image has the medians joint_um, and in 16 % it is above exp(joint_spread) times
+    # as much. Measured at 2,765 joints: medians 31, 9 and 41 um, 95 % below 75, 434 and 149 um. It is mostly in x and z until October
+    # 2021 (total: median 59 um, 95 % below 94) and in y later (192 and 521 um). Two strips overlap by 742 um and are blended there.
     joint_prob: 0.15
-    joint_um: 60.0
-    joint_spread: 0.98
+    joint_um: [30.0, 10.0, 40.0]
+    joint_spread: [0.5, 1.9, 0.7]
     joint_fade_um: [20.0, 740.0]
     # largest step in log brightness at the joint. Measured at 1,000 joints of blocks at levels 2 to 5: median 0.09 with even light
     # (0.07 where there is no joint), 0.26 as stored. For data without `even_light` use 0.5
