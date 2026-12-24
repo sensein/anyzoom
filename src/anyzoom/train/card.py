@@ -23,6 +23,8 @@ def model_card(cfg: Config, info: dict, samples: int) -> str:
     lines = [f"# {cfg.run.name}", "",
              f"Encoder `{size}` of [anyzoom](https://github.com/sensein/anyzoom), {info['encoder_params'] / 1e6:.1f} M "
              f"parameters, pretrained without labels on {samples:,} crops.", "",
+             *([f"Steps skipped because the gradient was not finite: {info['skipped_steps']}.", ""]
+               if info.get("skipped_steps") else []),
              "## Training data", ""]
     for d in cfg.sources.datasets:
         page = f": https://dandiarchive.org/dandiset/{d.dandiset}" if d.dandiset else ""

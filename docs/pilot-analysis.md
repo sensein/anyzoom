@@ -278,3 +278,9 @@ on labels.
   a brain can be measured only if it is fixed before the runs.
 - **The table that decides the test with three inputs, and what "better" means,** are written down before the test is run.
   Reason: the code reports two tables, and the rule named none.
+- **A guard in the trainer:** a step whose gradient is not finite changes no weights, is counted and is reported; too many stop the
+  run. Steps with a finite gradient are computed as before. Added on 23 December 2026, **after** run R2 with seed 1 (sampling A1) failed:
+  a nearly blank crop in its first batch made the gradient of the untrained model overflow. That run is kept and reported as
+  failed. A1 with seed 1 is run again, with the same list, seed and settings, on the code with the guard, as a new run, and the
+  rule is applied to it. This departs from "nothing is run again" above, decided for this one failure, whose cause is a defect of
+  the trainer and not of a setting.

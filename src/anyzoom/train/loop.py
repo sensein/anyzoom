@@ -16,6 +16,9 @@ Follows allineate's training conventions (train/README.md there):
 * A STOP file in the run directory (touched by the batch script on the time-limit signal) makes the trainer
   checkpoint at the next step and exit with code 3, and the script requeues the job.
 * Checkpoints and logs are checked against `storage.runs_reserve_bytes`, part of the 2 TB budget.
+* A step whose gradient is not finite changes no weights (guard.py). It still counts as a step: the learning rate, the momentum of
+  a teacher and the data go on as if it had been taken. `skipped.jsonl` names the blocks of its batch. Too many such steps stop
+  the run with `ABORTED.json`.
 """
 
 from __future__ import annotations
@@ -59,6 +62,7 @@ from ..storage import Layout, reserve_bytes
 from ..validation import sha256 as validation_sha256
 from . import checkpoint
 from .card import model_card
+from .guard import StepGuard
 from .validate import FixedCrops
 
 EXIT_REQUEUE = 3
@@ -377,6 +381,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
     if is_main:
         (rd / "checkpoints").mkdir(parents=True, exist_ok=True)
         (rd / "REQUEUE").unlink(missing_ok=True)
+        (rd / "ABORTED.json").unlink(missing_ok=True)
         if (rd / "DONE.json").exists():
             log(f"{rd} is finished; nothing to do")
             return 0
@@ -417,11 +422,14 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                             fused=device.type == "cuda")
     step = 0
     reuse = ReuseCounter()  # of this process; workers of other processes read other shards
+    guard = StepGuard()
     state = checkpoint.load_latest(rd, model, opt, log)
     if state is not None:
         step = state["step"]
         if "reuse" in state:
             reuse.load_state_dict(state["reuse"])
+        if "guard" in state:
+            guard.load_state_dict(state["guard"])
         log(f"resumed from step {step}")
     # a step does not use every parameter, for example the embedding and prediction layers of other patch shapes
     net = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank] if device.type == "cuda" else None,
@@ -520,6 +528,7 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             return
         t0 = time.monotonic()
         checkpoint.save(rd, step, model, opt, {"step": step, "identity": identity, "reuse": reuse.state_dict(),
+                                               "guard": guard.state_dict(),
                                                "samples": step * global_batch, "pool": pool_digest(lay.pool),
                                                "config": cfg.to_dict()}, sharded)
         if not is_main:
@@ -529,6 +538,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
             if not passes(int(old.stem.split("-")[1]), global_batch, cfg.train.keep_every):
                 checkpoint.remove(old)
         if final:
+            record["skipped_steps"] = guard.skipped
+            (rd / "run.json").write_text(json.dumps(record, indent=1))
             card = model_card(cfg, record, step * global_batch)
             checkpoint.atomic_save({"encoder": model.encoder.state_dict(), "config": cfg.to_dict(), "step": step, "card": card},
                                    rd / "encoder.pt")
@@ -575,11 +586,13 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 model.progress, model.measure = step / n_steps, logged
             opt.zero_grad(set_to_none=True)
             total = 0.0
+            blocks = []  # of the samples of this step, on this process
             for a in range(accumulate):
                 t0 = time.monotonic()
                 batch = next(it)
                 wait_log += time.monotonic() - t0
                 reuse.add(batch["block"])
+                blocks.append(batch["block"])
                 groups = inputs(batch, device)
                 # masks and modality dropout: a function of the seed and the first sample of this pass
                 torch.manual_seed((cfg.train.seed << 40) + step * global_batch + (rank * accumulate + a) * micro)
@@ -593,14 +606,33 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 n_log += len(batch["block"])
             parts = sizes(model, groups) if logged else {}
             gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.train.clip_grad)
-            opt.step()
-            if cfg.distill.on:
-                model.after_step()
+            norm = gnorm.item()  # the same on every process, because the gradients were summed over them
+            finite = guard(norm)
+            if finite:
+                opt.step()
+                if cfg.distill.on:
+                    model.after_step()
             step += 1
+            if not finite:
+                ids = torch.cat(blocks).tolist()
+                if ddp:
+                    every_rank: list = [None] * world
+                    dist.all_gather_object(every_rank, ids)
+                    ids = [i for part in every_rank for i in part]
+                if is_main:
+                    with open(rd / "skipped.jsonl", "a") as f:
+                        f.write(json.dumps({"step": step, "samples": step * global_batch, "grad_norm": str(norm),
+                                            "loss": str(float(total)), "skipped": guard.skipped, "blocks": ids}) + "\n")
+                log(f"SKIPPED step {step}: the gradient norm is {norm}; weights unchanged, {guard.skipped} skipped so far")
+                if reason := guard.problem(step):
+                    if is_main:
+                        (rd / "ABORTED.json").write_text(json.dumps({"step": step, "skipped": guard.skipped, "reason": reason}))
+                    raise SystemExit(f"{rd}: stopped at step {step}: {reason}. See {rd / 'skipped.jsonl'} for the blocks.")
             if logged:
                 dt = time.monotonic() - t_log
                 rec = {"step": step, "samples": step * global_batch, "loss": float(total), "lr": opt.param_groups[0]["lr"],
-                       "grad_norm": gnorm.item(), **parts, "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
+                       "grad_norm": norm, "grad_norm_max": guard.window(), "skipped": guard.skipped, **parts,
+                       "samples_per_s": n_log * world / dt, "data_wait": wait_log / dt,
                        "geometry": batch["geometry"], "tokens": info["tokens"],
                        **{k: float(v) for k, v in info.items() if k not in ("tokens", "visible", "each")}, **reuse.summary(),
                        **by.summary(), "time": time.time()}
@@ -645,8 +677,8 @@ def main(config: str | list, overrides: list[str], print_run_dir: bool = False, 
                 return EXIT_REQUEUE
     save(final=True)
     if is_main:
-        (rd / "DONE.json").write_text(json.dumps({"step": step, "time": time.time()}))
-        log(f"done at step {step}; encoder weights in {rd / 'encoder.pt'}")
+        (rd / "DONE.json").write_text(json.dumps({"step": step, "time": time.time(), "skipped": guard.skipped}))
+        log(f"done at step {step}, {guard.skipped} steps skipped; encoder weights in {rd / 'encoder.pt'}")
     if ddp:
         dist.barrier()
         dist.destroy_process_group()

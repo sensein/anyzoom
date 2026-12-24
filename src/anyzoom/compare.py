@@ -125,7 +125,10 @@ def read_run(rd: Path) -> dict:
     if not rows:
         raise ValueError(f"{rd.name}: no validation yet")
     train, settings, last = cfg["train"], _settings(cfg), score(rows[-1])
-    return {"name": rd.name, "seed": train["seed"], "lr": train["lr"],
+    done = rd / "DONE.json"
+    ended = json.loads(done.read_text()) if done.exists() else {}
+    skipped = ended.get("skipped", metrics[-1].get("skipped") if metrics else None)  # not in runs from before the guard
+    return {"name": rd.name, "seed": train["seed"], "lr": train["lr"], "skipped": skipped,
             "finished": (rd / "DONE.json").exists() and rows[-1]["samples"] >= train["samples"],
             "same": {"shard list": record["shard_list_sha256"], "even light": record.get("even_light_sha256", ""),
                      "voxel height table": record.get("voxel_heights_sha256", ""),
@@ -285,7 +288,7 @@ def table(runs: list[dict]) -> str:
     sets = sorted({d for r in runs for d in r["parts"]})
     head = ["Run", "Seed", "Rate", "Crops", "R", *sets,
             "Validation, same octaves", "Held-out region", "Region minus validation",
-            "The same, crops with even light only", "Stop"]
+            "The same, crops with even light only", "Skipped steps", "Stop"]
     rows = ["| " + " | ".join(head) + " |", "|" + " --- |" * len(head)]
     for r in runs:
         rows.append("| " + " | ".join([
@@ -295,6 +298,7 @@ def table(runs: list[dict]) -> str:
             *((f"{r['region']['validation']:.4f}", f"{r['region']['region']:.4f}", f"{r['region']['difference']:+.4f}")
               if r["region"] else ("", "", "")),
             f"{r['region_even']['difference']:+.4f} ({r['region_even']['octaves']} octaves)" if r["region_even"] else "",
+            "not recorded" if r["skipped"] is None else str(r["skipped"]),
             ", ".join(r["stop"]) or "no"]) + " |")
     rows += ["", "The held-out region is light-sheet only, so these columns compare light sheet with light sheet."] if any(
         r["region"] for r in runs) else []
