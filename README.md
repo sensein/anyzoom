@@ -477,6 +477,12 @@ The log also has the largest absolute shift, scale and gate over the samples of 
 `model.cond_norm`), and the gradient norms of the modulation layer, the conditioning, the patch embedding and the first block
 (`grad_norm_ada`, `_cond`, `_embed`, `_block0`). When `grad_norm` stays above 10 times its median for three logged steps in a row
 after warm-up, the log has a line that starts with `ALARM`, and `grad_alarm` is true for as long as that lasts. The run goes on.
+`grad_norm_max` is the largest norm before clipping of all steps since the row before, not only of the step of the row.
+
+A step whose gradient is not finite changes no weights: the optimizer and the teacher are left as they are, and the learning rate
+and the data go on as if the step had been taken. Such steps are counted (`skipped` in the log and in `DONE.json`, and in the
+table of `anyzoom compare`), and `skipped.jsonl` names the blocks of each batch. The run stops with `ABORTED.json` after 20 of them
+in a row, or, from step 1,001 on, when they are more than 1 % of all steps so far.
 `train.keep_every=1000000` keeps a checkpoint every million samples besides the last two, unless the storage reserve is full.
 
 `train.samples` and `train.global_batch` count over all GPUs. The share per GPU follows from the GPU count, and larger
