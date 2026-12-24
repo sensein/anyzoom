@@ -429,8 +429,9 @@ def _openings(cfg: dict, f: Field, extent: float, rng: np.random.Generator) -> t
     return tuple(out)
 
 
-def _fitted(f: Field, shape: np.ndarray) -> Field:
-    """The field with its centre, zoom and, if need be, strength such that all it shows lies in the block."""
+def _fitted(f: Field, shape: np.ndarray) -> Field | None:
+    """The field with its centre, zoom and, if need be, strength such that all it shows lies in the block. None
+    if nothing fits, as in a block of a small volume that is no larger than the crop: such a crop stays as it is."""
     for strength in (1.0, 0.5, 0.25, 0.0):
         g = replace(f, matrix=np.eye(3) + strength * (f.matrix - np.eye(3)), wrong=f.wrong**strength,
                     bends=f.bends * np.array([strength] * 3 + [1] * 4), shift=strength * f.shift if f.kind == JOINT else f.shift)
@@ -462,7 +463,7 @@ def _fitted(f: Field, shape: np.ndarray) -> Field:
             if zoom < max(1.0, 0.85 * f.zoom):
                 break
             g = replace(g, spacing=g.spacing * zoom / g.zoom, zoom=zoom)
-    raise ValueError(f"crop {f.crop} at zoom {f.zoom:.3f} does not fit its block {tuple(shape)}")
+    return None
 
 
 # ----- the sampler in torch

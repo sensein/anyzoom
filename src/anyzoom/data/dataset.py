@@ -134,6 +134,8 @@ def crop_block(block: np.ndarray, voxel: np.ndarray, crop: list[int], thin_axis:
     size, corner = vox * np.array(region) / np.array(crop), vox * np.array(origin)
     if bend is not None:
         size = bend.voxel_um()
+        if x.dtype == np.int16 and x.min() >= 0:  # MRI: the same bytes, for which there is compiled code
+            x = x.view(np.uint16)
         if fast.available(x.dtype):
             t = torch.empty(list(crop), dtype=torch.half)
             fast.warp(x, bend.lattice(), distort.STEP, bend.kind, t.numpy(), base)

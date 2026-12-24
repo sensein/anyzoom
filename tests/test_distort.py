@@ -180,6 +180,8 @@ def test_the_compiled_sampler_is_the_same_to_the_rounding_of_half_precision(monk
         with monkeypatch.context() as m:
             m.setattr(fast, "numba", None)
             b = crop_block(block, VOXEL, crop, thin, None, place=place, bend=f)
+        signed = crop_block((block // 2).astype(np.int16), VOXEL, crop, thin, None, place=place, bend=f)[0]
+        assert torch.equal(signed, crop_block(block // 2, VOXEL, crop, thin, None, place=place, bend=f)[0])
         assert a[0].dtype == torch.half and b[0].dtype == torch.float32 and np.array_equal(a[1], b[1])
         x, y = a[0].float(), b[0]
         assert ((x == 0) != (y == 0)).float().mean() < 1e-3
@@ -228,6 +230,18 @@ def test_corners_hold_tissue_and_a_full_block_only_turns_by_right_angles():
         f = field(only("rotate"), [1, 64, 64], seed, [16, 128, 128], 2.0, voxel=np.full(3, 20.0))
         angle = np.degrees(np.arctan2(f.turn[1, 2], f.turn[2, 2])) % 90
         assert min(angle, 90 - angle) < 3
+
+
+def test_a_block_no_larger_than_the_crop_is_left_alone():
+    block, kept = np.full((64, 128, 256), 7, np.uint16), 0
+    for seed in range(60):
+        f = field({**ALL, "rotate_prob": 1.0}, [16, 128, 128], seed, block.shape)
+        kept += f is None
+        shown = np.full(1, 7) if f is None else distort.warp(torch.from_numpy(block.astype(np.float32)), f).numpy()
+        assert ((shown == 0) | (np.abs(shown - 7) < 1e-3)).all()
+    assert kept
+    for seed in range(20):
+        assert field(ALL, [80, 80, 80], seed, [80, 80, 80]) is None
 
 
 def test_a_mirrored_crop_at_zoom_1_is_not_interpolated():
