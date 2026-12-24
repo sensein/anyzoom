@@ -197,6 +197,22 @@ def test_runs_that_do_not_match_are_refused(tmp_path):
         rule(ref, mixed, ref)
 
 
+def test_a_config_without_distort_has_the_distortions_off(tmp_path):
+    ref = _three(tmp_path)  # configs as older code wrote them: no data.distort
+
+    def pair(name, *datas):
+        return [_run(tmp_path, f"{name}{s}", s, _row(ls=0.3), data=d) for s, d in enumerate(datas)]
+    off = {"distort": {}}
+    for i, setting in enumerate((pair("new", off, off), pair("mixed", off, {}))):
+        assert rule(ref, setting, ref)["verdict"] == "the setting replaces it", i
+    on = {"distort": {"rotate": 0.5}}
+    for i, datas in enumerate((({}, on), (off, on), (on, {}))):
+        with pytest.raises(ValueError, match="both in the setting but differ in .*data.distort"):
+            rule(ref, pair(f"on{i}-", *datas), ref)
+    with pytest.raises(ValueError, match="both in the setting but differ in data.voxel_heights"):
+        rule(ref, pair("other", off, {"voxel_heights": "measured"}), ref)
+
+
 def test_a_change_of_the_loss_needs_the_labels(tmp_path):
     ref = _three(tmp_path)
     runs = [_run(tmp_path, f"m{s}", s, *(_row(n, ls=0.3) for n in (1_500_160, 3_000_064)), model={"mask_ratio": 0.6},

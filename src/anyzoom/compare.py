@@ -113,6 +113,8 @@ def _settings(cfg: dict) -> dict:
     walk({s: {k: v for k, v in x.items() if k not in (Config._UNHASHED.get(s) or ())} if isinstance(x, dict) else x
           for s, x in cfg.items() if Config._UNHASHED.get(s, ()) is not None}, "")
     out.pop("train.seed", None)
+    if not any(k.startswith("data.distort.") for k in out):
+        out["data.distort"] = {}  # empty is off; code from before the distortions did not write the key and had none
     return out
 
 
