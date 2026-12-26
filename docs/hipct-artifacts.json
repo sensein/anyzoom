@@ -1,0 +1,25 @@
+{
+  "about": "Places of artifacts in HiP-CT volumes, for issue #131. Voxels are of level 0. Read by eye, about 10 voxels exact.",
+  "volume": {
+    "dandiset": "001278",
+    "version": "draft",
+    "path": "derivatives/sub-Hb2/micr/sub-Hb2_sample-leftHemi_acq-overview_desc-masked_XPCT.ome.zarr",
+    "asset": "521153a6-7b11-4ce3-96ff-813cc77e6ed4",
+    "zarr": "https://dandiarchive.s3.amazonaws.com/zarr/53e4e1bf-d6a7-4346-9fc8-e500aad10b33/",
+    "zarr_checksum": "e105d763ffc07fb421f85f6d1a4c88e6-761--225002504509",
+    "axes": ["x", "y", "z"],
+    "shape": [8560, 6640, 10902],
+    "voxel_um": 15.732,
+    "display_range": [27585, 29982]
+  },
+  "views": [
+    { "id": "A", "plane": "z", "center": [4660.6, 3687.3, 5537.5], "right": "+y", "down": "-x", "shows": ["rings"] },
+    { "id": "B", "plane": "y", "center": [4665.4, 3689.3, 5353.2], "right": "+z", "down": "-x", "shows": ["rings"] },
+    { "id": "C", "plane": "z", "center": [4032.5, 3255.7, 7261.5], "right": "+y", "down": "-x", "shows": ["rings", "streaks"] }
+  ],
+  "artifacts": [
+    { "id": "rings", "axis": "z", "center_xy": [4673, 3682], "seen_at_z": [5538, 7262] },
+    { "id": "streaks-ventricle", "source": [4059, 3231, 7262] },
+    { "id": "streaks-sulcus", "source": [3132, 4928, 7262] }
+  ]
+}
