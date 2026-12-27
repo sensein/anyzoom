@@ -1,0 +1,93 @@
+title: ViT-S with 12 blocks, 30 M crops, as the encoder for the label tests
+status: done
+date: 2026-12-27
+question: Is an encoder of 30 M crops on the current data list better for the labels than the runs of 10 M crops and run 1a?
+rule:
+  text: Mean probe Dice above 0.82 and higher than run 1a in at least 3 of 4 donors is a sign of a better encoder; 0.77 to
+    0.82 is no difference found against the runs of 10 M crops and run 1a; below 0.77 is worse than expected. R below 0.665
+    says that the further crops still lower the loss.
+  fixed: 27 December 2026 (26 December, US time), before the run started
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-8110845383
+links:
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/551f4009d35b8cb6b09ba0673f91b1168dd92c4c/docs/pilot-analysis.md#rule
+- text: Result on issue 26
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-8116555212
+runs:
+- name: s12-30m-dc4c98af37
+  state: finished
+  started: 2026-12-27 03:49
+  finished: 2026-12-27 08:10
+  starts: 1
+  commit: 551f4009d35b8cb6b09ba0673f91b1168dd92c4c
+  uncommitted_changes: false
+  config_hash: f75d02c9e8816ce57449bf546bb937dea9c7c3cfb4a8dfd4718b8a65025b2613
+  seed: 0
+  samples_planned: 30000000
+  samples_at_last_validation: 30000128
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.sampling: blocks
+    data.normalization: window
+    data.voxel_heights: measured+inferred
+    data.crop_offset: true
+    data.loader_code: compiled
+    train.lr: 0.0003
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v2
+    sha256: cbda8659dbb649d38518c64ab97127d84fc27fd1963b70bceb724fa600c61f8a
+    heldout_sha256: 35ef277aeaaa28a3bc17e3a7e1c9a739500b5231a65efaff237b132a9c54931f
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    even_light_sha256: 7a1ae7b7adb27fd2b56f9019367e9eda6622a00cffd148fd0bac9109d55c4381
+    voxel_heights_sha256: de33a4fe8c699210ed5599633b4ed096324c88ff69c7629e7b1f2395683288df
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 178607
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 10612
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 20144
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    cpu: Intel(R) Xeon(R) Platinum 8462Y+, AVX512
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 22813824
+    sha256: 9e5194a3e4758683baa798f8271f5da31d20f915a9ee4a8076a55fe28fc40156
+summary: One run, seed 0, rate 3e-4, sampling A0, then the probe with three inputs on the four development donors.
+configs:
+- configs/pilot.yaml
+- configs/runs/base.yaml
+- train.samples=30_000_000
+- train.lr=3e-4
+- train.seed=0
+data: The list pilot-v2.
