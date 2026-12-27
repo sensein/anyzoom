@@ -1,0 +1,443 @@
+title: Model size at 10 M crops
+status: done
+date: '2026-12-26'
+question: Does a model with 24 blocks, or ViT-B, do better than ViT-S with 12 blocks after 10 M crops?
+summary: 'Six runs: ViT-S with 12 and with 24 blocks and ViT-B with 12 blocks, seeds 0 and 1, sampling A0, each at the rate
+  that R4 chose.'
+rule:
+  text: A larger size replaces ViT-S with 12 blocks only if R at 10 M crops is lower by at least 1 % and by more than 2 s,
+    for both seeds, no dataset and neither light-sheet level 0 nor 1 is worse by more than 1 %, and the probe Dice on the
+    development donors is not lower by more than 0.01. s is the seed spread of R at 3 M crops.
+  fixed: 23 December 2026, before any score R was read; what two seeds can show was written down on 26 December, before these
+    runs
+  url: https://github.com/sensein/anyzoom/blob/551f4009d35b8cb6b09ba0673f91b1168dd92c4c/docs/pilot-analysis.md#rule
+configs:
+- configs/pilot.yaml
+- configs/runs/base.yaml
+- configs/runs/s24.yaml or b12.yaml
+- train.samples=10_000_000
+- train.lr=3e-4 (ViT-S), 1.5e-4 (ViT-B)
+- train.seed=0, 1
+data: The list pilot-v2.
+links:
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/551f4009d35b8cb6b09ba0673f91b1168dd92c4c/docs/pilot-analysis.md#rule
+- text: Issue 26
+  url: https://github.com/sensein/anyzoom/issues/26
+runs:
+- name: r5-s12-6e75e998b8
+  state: finished
+  started: 2026-12-26 18:34
+  finished: 2026-12-26 20:03
+  starts: 1
+  commit: 551f4009d35b8cb6b09ba0673f91b1168dd92c4c
+  uncommitted_changes: false
+  config_hash: 641813510c2db4e98b4fa4592897c23f4e4d17cf41165027a57bf6eddc5efd60
+  seed: 0
+  samples_planned: 10000000
+  samples_at_last_validation: 10000128
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.sampling: blocks
+    data.normalization: window
+    data.voxel_heights: measured+inferred
+    data.crop_offset: true
+    data.loader_code: compiled
+    train.lr: 0.0003
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v2
+    sha256: cbda8659dbb649d38518c64ab97127d84fc27fd1963b70bceb724fa600c61f8a
+    heldout_sha256: 35ef277aeaaa28a3bc17e3a7e1c9a739500b5231a65efaff237b132a9c54931f
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    even_light_sha256: 7a1ae7b7adb27fd2b56f9019367e9eda6622a00cffd148fd0bac9109d55c4381
+    voxel_heights_sha256: de33a4fe8c699210ed5599633b4ed096324c88ff69c7629e7b1f2395683288df
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 178607
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 10612
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 20144
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    cpu: Intel(R) Xeon(R) Platinum 8462Y+, AVX512
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 22813824
+    sha256: a4f74a47f7109231d9f38ca0a620e94501ff2293aa3b607a8105b6e295e665b4
+- name: r5-s12-0104a6d0ef
+  state: finished
+  started: 2026-12-26 18:34
+  finished: 2026-12-26 20:08
+  starts: 1
+  commit: 551f4009d35b8cb6b09ba0673f91b1168dd92c4c
+  uncommitted_changes: false
+  config_hash: a76373e18a3109d27c20cc5951df1ecab9a64e5f7700ba7bb21126b99c8ac8ee
+  seed: 1
+  samples_planned: 10000000
+  samples_at_last_validation: 10000128
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.sampling: blocks
+    data.normalization: window
+    data.voxel_heights: measured+inferred
+    data.crop_offset: true
+    data.loader_code: compiled
+    train.lr: 0.0003
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v2
+    sha256: cbda8659dbb649d38518c64ab97127d84fc27fd1963b70bceb724fa600c61f8a
+    heldout_sha256: 35ef277aeaaa28a3bc17e3a7e1c9a739500b5231a65efaff237b132a9c54931f
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    even_light_sha256: 7a1ae7b7adb27fd2b56f9019367e9eda6622a00cffd148fd0bac9109d55c4381
+    voxel_heights_sha256: de33a4fe8c699210ed5599633b4ed096324c88ff69c7629e7b1f2395683288df
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 178607
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 10612
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 20144
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    cpu: Intel(R) Xeon(R) Platinum 8462Y+, AVX512
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 22813824
+    sha256: fca0ecbfed2e32b2d740a0bfc0e1c9b9870dc30b3be7b1401491cac4336ea3e8
+- name: r5-s24-4f5506354b
+  state: finished
+  started: 2026-12-26 19:35
+  finished: 2026-12-26 21:38
+  starts: 1
+  commit: 551f4009d35b8cb6b09ba0673f91b1168dd92c4c
+  uncommitted_changes: false
+  config_hash: 709c062e21be77ca3705235a1aca9dcd0f576fb8b43121b44b34aefe1014c1b8
+  seed: 0
+  samples_planned: 10000000
+  samples_at_last_validation: 10000128
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.depth: 24
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.sampling: blocks
+    data.normalization: window
+    data.voxel_heights: measured+inferred
+    data.crop_offset: true
+    data.loader_code: compiled
+    train.lr: 0.0003
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v2
+    sha256: cbda8659dbb649d38518c64ab97127d84fc27fd1963b70bceb724fa600c61f8a
+    heldout_sha256: 35ef277aeaaa28a3bc17e3a7e1c9a739500b5231a65efaff237b132a9c54931f
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    even_light_sha256: 7a1ae7b7adb27fd2b56f9019367e9eda6622a00cffd148fd0bac9109d55c4381
+    voxel_heights_sha256: de33a4fe8c699210ed5599633b4ed096324c88ff69c7629e7b1f2395683288df
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 178607
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 10612
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 20144
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    cpu: Intel(R) Xeon(R) Platinum 8462Y+, AVX512
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 44118144
+    sha256: 99697dde815f735f1bfcf320c1b8793e037b656132a1eba46cd946761ce86533
+- name: r5-s24-9042db21ad
+  state: finished
+  started: 2026-12-26 20:03
+  finished: 2026-12-26 22:06
+  starts: 1
+  commit: 551f4009d35b8cb6b09ba0673f91b1168dd92c4c
+  uncommitted_changes: false
+  config_hash: 91adf76ec3520566c5630b4f52430a7893e5782013356448454fea31403e75de
+  seed: 1
+  samples_planned: 10000000
+  samples_at_last_validation: 10000128
+  settings:
+    model.name: vit
+    model.size: vit_s
+    model.depth: 24
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.sampling: blocks
+    data.normalization: window
+    data.voxel_heights: measured+inferred
+    data.crop_offset: true
+    data.loader_code: compiled
+    train.lr: 0.0003
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v2
+    sha256: cbda8659dbb649d38518c64ab97127d84fc27fd1963b70bceb724fa600c61f8a
+    heldout_sha256: 35ef277aeaaa28a3bc17e3a7e1c9a739500b5231a65efaff237b132a9c54931f
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    even_light_sha256: 7a1ae7b7adb27fd2b56f9019367e9eda6622a00cffd148fd0bac9109d55c4381
+    voxel_heights_sha256: de33a4fe8c699210ed5599633b4ed096324c88ff69c7629e7b1f2395683288df
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 178607
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 10612
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 20144
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    cpu: Intel(R) Xeon(R) Platinum 8462Y+, AVX512
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 44118144
+    sha256: 3df0d8ba69591781c34639882efc6622b4baebb88265bd80ca2d36ad211b7b79
+- name: r5-b12-fb03011304
+  state: finished
+  started: 2026-12-26 21:38
+  finished: 2026-12-26 23:53
+  starts: 1
+  commit: 551f4009d35b8cb6b09ba0673f91b1168dd92c4c
+  uncommitted_changes: false
+  config_hash: daa9e889453c75a4a1f9fcdcbd1228276fb3592e2e5ef6981cb45ebe23c41996
+  seed: 0
+  samples_planned: 10000000
+  samples_at_last_validation: 10000128
+  settings:
+    model.name: vit
+    model.size: vit_b
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.sampling: blocks
+    data.normalization: window
+    data.voxel_heights: measured+inferred
+    data.crop_offset: true
+    data.loader_code: compiled
+    train.lr: 0.00015
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v2
+    sha256: cbda8659dbb649d38518c64ab97127d84fc27fd1963b70bceb724fa600c61f8a
+    heldout_sha256: 35ef277aeaaa28a3bc17e3a7e1c9a739500b5231a65efaff237b132a9c54931f
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    even_light_sha256: 7a1ae7b7adb27fd2b56f9019367e9eda6622a00cffd148fd0bac9109d55c4381
+    voxel_heights_sha256: de33a4fe8c699210ed5599633b4ed096324c88ff69c7629e7b1f2395683288df
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 178607
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 10612
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 20144
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    cpu: Intel(R) Xeon(R) Platinum 8462Y+, AVX512
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 90452736
+    sha256: 44f9581aaa90682909ab8d28f9d6d152d41275461ca67158db2509dcc702f88c
+- name: r5-b12-c50175334f
+  state: finished
+  started: 2026-12-26 22:06
+  finished: 2026-12-27 00:20
+  starts: 1
+  commit: 551f4009d35b8cb6b09ba0673f91b1168dd92c4c
+  uncommitted_changes: false
+  config_hash: 9af8e7a024907a66e4c210d1e35186d894b791b959a2b4ae51588e34edd44bd1
+  seed: 1
+  samples_planned: 10000000
+  samples_at_last_validation: 10000128
+  settings:
+    model.name: vit
+    model.size: vit_b
+    model.conditioning: true
+    model.cond_norm: true
+    model.mod_limit: 3.0
+    model.qk_norm: true
+    model.mask_ratio: 0.75
+    data.sampling: blocks
+    data.normalization: window
+    data.voxel_heights: measured+inferred
+    data.crop_offset: true
+    data.loader_code: compiled
+    train.lr: 0.00015
+    train.warmup_samples: 150000
+    train.global_batch: 256
+    train.weight_decay: 0.05
+    train.clip_grad: 1.0
+    train.amp: bf16
+    train.compile: true
+  data:
+    list: pilot-v2
+    sha256: cbda8659dbb649d38518c64ab97127d84fc27fd1963b70bceb724fa600c61f8a
+    heldout_sha256: 35ef277aeaaa28a3bc17e3a7e1c9a739500b5231a65efaff237b132a9c54931f
+    validation_sha256: df8e0ee8089172854cefdbd77e39234f6f38d596afad44fde7237d2befa7b96e
+    even_light_sha256: 7a1ae7b7adb27fd2b56f9019367e9eda6622a00cffd148fd0bac9109d55c4381
+    voxel_heights_sha256: de33a4fe8c699210ed5599633b4ed096324c88ff69c7629e7b1f2395683288df
+    datasets:
+      dandi-000108:
+        modality: lightsheet
+        blocks: 178607
+        specimens:
+        - sub-MITU01
+        - sub-MITU01h3
+        licenses:
+        - spdx:CC-BY-4.0
+      dandi-000243:
+        modality: mri
+        blocks: 10612
+        specimens:
+        - sub-S01
+        licenses:
+        - spdx:CC-BY-4.0
+      linc-001278-hipct:
+        modality: xray
+        blocks: 20144
+        specimens:
+        - sub-Hb2
+        licenses:
+        - spdx:CC-BY-4.0
+  hardware:
+    gpu: NVIDIA H100 80GB HBM3
+    gpus: 1
+    cpu: Intel(R) Xeon(R) Platinum 8462Y+, AVX512
+    torch: 2.16.0+cu132
+  encoder:
+    parameters: 90452736
+    sha256: 6002dc317a4a4a24c9b8f3a577e34764df70360835ec4b06b83d8b7875a6fe58
