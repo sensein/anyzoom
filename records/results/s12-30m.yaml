@@ -1,0 +1,145 @@
+title: 30 M crops lowered the loss on hidden patches, with no difference found on labels
+status: valid
+date: 2026-12-27
+experiment: s12-30m
+kind: labels
+short: 'Early check on four development donors: mean Dice 0.786, against 0.798 and 0.776 at 10 M crops and 0.796 for run 1a.
+  By the rule set before: no difference found. R 0.6579 against 0.6719 at 10 M crops.'
+floor: 0.185 mean Dice (most frequent class); brightness and contrast 0.759; random weights 0.682.
+ceiling: 0.878 mean Dice (one true label per token).
+prevalence: White matter 0.38, infragranular layers 0.35, supragranular layers 0.27.
+table:
+  columns:
+  - Input
+  - I55
+  - I63
+  - I64
+  - EXC022
+  - Mean
+  rows:
+  - - 'Floor: most frequent class'
+    - '0.182'
+    - '0.188'
+    - '0.180'
+    - '0.188'
+    - '0.185'
+  - - Brightness and contrast
+    - '0.708'
+    - '0.793'
+    - '0.793'
+    - '0.741'
+    - '0.759'
+  - - Random weights, 3 seeds
+    - '0.703'
+    - '0.579'
+    - '0.801'
+    - '0.646'
+    - '0.682'
+  - - Run 1a, 30 M
+    - '0.746'
+    - '0.830'
+    - '0.832'
+    - '0.776'
+    - '0.796'
+  - - 10 M, seed 0
+    - '0.759'
+    - '0.817'
+    - '0.845'
+    - '0.770'
+    - '0.798'
+  - - 10 M, seed 1
+    - '0.707'
+    - '0.824'
+    - '0.843'
+    - '0.730'
+    - '0.776'
+  - - 30 M, seed 0
+    - '0.751'
+    - '0.811'
+    - '0.847'
+    - '0.735'
+    - '0.786'
+  - - Ceiling
+    - '0.846'
+    - '0.888'
+    - '0.896'
+    - '0.881'
+    - '0.878'
+tables:
+- columns:
+  - Encoder
+  - White matter
+  - Infragranular
+  - Supragranular
+  - Balanced accuracy
+  - MCC
+  rows:
+  - - Run 1a
+    - '0.888'
+    - '0.729'
+    - '0.770'
+    - '0.796'
+    - '0.703'
+  - - 10 M, seed 0
+    - '0.883'
+    - '0.731'
+    - '0.779'
+    - '0.797'
+    - '0.704'
+  - - 10 M, seed 1
+    - '0.883'
+    - '0.679'
+    - '0.766'
+    - '0.781'
+    - '0.684'
+  - - 30 M, seed 0
+    - '0.880'
+    - '0.710'
+    - '0.769'
+    - '0.787'
+    - '0.690'
+- columns:
+  - Run
+  - R
+  - Light sheet
+  - MRI
+  - HiP-CT
+  - Light-sheet level 0
+  - Light-sheet level 1
+  rows:
+  - - 10 M, seed 0
+    - '0.6727'
+    - '0.5328'
+    - '0.7227'
+    - '0.7625'
+    - '0.7066'
+    - '0.6816'
+  - - 10 M, seed 1
+    - '0.6711'
+    - '0.5319'
+    - '0.7208'
+    - '0.7607'
+    - '0.7047'
+    - '0.6797'
+  - - 30 M, seed 0
+    - '0.6579'
+    - '0.5220'
+    - '0.7057'
+    - '0.7461'
+    - '0.6917'
+    - '0.6630'
+shows:
+- Above brightness and contrast in 3 of 4 donors, mean difference +0.028.
+- Higher than run 1a in 2 of 4 donors.
+- 'No stop rule was met: R never rose more than twice in a row, no gradient alarm, no skipped step.'
+- 'Cost, measured: 4.7 H100 GPU-hours for the run and the probe.'
+limits:
+- One seed. The two seeds at 10 M crops differ by 0.022 Dice.
+- Four development donors and MRI only; an early check, not a validation.
+- Run 1a differs in data list, rate, guard, correction of light and voxel heights; which of these matters is not tested.
+- R of run 1a comes from another data list and is not compared.
+links:
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/551f4009d35b8cb6b09ba0673f91b1168dd92c4c/docs/pilot-analysis.md#rule
+- text: Result on issue 26
+  url: https://github.com/sensein/anyzoom/issues/26#issuecomment-8116555212
