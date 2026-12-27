@@ -1,7 +1,7 @@
-title: 'Proposed: ViT-S with 12 blocks stays'
+title: ViT-S with 12 blocks stays
 status: valid
 date: '2026-12-27'
-by: The rule fixed before R4; proposed, not yet approved by Satra
+by: Satra
 timing: after
 what: ViT-S with 12 blocks remains the size of the pretraining.
 why: Neither ViT-S with 24 blocks nor ViT-B lowered R by 1 % at 10 M crops.
