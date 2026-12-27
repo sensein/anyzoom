@@ -1,0 +1,17 @@
+title: ViT-S with 12 blocks stays
+status: valid
+date: '2026-12-27'
+by: Satra
+timing: after
+what: ViT-S with 12 blocks remains the size of the pretraining.
+why: Neither ViT-S with 24 blocks nor ViT-B lowered R by 1 % at 10 M crops.
+alternatives: More seeds, or other learning rates for the larger sizes.
+based_on:
+- sizes-10m
+about:
+- sizes-10m
+links:
+- text: Rule, score R and stop rules
+  url: https://github.com/sensein/anyzoom/blob/551f4009d35b8cb6b09ba0673f91b1168dd92c4c/docs/pilot-analysis.md#rule
+- text: Issue 26
+  url: https://github.com/sensein/anyzoom/issues/26
