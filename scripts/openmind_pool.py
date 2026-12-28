@@ -23,6 +23,7 @@ import io
 import json
 import shutil
 import tarfile
+import zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -104,10 +105,10 @@ def blocks_of(job) -> list[tuple]:
     """The encoded blocks of one image: (data, how, meta)."""
     import nibabel as nib
     number, row, files, per, templates, least, seed = job
-    load = [nib.Nifti1Image.from_bytes(gzip.decompress(b)) for b in files]
-    try:
-        x, a, voxel = prepared(*load)
-    except ValueError:
+    try:  # a few files of the source are broken: cut off, or with masks of another shape
+        x, a, voxel = prepared(*(nib.Nifti1Image.from_bytes(gzip.decompress(b)) for b in files))
+    except (ValueError, OSError, EOFError, IndexError, zlib.error, nib.spatialimages.HeaderDataError) as error:
+        print(f"left out {row['image_path']}: {type(error).__name__}: {error}", flush=True)
         return []
     codec = block_codec("zstd", 5)
     rng = np.random.default_rng([seed, int(hashlib.sha256(row["image_path"].encode()).hexdigest()[:12], 16)])
