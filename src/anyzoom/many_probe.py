@@ -8,11 +8,11 @@
 of that config) from random weights (three seeds). The features of every donor or group are kept in `--out`; a second
 start reads them.
 
-With `--regions` the folder holds `subjects.txt`, `synthseg/image/S.nii.gz`, `synthseg/seg/S.nii.gz` and `synthseg/qc/S.csv`
-(SynthSeg with --resample and --qc). The labels are automatic, so a score is agreement with the program, not accuracy. A
-subject with a quality score below `LEAST_QC` is left out. The subjects go to 4 groups in turn, and a group takes the place of
-a donor, so no subject is in two groups. A class is scored if it is the most frequent one in at least `LEAST_TOKENS` tokens of
-every group.
+With `--regions` the folder holds `subjects.txt`, `t1w/S_run-1_T1w.nii.gz`, `synthseg/seg/S.nii.gz` and
+`synthseg/qc/S.csv` (SynthSeg with --qc and --resample, whose image in `synthseg/image` is taken where it wrote one). The labels
+are automatic, so a score is agreement with the program, not accuracy. A subject with a quality score below `LEAST_QC` is left
+out. The subjects go to 4 groups in turn, and a group takes the place of a donor, so no subject is in two groups. A class is
+scored if it is the most frequent one in at least `LEAST_TOKENS` tokens of every group.
 """
 
 from __future__ import annotations
@@ -67,7 +67,9 @@ class ArrayVolume:
 
     def __init__(self, folder: Path, subject: str):
         import nibabel as nib
-        image = nib.as_closest_canonical(nib.load(folder / "synthseg" / "image" / f"{subject}.nii.gz"))
+        resampled = folder / "synthseg" / "image" / f"{subject}.nii.gz"  # SynthSeg writes it only if it resampled
+        image = nib.as_closest_canonical(nib.load(resampled if resampled.exists() else
+                                                  folder / "t1w" / f"{subject}_run-1_T1w.nii.gz"))
         seg = nib.as_closest_canonical(nib.load(folder / "synthseg" / "seg" / f"{subject}.nii.gz"))
         if image.shape != seg.shape or not np.allclose(image.affine, seg.affine, atol=1e-3):
             raise ValueError(f"{subject}: image and labels are not on one grid")
