@@ -301,8 +301,9 @@ def table(rows: list[dict], classes: list[str]) -> str:
                          + " | ".join(f(t["classes"][c]["pr_auc"]) for c in classes) + f" | {setting} | {state} |")
         random = [t["mean_dice"] for n, t in mine.items() if n.startswith("random")]
         share = ", ".join(f"{c} {f(mine['majority']['classes'][c]['prevalence'])}" for c in classes)
-        lines.append(f"| {d} | random, {len(random)} seeds: mean Dice {f(float(np.mean(random)))} "
-                     f"(range {f(min(random))} to {f(max(random))}); prevalence: {share} |" + " |" * columns)
+        of_random = (f"random, {len(random)} seeds: mean Dice {f(float(np.mean(random)))} "
+                     f"(range {f(min(random))} to {f(max(random))}); ") if random else ""
+        lines.append(f"| {d} | {of_random}prevalence: {share} |" + " |" * columns)
     return "\n".join(lines) + "\n\n" + spread(rows, classes)
 
 
