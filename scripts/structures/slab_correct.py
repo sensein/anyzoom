@@ -9,6 +9,7 @@ import sys, os, json, subprocess, traceback, numpy as np
 
 A = os.environ["ALLINEATE"]
 sys.path[:0] = [A + "/scripts", A + "/src"]
+# A record of a finished run: it needs allineate at dffe7fe7 (46095360 before its history was rewritten), where the package is `hwseg`.
 import illumination_eval as E
 from hwseg import illumination as IL
 from anyzoom.heldout import HeldOut

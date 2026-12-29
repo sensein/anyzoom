@@ -599,13 +599,13 @@ def plain_input(crops: list[np.ndarray], voxel_um, patch, modality: int, device,
 
 
 def eval_model():
-    """The model of a finished run as an `EvalModel` of sensein/allineate, for the checks without labels in `hwseg.evaluate`
+    """The model of a finished run as an `EvalModel` for the checks without labels in `anyzoom.checks`
     (neighboring levels, monotone intensity maps, empty views): `--model python:anyzoom.finetune:eval_model`.
 
     ANYZOOM_FINETUNED names the weights of a run made with --keep-weights (NAME.pt, beside NAME.json), and ANYZOOM_ENCODER the
     encoder.pt that gives the architecture. Views are padded to the crop of the plan.
     """
-    from hwseg.evaluate.models import EvalModel
+    from .checks.models import EvalModel
 
     weights = Path(os.environ["ANYZOOM_FINETUNED"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

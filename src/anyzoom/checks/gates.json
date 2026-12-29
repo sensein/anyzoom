@@ -1,0 +1,32 @@
+{
+ "empty": {
+  "max_foreground_fraction": 0.001,
+  "views": [
+   "zeros",
+   "flat",
+   "dark",
+   "saturated"
+  ]
+ },
+ "intensity": {
+  "min_iou": 0.5,
+  "density_ratio": [
+   0.67,
+   1.5
+  ],
+  "transforms": [
+   "gain x0.25",
+   "gain x4",
+   "gamma 0.5",
+   "gamma 2",
+   "logc 0.5",
+   "logc 2"
+  ]
+ },
+ "levels": {
+  "density_ratio": [
+   0.5,
+   2.0
+  ]
+ }
+}

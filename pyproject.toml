@@ -65,6 +65,9 @@ ignore = ["B008", "B905"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E402"]
+# moved from sensein/allineate as it was: `l` for a level or a log count, and closures that are used before their loop goes on
+"src/anyzoom/checks/{snapshot,stream}.py" = ["B023", "E731", "E741"]
+"tests/test_snapshot_bank.py" = ["E402", "E741"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

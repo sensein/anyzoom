@@ -12,7 +12,7 @@ Dec 21, 2026 · Satra
 > - Scratch use is limited to 2 TB in total (`configs/pilot.yaml`: cache 300 GB, pool 1.5 TB, runs 200 GB). The text
 >   budgets a 2 TB pool plus about 1 TB of checkpoints; the 2 TB limit takes precedence.
 > - DANDI:000108 has five subject folders but three donors: `sub-MITU01` and `sub-MITU01h3` are one donor, and
->   `sub-mEhm` and `sub-U01hm15x` are one donor (allineate `bank-manifests/v1/splits.json`). The third, SChmi53, is
+>   `sub-mEhm` and `sub-U01hm15x` are one donor (`snapshot-bank/v1/splits.json`). The third, SChmi53, is
 >   held out.
 > - DANDI:000108 reaches 0.34 x 0.48 x 0.34 um voxels in `sub-U01hm15x`. The text gives 2.56 um as its finest voxel.
 > - DANDI:000243 is 6.1 GB because it stores the image twice: a 3.0 GB OME-Zarr and a 3.1 GB NIfTI.

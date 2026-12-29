@@ -5,6 +5,7 @@ import sys, os, json, numpy as np
 A = os.environ["ALLINEATE_ILLUM"]
 sys.path[:0] = [A + "/scripts", A + "/src"]
 os.environ["DANDI_ZARR"] = os.environ["DANDI_000108_COPY"]
+# A record of a finished run: it needs allineate from before December 29, 2026, for example dffe7fe7, where the package is `hwseg`.
 import illumination_eval as E
 from hwseg import illumination as IL
 from anyzoom.heldout import HeldOut

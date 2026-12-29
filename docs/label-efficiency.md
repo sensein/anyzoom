@@ -53,12 +53,12 @@ further pretraining.
 
 ## Checks without labels
 
-`hwseg.evaluate` of sensein/allineate measures agreement between neighboring levels, stability under monotone intensity maps, and
+`anyzoom.checks` ([checks.md](checks.md)) measures agreement between neighboring levels, stability under monotone intensity maps, and
 behavior on empty views. A run made with `--keep-weights` is given to it as a model:
 
 ```bash
 ANYZOOM_FINETUNED=<dir>/<cell>.pt ANYZOOM_ENCODER=<run>/encoder.pt \
-    python -m hwseg.evaluate run --model python:anyzoom.finetune:eval_model ...
+    python -m anyzoom.checks run --model python:anyzoom.finetune:eval_model ...
 ```
 
 ## What a view can show
