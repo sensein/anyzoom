@@ -57,6 +57,7 @@ slurm/                 setup_env, mirror_check, dtn_fetchd, fill, channel_check,
 scripts/orcd.sh        login-node driver: env | mirror | fetch | status | train | stop
 records/               one file per experiment, result, decision and tip, and the credits; the website is made from them
 scripts/site/build.py  the website of records/ as plain HTML
+snapshot-bank/          views of DANDI:000108 at seven zoom levels: lists, split, and a small sample; src/anyzoom/checks/ runs models on them
 docs/pretraining-plan.md  the complete plan with Appendices A to C and the staged-plan figure
 docs/labeling-agent.md        how an agent labels any crop: what to think of first, the tools, and where they fail
 docs/structure-visibility.md  which structures are visible at which voxel size and window, and which labels can be trained on
@@ -235,6 +236,18 @@ Hb1 (HiP-CT). The blocks are read once, on a node with network access, and kept 
 The loss is compared with that of the validation crops at equal modality, geometry, and voxel size (to a factor of two), because
 the loss depends on all three. The result is reported and is not used to choose settings
 ([docs/pilot-analysis.md](docs/pilot-analysis.md)).
+
+## Snapshot bank and checks
+
+`snapshot-bank/v1/` lists 3,234 views of DANDI:000108 at seven zoom levels, with their split into training and held-out tissue and a
+small public sample ([README](snapshot-bank/v1/README.md)). `scripts/snapshots/snapshot_bank.sh` builds the images again.
+`anyzoom.checks` runs a model on these views, or on synthetic ones, and measures what needs no labels: agreement between
+neighboring levels, stability when the brightness changes, and behavior on empty views ([docs/checks.md](docs/checks.md)). With
+labels from people it also measures accuracy. It needs a checkout of this repository.
+
+```bash
+uv run --extra structures python -m anyzoom.checks run --model builtin:otsu-tissue --public-sample --out OUT
+```
 
 ## Batches
 

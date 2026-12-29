@@ -1,0 +1,226 @@
+{
+ "bank_version": "v1",
+ "cases": {
+  "plane2d": {
+   "benchmark_donors": [
+    "MITU01",
+    "SChmi53"
+   ],
+   "benchmark_rows_by_split_variant": {
+    "heldout_slab/mid": 147,
+    "heldout_subject/mid": 147
+   },
+   "description": "single 2-D plane (the middle plane)",
+   "fov_x_um": [
+    43.0822,
+    21004.3
+   ],
+   "fov_y_um": [
+    60.928,
+    29696.0
+   ],
+   "fov_z_um": [
+    0.33658,
+    164.096
+   ],
+   "gap_fraction": [
+    0.9375,
+    0.9375
+   ],
+   "plane_spacing_um": null,
+   "planes": [
+    1
+   ],
+   "rows": 3234,
+   "rows_by_split": {
+    "heldout_slab": 147,
+    "heldout_subject": 147,
+    "train": 2940
+   },
+   "rows_by_variant": {
+    "mid": 3234
+   },
+   "views": 3234,
+   "voxel_inplane_um": [
+    0.33658,
+    164.096
+   ],
+   "voxel_y_um": [
+    0.476,
+    232.0
+   ]
+  },
+  "stack2d_gaps": {
+   "benchmark_donors": [
+    "MITU01",
+    "SChmi53"
+   ],
+   "benchmark_rows_by_split_variant": {
+    "heldout_slab/s2": 147,
+    "heldout_slab/s4": 147,
+    "heldout_slab/s8": 147,
+    "heldout_subject/s2": 147,
+    "heldout_subject/s4": 147,
+    "heldout_subject/s8": 147
+   },
+   "description": "2-D stack with gaps (every s-th plane, s = 2, 4, 8)",
+   "fov_x_um": [
+    43.0822,
+    21004.3
+   ],
+   "fov_y_um": [
+    60.928,
+    29696.0
+   ],
+   "fov_z_um": [
+    3.02922,
+    2461.44
+   ],
+   "gap_fraction": [
+    0.5,
+    0.875
+   ],
+   "plane_spacing_um": [
+    0.67316,
+    1312.77
+   ],
+   "planes": [
+    2,
+    4,
+    8
+   ],
+   "rows": 9702,
+   "rows_by_split": {
+    "heldout_slab": 441,
+    "heldout_subject": 441,
+    "train": 8820
+   },
+   "rows_by_variant": {
+    "s2": 3234,
+    "s4": 3234,
+    "s8": 3234
+   },
+   "views": 3234,
+   "voxel_inplane_um": [
+    0.33658,
+    164.096
+   ],
+   "voxel_y_um": [
+    0.476,
+    232.0
+   ]
+  },
+  "vol3d": {
+   "benchmark_donors": [
+    "MITU01",
+    "SChmi53"
+   ],
+   "benchmark_rows_by_split_variant": {
+    "heldout_slab/full": 147,
+    "heldout_subject/full": 145
+   },
+   "description": "3-D volume, no gaps",
+   "fov_x_um": [
+    43.0822,
+    21004.3
+   ],
+   "fov_y_um": [
+    60.928,
+    29696.0
+   ],
+   "fov_z_um": [
+    5.38528,
+    2625.54
+   ],
+   "gap_fraction": [
+    0.0,
+    0.0
+   ],
+   "plane_spacing_um": [
+    0.33658,
+    164.096
+   ],
+   "planes": [
+    16
+   ],
+   "rows": 3170,
+   "rows_by_split": {
+    "heldout_slab": 147,
+    "heldout_subject": 145,
+    "train": 2878
+   },
+   "rows_by_variant": {
+    "full": 3170
+   },
+   "views": 3170,
+   "voxel_inplane_um": [
+    0.33658,
+    164.096
+   ],
+   "voxel_y_um": [
+    0.476,
+    232.0
+   ]
+  },
+  "vol3d_gaps": {
+   "benchmark_donors": [
+    "MITU01",
+    "SChmi53"
+   ],
+   "benchmark_rows_by_split_variant": {
+    "heldout_slab/chunk": 70,
+    "heldout_slab/planes": 77,
+    "heldout_subject/chunk": 72,
+    "heldout_subject/planes": 73,
+    "heldout_subject/real": 2
+   },
+   "description": "3-D volume, small gaps (1-2 missing planes or one missing chunk-like box; real missing chunks)",
+   "fov_x_um": [
+    43.0822,
+    21004.3
+   ],
+   "fov_y_um": [
+    60.928,
+    29696.0
+   ],
+   "fov_z_um": [
+    5.38528,
+    2625.54
+   ],
+   "gap_fraction": [
+    0.0166,
+    0.5
+   ],
+   "plane_spacing_um": [
+    0.33658,
+    164.096
+   ],
+   "planes": [
+    14,
+    15,
+    16
+   ],
+   "rows": 3234,
+   "rows_by_split": {
+    "heldout_slab": 147,
+    "heldout_subject": 147,
+    "train": 2940
+   },
+   "rows_by_variant": {
+    "chunk": 1587,
+    "planes": 1583,
+    "real": 64
+   },
+   "views": 3234,
+   "voxel_inplane_um": [
+    0.33658,
+    164.096
+   ],
+   "voxel_y_um": [
+    0.476,
+    232.0
+   ]
+  }
+ },
+ "seed": 20261220
+}

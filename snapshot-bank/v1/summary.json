@@ -1,0 +1,86 @@
+{
+ "version": "v1",
+ "config_hash": "83fa242c1332",
+ "views": 3234,
+ "centres": 462,
+ "tasks": 36,
+ "tasks_done": 36,
+ "tasks_pending": [],
+ "errors": [],
+ "centres_missing": [],
+ "strata_total": 735,
+ "strata_empty": 0,
+ "strata_empty_list": [],
+ "heldout_subject": "SChmi53",
+ "heldout_slab": [
+  "MITU01",
+  "156"
+ ],
+ "by_split": {
+  "heldout_slab": 147,
+  "heldout_subject": 147,
+  "train": 2940
+ },
+ "stale_parts": [],
+ "views_dropped_no_data": 0,
+ "views_dropped_by_level": {},
+ "views_with_some_chunks_missing": 64,
+ "strips_misplaced": {
+  "MITU01|LEC|100|20211016h18m33s42": [
+   11
+  ]
+ },
+ "levels_missing": {
+  "U01hm15x|MBP|mEhm11206x15R5_MBP|20220907h15m24s27": {
+   "3": [
+    5,
+    6
+   ]
+  },
+  "MITU01|NN|23|20220321h14m52s06": {
+   "1": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  "U01hm15x|YO|mEhmAD062x15R4_YO|20220904h22m58s53": {
+   "4": [
+    5,
+    6
+   ]
+  }
+ },
+ "natural_prevalence": {
+  "cortex": 0.1554,
+  "white_matter": 0.1134,
+  "edge": 0.0486,
+  "sulci": 0.0333,
+  "vessels": 0.0317,
+  "empty": 0.5535,
+  "seam": 0.0272
+ },
+ "donors": [
+  "MITU01",
+  "SChmi53",
+  "mEhm"
+ ],
+ "subjects": [
+  "MITU01",
+  "MITU01h3",
+  "SChmi53",
+  "U01hm15x",
+  "mEhm"
+ ],
+ "provenance": {
+  "git_commit": "cb6d17bb3f265989cf10fe0cb5db3216b41f1076",
+  "git_dirty": false,
+  "time_utc": "2026-12-16T06:40:16Z",
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "zarr": "2.18.6"
+ }
+}

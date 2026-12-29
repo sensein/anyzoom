@@ -1,0 +1,49 @@
+{
+ "version": "v1",
+ "seed": 20261215,
+ "heldout_subject": "SChmi53",
+ "heldout_slab": [
+  "MITU01",
+  "156"
+ ],
+ "heldout_slab_subject": "MITU01",
+ "heldout_slab_adjacent": 1,
+ "donors": {
+  "MITU01h3": "MITU01",
+  "U01hm15x": "mEhm"
+ },
+ "main_stains": [
+  "YO",
+  "NN",
+  "LEC"
+ ],
+ "levels": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6
+ ],
+ "view_shape": [
+  16,
+  128,
+  128
+ ],
+ "label_level": 5,
+ "acqs_per_main_stain": 6,
+ "acqs_per_other_stain": 1,
+ "centers_per_tissue_main": 2,
+ "centers_per_tissue_other": 2,
+ "heldout_acqs_per_stain": 1,
+ "centers_per_tissue_heldout": 1,
+ "sulci_radius_um": 1000.0,
+ "edge_um": 300.0,
+ "empty_um": 500.0,
+ "gm_wm_smooth_um": 300.0,
+ "vessel_tophat_um": 400.0,
+ "vessel_percentile": 90.0,
+ "seam_margin_um": 250.0,
+ "min_sep_um": 600.0
+}
