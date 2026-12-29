@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -89,7 +90,7 @@ class Truth:
 
     view: str
     labels: np.ndarray
-    source: str = "human"
+    source: str  # who made them: no default, so that a program has to say that it did
     set_name: str = "regions"
     instances: np.ndarray | None = None
     annotator: str | None = None
@@ -101,14 +102,17 @@ class Truth:
             h.update(np.asarray(self.instances, np.int64).tobytes())
         return h.hexdigest()
 
+    def check_ids(self) -> None:
+        """Refuse class ids that do not exist, before a smaller number type could turn them into others."""
+        odd = [i for i in np.unique(self.labels).tolist() if i not in {UNLABELED, *CLASS_BY_ID}]
+        if odd:
+            raise TruthError(f"{self.view}: unknown class ids {odd[:10]}")
+
     def evaluated(self) -> np.ndarray:
         """Class ids, with 0 where nothing is evaluated (not looked at, not decided, or excluded)."""
         if self.source not in SOURCES:
             raise TruthError(f"{self.view}: labels from {self.source!r} are never evaluation truth (only {', '.join(SOURCES)})")
-        known = {UNLABELED, *CLASS_BY_ID}
-        odd = [int(i) for i in np.unique(self.labels) if int(i) not in known]
-        if odd:
-            raise TruthError(f"{self.view}: unknown class ids {odd}")
+        self.check_ids()
         out = np.array(self.labels, np.int64)
         out[np.isin(out, [UNKNOWN, IGNORE])] = 0
         return out
@@ -116,6 +120,7 @@ class Truth:
 
 def write_truth(t: Truth, folder: str | Path) -> Path:
     """Write `folder`/<view>.npz (characters that a file name cannot hold become _)."""
+    t.check_ids()
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / ("".join(c if c.isalnum() or c in "._-" else "_" for c in t.view) + ".npz")
@@ -133,7 +138,7 @@ def read_truth(path: str | Path) -> Truth:
             info = json.loads(str(z["info"]))
             inst = np.asarray(z["instances"], np.int64) if "instances" in z.files else None
             return Truth(info["view"], z["labels"], info["source"], info["set"], inst, info.get("annotator"))
-    except (KeyError, OSError, ValueError) as e:
+    except (KeyError, OSError, ValueError, zipfile.BadZipFile) as e:
         raise TruthError(f"{Path(path).name}: not a truth file ({e})") from e
 
 

@@ -91,7 +91,7 @@ committed files with a rebuild). Splits are those of `splits.json`.
    downloaded.
 3. Assemble the bank into this directory.
 
-Shards are reused only for the same acquisition key and plan hash. The plan hash covers the config and `demo/assets.json`.
+Shards are reused only for the same acquisition key and plan hash. The plan hash covers the config and the list of images (`assets.json.gz`).
 
 ## Data source and licence
 

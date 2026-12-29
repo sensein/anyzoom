@@ -491,7 +491,7 @@ def region_docs(views, edges):
     for v, e in zip(views, edges):
         lab = np.full(v.volume.shape, L.class_id("cortex"), np.uint8)
         lab[..., :e] = L.BACKGROUND
-        docs.append(L.Truth(v.id, lab))
+        docs.append(L.Truth(v.id, lab, "human"))
     return docs
 
 
@@ -614,7 +614,7 @@ def cube_view(vid, donor, cells, shape=(4, 16, 40)):
 
 
 def cell_truth(v, inst):
-    return L.Truth(v.id, np.where(inst > 0, L.class_id("nucleus_soma"), L.BACKGROUND), set_name="cells", instances=inst)
+    return L.Truth(v.id, np.where(inst > 0, L.class_id("nucleus_soma"), L.BACKGROUND), "human", set_name="cells", instances=inst)
 
 
 def cell_items(views_inst):

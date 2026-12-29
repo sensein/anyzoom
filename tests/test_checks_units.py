@@ -248,7 +248,7 @@ def test_empty_views_have_nothing_to_find():
 def human_doc(view, fill="cortex", set_name="regions"):
     lab = np.full(view.volume.shape, L.class_id(fill), np.uint8)
     lab[..., : view.volume.shape[2] // 2] = L.BACKGROUND
-    return L.Truth(view.id, lab, set_name=set_name)
+    return L.Truth(view.id, lab, "human", set_name=set_name)
 
 
 def tissue_model(name="half"):
@@ -816,14 +816,14 @@ def test_a_truth_file_comes_back_as_written(tmp_path):
     lab = np.zeros((2, 3, 4), np.uint8)
     lab[0], lab[1, 0] = L.class_id("nucleus_soma"), L.UNKNOWN
     inst = np.arange(24).reshape(2, 3, 4)
-    t = L.Truth("bank-v1/000123", lab, set_name="cells", instances=inst, annotator="a1")
+    t = L.Truth("bank-v1/000123", lab, "human", set_name="cells", instances=inst, annotator="a1")
     p = L.write_truth(t, tmp_path)
     back = L.read_truth(p)
     assert p.name == "bank-v1_000123.npz" and back.content_hash() == t.content_hash()
     assert (back.instances == inst).all() and (back.view, back.set_name, back.annotator) == (t.view, "cells", "a1")
     assert not back.evaluated()[1].any()  # unknown is not evaluated
     with pytest.raises(L.TruthError, match="another view"):
-        L.write_truth(L.Truth("bank-v1_000123", lab), tmp_path)
+        L.write_truth(L.Truth("bank-v1_000123", lab, "human"), tmp_path)
 
 
 def test_what_cannot_be_truth_is_refused(tmp_path):
@@ -833,7 +833,12 @@ def test_what_cannot_be_truth_is_refused(tmp_path):
         with pytest.raises(L.TruthError, match="never evaluation truth"):
             A.truth_items([L.Truth(v.id, lab, source)], {v.id: v}, "regions")
     with pytest.raises(L.TruthError, match="unknown class ids \\[99\\]"):
-        L.Truth(v.id, np.full(lab.shape, 99)).evaluated()
+        L.Truth(v.id, np.full(lab.shape, 99), "human").evaluated()
+    for odd in (258, 1.7):  # as uint8 these would be the classes 2 and 1
+        with pytest.raises(L.TruthError, match="unknown class ids"):
+            L.write_truth(L.Truth(v.id, np.full(lab.shape, odd), "human"), tmp_path)
+    with pytest.raises(TypeError):
+        L.Truth(v.id, lab)  # who made it must be said
     with pytest.raises(L.TruthError, match="label set 'regions', not 'cells'"):
         A.truth_items([human_doc(v)], {v.id: v}, "cells")
     np.savez(tmp_path / "x.npz", labels=lab)

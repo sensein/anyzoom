@@ -413,7 +413,7 @@ def cells_model(classes=("background", "nucleus_soma")):
 def cell_docs(views_masks):
     """Truth with one instance per cube, and background elsewhere."""
     return [
-        L.Truth(v.id, np.where(inst > 0, L.class_id("nucleus_soma"), L.BACKGROUND), set_name="cells", instances=inst)
+        L.Truth(v.id, np.where(inst > 0, L.class_id("nucleus_soma"), L.BACKGROUND), "human", set_name="cells", instances=inst)
         for v, _, inst in views_masks
     ]
 

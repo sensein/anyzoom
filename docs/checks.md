@@ -300,16 +300,16 @@ Outputs in `--out`:
 ## Registry gates and model cards
 
 `anyzoom.checks.report.gate_content(report)` maps a report to the per-model format of
-`docs/models/gates/content.json`, which `scripts/model_gates/report.py` already reads. So a trained model is gated by
-the rules of the registry, with no change to the gate code:
+`docs/models/gates/content.json` in sensein/allineate, which `scripts/model_gates/report.py` there reads. So a model that is to
+run on the page is gated by the rules of its registry. With `ALLINEATE` as a checkout of sensein/allineate:
 
 ```bash
-python -m anyzoom.checks run --model onnx:unet.onnx --bank-dir ... --out docs/models/eval/unet \
-    --gate-content docs/models/gates/content.json --gate-model-id unet
-python scripts/model_gates/report.py --apply   # needs a registry entry with id "unet" and gate_report / card paths
+python -m anyzoom.checks run --model onnx:unet.onnx --bank-dir ... --out $ALLINEATE/docs/models/eval/unet \
+    --registry $ALLINEATE/demo/models/registry.json --gate-content $ALLINEATE/docs/models/gates/content.json --gate-model-id unet
+cd $ALLINEATE && python scripts/model_gates/report.py --apply   # needs a registry entry with id "unet" and gate_report / card paths
 ```
 
-| gate | harness source | passes when (thresholds from `demo/models/registry.json` `gates`) |
+| gate | harness source | passes when (thresholds from `src/anyzoom/checks/gates.json`, or `--registry`) |
 |---|---|---|
 | detects_something | overview: every view of the cortex and white-matter strata (tissue interior) | each has a non-empty result |
 | empty | empty family, synthetic kinds in `gates.empty.views` | worst foreground fraction <= `max_foreground_fraction` |
@@ -323,8 +323,8 @@ No registry gate uses the accuracy family, including the new detection, boundary
 no accuracy gate, and QA.md sets no pass/fail cutoff on agreement (point 4). They reach the report and the model card,
 not `gate_content`, which is unchanged.
 
-If `docs/models/eval/<id>/card-section.md` exists, `report.py` appends it to the generated card of model `<id>`. That
-is the only change to `scripts/model_gates/report.py`. No such file exists yet, so the generated cards are unchanged.
+If `docs/models/eval/<id>/card-section.md` exists, `scripts/model_gates/report.py` appends it to the generated card of model `<id>` (both in
+sensein/allineate).
 
 What the harness does:
 
@@ -336,14 +336,14 @@ What the harness does:
 
 ## Tests
 
-`tests/test_checks.py` runs on CPU, with no network and no bank shards, in about 25 s (35 tests). It covers:
+`tests/test_checks.py` runs on CPU, with no network and no bank shards, in about 25 s. It covers:
 
 - known-answer synthetic scenes. A scene oracle passes the scale family, the voxel-scale detector fails it, and Otsu
   keeps IoU > 0.95 across levels and monotone intensity maps, where a fixed threshold fails.
 - empty views.
 - reference agreement.
 - strata agreement on the public sample.
-- accuracy from label documents: pseudo labels are refused, the class hierarchy is applied, nested CV folds never
+- accuracy from truth files: pseudo labels are refused, the class hierarchy is applied, nested CV folds never
   share groups, tuning-set cutoffs are applied, and fewer than 3 groups gives "not run".
 - with one donor, CIs and cutoff folds use acquisitions; with one acquisition there is no CI; `view` is refused.
 - positives counted as instances (by id, and by connected components without ids) or views; splits and strata under
@@ -354,7 +354,7 @@ What the harness does:
 - the bootstrap shortcuts against `anyzoom.checks.metrics`.
 - the torch-run, dense torch and ONNX adapters (ONNX vs torch parity; skipped without onnxruntime).
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
-- the gate mapping, read back through `scripts/model_gates/report.py`.
+- the gate mapping.
 
 `tests/test_checks_units.py` covers the helpers and edge branches. `tests/test_checks_metrics.py` (40 test
 functions, 94 cases, about 30 seconds) covers instance detection, boundary error and ROC-AUC:
@@ -408,9 +408,8 @@ volume at each coarser level, the same trend as the voxel-scale detector.
 ## What is not done
 
 - **No accuracy on real data**: the gold set and the held-out-subject annotations do not exist yet (issue #10 protocol,
-  annotation issues). The code path is tested on synthetic label documents only.
-- **No gold-set manifest or version check**: the report cites each label document's content hash and committed
-  version, but there is no released gold-set manifest to check them against yet.
+  annotation issues). The code path is tested on synthetic truth files only.
+- **No gold-set manifest or version check**: the report cites the content hash of each truth file, but there is no released gold-set manifest to check them against yet.
 - **Inter-annotator agreement next to model numbers** (the ceiling of QA.md) is left to the agreement step of #25
   (`anyzoom.checks.agreement`, from the raw author layers of merged annotations). It can reuse `instances.detect` and
   `boundary.boundary_stats` for pairwise object and boundary agreement. `allineate.labels.semantic_agreement` (in sensein/allineate) computes the
