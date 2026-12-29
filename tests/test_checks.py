@@ -8,6 +8,7 @@ import pytest
 
 from anyzoom.checks import consistency as K
 from anyzoom.checks import models as M
+from anyzoom.checks import snapshot
 from anyzoom.checks import stats as ST
 from anyzoom.checks import truth as L
 from anyzoom.checks import views as V
@@ -225,7 +226,7 @@ def test_reference_agreement_objects_against_the_scene():
 
 def test_strata_agreement_reuses_the_train_metrics_report():
     vs = V.load_public_sample()
-    const = M.EvalModel(lambda v, sp: np.eye(7)[0], list(__import__("anyzoom.checks.snapshot").snapshot.TISSUES), name="c")
+    const = M.EvalModel(lambda v, sp: np.eye(7)[0], list(snapshot.TISSUES), name="c")
     r = K.strata_agreement(K.Runner(const), vs, n_boot=50)
     assert r["status"] == "ok" and r["n"] == 147 and r["kind"] == "consistency"
     assert r["report"]["balanced_accuracy"] == pytest.approx(1 / 7)  # a constant answer is at chance

@@ -109,7 +109,7 @@ def truth_items(truths, views_by_id, set_name, split="gold") -> list[TruthItem]:
                 raise TruthError(f"{t.view}: instances {t.instances.shape} != labels {t.labels.shape}")
             inst = np.where(lab == 0, 0, t.instances)
         out.append(
-            TruthItem(v, lab, split, dict(view=t.view, content_hash=t.content_hash(), set=set_name, source=t.source), inst)
+            TruthItem(v, lab, split, dict(content_hash=t.content_hash(), set=set_name, source=t.source), inst)
         )
     return out
 
