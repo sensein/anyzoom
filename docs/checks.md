@@ -305,7 +305,7 @@ run on the page is gated by the rules of its registry. With `ALLINEATE` as a che
 
 ```bash
 python -m anyzoom.checks run --model onnx:unet.onnx --bank-dir ... --out $ALLINEATE/docs/models/eval/unet \
-    --registry $ALLINEATE/demo/models/registry.json --gate-content $ALLINEATE/docs/models/gates/content.json --gate-model-id unet
+    --registry $ALLINEATE/packages/app/site/models/registry.json --gate-content $ALLINEATE/docs/models/gates/content.json --gate-model-id unet
 cd $ALLINEATE && python scripts/model_gates/report.py --apply   # needs a registry entry with id "unet" and gate_report / card paths
 ```
 

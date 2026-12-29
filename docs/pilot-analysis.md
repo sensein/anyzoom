@@ -104,7 +104,7 @@ Every run on `pilot-v2` gets the same input, whatever its group, sampling, size 
 Training blocks, validation crops and the held-out region are treated alike. `anyzoom compare` refuses runs that differ in one of
 the four, and runs on `pilot-v2` that lack one. Losses of run 1a, which had none of them, cannot be compared with these.
 
-- **Light.** The file comes from `anyzoom light-table` for this list, with the corrections of `demo/illumination` in
+- **Light.** The file comes from `anyzoom light-table` for this list, with the corrections of `datasets/000108/illumination` in
   sensein/allineate at commit `050a62a`; its SHA-256 begins with `7a1ae7b7adb2`. Slabs without a correction stay as stored, in all
   runs the same: 10 % of the light-sheet training blocks, 17 % of the validation crops, and 24 % of the crops of the held-out
   region, most of them from slab 104 LEC. The loss of that region is therefore reported twice, over all crops and over those with

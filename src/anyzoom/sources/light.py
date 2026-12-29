@@ -1,10 +1,10 @@
 """Even illumination of light-sheet slabs, applied to a block when it is loaded (`data.even_light`).
 
 sensein/allineate stores for each slab how its light varies: with the strip, with the row of a strip, with the depth below the
-surface, and with both (demo/illumination/*.json, CC-BY-4.0, from DANDI:000108; its docs/models/ILLUMINATION.md). Its viewer
-divides each strip by that and then fades the strips into each other. The pool holds slabs that were joined without it. Because
-the fade is an average of log intensities with known weights, the same average of the corrections turns a joined block into what
-the viewer shows, so the pool is not written again.
+surface, and with both (datasets/000108/illumination/*.json, CC-BY-4.0, from DANDI:000108; its docs/models/ILLUMINATION.md).
+Its viewer divides each strip by that and then fades the strips into each other. The pool holds slabs that were joined without
+it. Because the fade is an average of log intensities with known weights, the same average of the corrections turns a joined
+block into what the viewer shows, so the pool is not written again.
 
 `build` writes one file with everything this needs: for each slab its strips, their places and sizes at every level, the smooth
 differences that `Slab` took out of the overlaps, and the correction. A block stays as stored if its slab has no correction, if
@@ -203,7 +203,7 @@ class Light:
 
 
 def build(sampler, folder: str | Path, names, out: str | Path, source: str, shard_list: str | Path, log=print) -> dict:
-    """Write the file for the slabs `names` of a pinned list. `folder` is demo/illumination of sensein/allineate, and
+    """Write the file for the slabs `names` of a pinned list. `folder` is datasets/000108/illumination of sensein/allineate, and
     `source` names its version."""
     assets = {a.name: a for s in sampler.sets for a in s.assets}
     arrays, slabs = {}, {}
