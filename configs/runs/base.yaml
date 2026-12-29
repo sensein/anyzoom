@@ -12,7 +12,7 @@
 # R4 uses seed 0. Stop after R1 if the standard deviation of R is above 1.5 % of R. All runs use one version of the code and one type
 # of GPU and CPU, and a compile cache that no other CPU type has used. `anyzoom compare` reads them. The file for `even_light` is
 # made once for the list:
-#   anyzoom light-table -c configs/pilot.yaml --pin <shard_list> --corrections allineate/demo/illumination \
+#   anyzoom light-table -c configs/pilot.yaml --pin <shard_list> --corrections allineate/datasets/000108/illumination \
 #     --source sensein/allineate@050a62a --out <even_light>
 # The first five keys of `data` are the same in every run.
 data:

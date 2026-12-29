@@ -280,7 +280,7 @@ the log count them. The file belongs to its list: a run on another list stops.
 * The segment and transfer tests still see light-sheet images as stored.
 
 ```bash
-anyzoom light-table -c configs/pilot.yaml --pin pool/pins/a.json --corrections allineate/demo/illumination \
+anyzoom light-table -c configs/pilot.yaml --pin pool/pins/a.json --corrections allineate/datasets/000108/illumination \
   --source sensein/allineate@<commit> --out even-light.npz
 ```
 

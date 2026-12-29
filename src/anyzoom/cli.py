@@ -717,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--seed", type=int, default=0)
     s = add("light-table", cmd_light_table, help="write the file for data.even_light: the light correction of the slabs of a pin")
     s.add_argument("--pin", required=True, help="a file from `anyzoom pin`; only its slabs are opened")
-    s.add_argument("--corrections", required=True, help="demo/illumination of a clone of sensein/allineate")
+    s.add_argument("--corrections", required=True, help="datasets/000108/illumination of a clone of sensein/allineate")
     s.add_argument("--source", required=True, help="where the corrections come from, e.g. sensein/allineate@<commit>")
     s.add_argument("--out", required=True)
     s = add("pin", cmd_pin)
